@@ -246,6 +246,9 @@ class SimplexAdapter(BasePlatformAdapter):
             logger.error("SimpleX: SIMPLEX_WS_URL is required")
             return False
         _warn_name_allowlist_entries()  # before connecting so a daemon-down cold boot still warns
+        # simplex-chat hands each event to one client: a second gateway on the daemon would take half the messages.
+        if not self._acquire_platform_lock("simplex-daemon", self.ws_url, "SimpleX daemon"):
+            return False
         self._running = True
         self._first_open = asyncio.get_running_loop().create_future()
         self._last_ws_activity = time.time()
@@ -289,6 +292,7 @@ class SimplexAdapter(BasePlatformAdapter):
         self._pending_file_transfers.clear()
         self._requested_files.clear()
         self._timed_out_file_ids.clear()
+        self._release_platform_lock()
         self._mark_disconnected()
         logger.info("SimpleX: disconnected")
 
