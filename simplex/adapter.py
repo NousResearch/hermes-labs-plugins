@@ -37,6 +37,7 @@ from gateway.platforms._shared import (
 )
 from gateway.config import Platform, PlatformConfig
 from hermes_constants import hermes_home_key
+from utils import env_float
 from gateway.platforms.base import BasePlatformAdapter, SendResult, cache_image_from_url, describe_proxy_error, env_proxy_for_redaction
 from gateway.platforms.helpers import cancel_task, send_chunks
 from gateway.platforms.event import MessageEvent, MessageType, shared_sender_suffix
@@ -252,7 +253,7 @@ class SimplexAdapter(BasePlatformAdapter):
         self._corr_counter = 0
         self._text_order: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()  # chat_id -> send() order
         # SimpleX has no client-side split, so the split delay equals the plain one.
-        self._text_batch_delay_seconds = float(os.getenv("HERMES_SIMPLEX_TEXT_BATCH_DELAY", "0.8"))
+        self._text_batch_delay_seconds = env_float("HERMES_SIMPLEX_TEXT_BATCH_DELAY", 0.8)
         self._text_batch_split_delay_seconds = self._text_batch_delay_seconds
         logger.info(
             "SimpleX adapter initialized: url=%s auto_accept=%s groups=%s",
