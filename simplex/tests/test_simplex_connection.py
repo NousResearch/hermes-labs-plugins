@@ -86,3 +86,8 @@ async def test_a_contact_picked_by_name_is_addressed_by_id(monkeypatch):
         finally:
             await adapter.disconnect()
     assert resolve_channel_name("simplex", "alice") == "4"
+
+
+def test_a_mistyped_batch_delay_does_not_keep_simplex_from_starting(monkeypatch):
+    monkeypatch.setenv("HERMES_SIMPLEX_TEXT_BATCH_DELAY", "0.8s")
+    assert make_adapter("ws://127.0.0.1:1")._text_batch_delay_seconds == 0.8
