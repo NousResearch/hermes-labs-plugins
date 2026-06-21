@@ -55,3 +55,11 @@ async def test_a_link_keeps_its_address(monkeypatch):
     async with twilio(monkeypatch) as forms:
         await send_both_ways("**Pay** [here](https://pay.example/i/42)")
     assert [form["Body"] for form in forms] == ["Pay here\nhttps://pay.example/i/42"] * 2
+
+
+def test_a_mistyped_webhook_port_does_not_keep_sms_from_starting(monkeypatch):
+    from sms_plugin.adapter import DEFAULT_WEBHOOK_PORT, SmsAdapter
+
+    for value, port in (("8080/tcp", DEFAULT_WEBHOOK_PORT), ("3000", 3000)):
+        monkeypatch.setenv("SMS_WEBHOOK_PORT", value)
+        assert SmsAdapter(PlatformConfig(enabled=True))._webhook_port == port
