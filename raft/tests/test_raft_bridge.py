@@ -63,3 +63,19 @@ async def test_a_wake_waits_while_hermes_is_paused():
     finally:
         estop.disengage()
         await adapter.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_a_bridge_that_exits_is_reported_instead_of_staying_connected(raft_cli):
+    raft_cli("sys.exit(3)")
+    adapter = RaftAdapter(PlatformConfig(enabled=True))
+    reported = []
+
+    async def gateway_handler(failed):  # as the gateway does: take the adapter down, reconnect later
+        reported.append((failed.fatal_error_code, failed.fatal_error_retryable))
+        await failed.disconnect()
+    adapter.set_fatal_error_handler(gateway_handler)
+    assert await adapter.connect()
+    await until(lambda: reported)
+    assert reported == [("raft_bridge_exited", True)]
+    await adapter.disconnect()

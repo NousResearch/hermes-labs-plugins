@@ -7,6 +7,7 @@ if unset). The bridge owns Raft message cursors/bodies; the agent uses the Raft 
 
 from __future__ import annotations
 
+import asyncio
 from collections import deque
 from datetime import datetime, timezone, UTC
 import functools
@@ -49,6 +50,7 @@ DEFAULT_ACTIVITY_QUEUE_CAP = 500
 ACTIVITY_CONTENT_CAP = 4096
 ACTIVITY_EVENT_SCHEMA = "raft-activity.v1"
 ACTIVITY_DRAIN_SCHEMA = "raft-activity-drain.v1"
+BRIDGE_POLL_SECONDS = 1.0
 BRIDGE_TOKEN_HEADER = "x-raft-bridge-token"
 _WAKE_ID_KEYS = ("eventId", "attemptId", "messageId", "delivery_id", "wake_id", "id")
 _WAKE_PROMPT = (
@@ -316,6 +318,7 @@ class RaftAdapter(BasePlatformAdapter):
         self._max_body_bytes: int = int(extra.get("max_body_bytes", DEFAULT_MAX_BODY_BYTES))
         self._runner = None
         self._bridge_process: Optional[subprocess.Popen] = None
+        self._bridge_monitor: Optional[asyncio.Task] = None
         self._activity_queue = ActivityQueue()
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
@@ -350,10 +353,27 @@ class RaftAdapter(BasePlatformAdapter):
             _ACTIVE_ADAPTERS.add(self)
         logger.info("[raft] Raft channel listening on %s:%d%s", self._host, bound_port, self._path)
         self._spawn_bridge(bound_port)
+        if self._bridge_process is not None:
+            self._bridge_monitor = asyncio.create_task(self._watch_bridge(self._bridge_process))
         self._wire_plugin_handlers(None)  # plugin-registered native handlers
         return True
 
+    async def _watch_bridge(self, proc: subprocess.Popen) -> None:
+        """Without its bridge the adapter gets no wakes: report that, so the gateway reconnects with a new one."""
+        while proc.poll() is None:
+            await asyncio.sleep(BRIDGE_POLL_SECONDS)
+        if self._bridge_process is not proc:
+            return  # stopped by us
+        self._bridge_monitor = None  # disconnect() must not cancel the task that reports the failure
+        message = f"Raft bridge exited with status {proc.returncode}; its own message is in the gateway output"
+        logger.error("[raft] %s", message)
+        self._set_fatal_error("raft_bridge_exited", message, retryable=True)
+        await self._notify_fatal_error()
+
     async def disconnect(self) -> None:
+        if self._bridge_monitor is not None:
+            self._bridge_monitor.cancel()
+            self._bridge_monitor = None
         self._stop_bridge()
         if self._runner:
             await self._runner.cleanup()
