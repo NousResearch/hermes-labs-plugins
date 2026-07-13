@@ -407,3 +407,14 @@ async def test_incomplete_status_is_deferred(simplex, tmp_path, status):
     assert events == []
     assert f"direct:{OWNER}:97" in adapter._pending_file_transfers
     await adapter.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_the_singular_new_chat_item_event_is_read_in_both_shapes(simplex):
+    adapter, _sent, events = simplex
+    item = _chat_item(OWNER, file_id=1, file_name="x")
+    del item["chatItem"]["file"]
+    adapter._enqueue_text_event = events.append
+    for resp in ({"type": "newChatItem", **item}, {"type": "newChatItem", "chatItem": item}):
+        await adapter._handle_event({"resp": resp})
+    assert [event.text for event in events] == ["hi", "hi"]

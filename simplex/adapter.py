@@ -458,7 +458,9 @@ class SimplexAdapter(BasePlatformAdapter):
             await self._safe_handle_chat_item(item, "SimpleX: error processing chat item")
 
     async def _on_new_chat_item(self, resp: dict) -> None:  # singular variant from some daemon versions
-        await self._safe_handle_chat_item(resp, "SimpleX: error processing chat item")
+        nested = _as_dict(resp.get("chatItem"))
+        item = nested if isinstance(nested.get("chatInfo"), dict) else resp  # {chatInfo, chatItem}, one level down or not
+        await self._safe_handle_chat_item(item, "SimpleX: error processing chat item")
 
     def _mark_file_delivered(self, file_key) -> bool:
         """Record ``file_key`` as delivered; False when it already was."""
