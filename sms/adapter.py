@@ -3,7 +3,8 @@
 Outbound SMS via the Twilio REST API; inbound via an aiohttp webhook server.
 
 Env vars — shared with the telephony skill: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN,
-TWILIO_PHONE_NUMBER (E.164 from-number). Gateway-specific: SMS_WEBHOOK_PORT (8080),
+TWILIO_PHONE_NUMBER (E.164 from-number), TWILIO_MESSAGING_SERVICE_SID (optional: send
+through this Messaging Service instead of the bare number). Gateway-specific: SMS_WEBHOOK_PORT (8080),
 SMS_WEBHOOK_HOST (127.0.0.1), SMS_WEBHOOK_URL (public URL for Twilio signature
 validation — required), SMS_INSECURE_NO_SIGNATURE (true disables validation — dev only),
 SMS_ALLOWED_USERS (comma-separated E.164), SMS_ALLOW_ALL_USERS, SMS_HOME_CHANNEL (cron).
@@ -68,7 +69,10 @@ def _messages_endpoint(account_sid: str, auth_token: str) -> tuple:
 def _twilio_form(from_number: str, to_number: str, body: str):
     """Twilio Messages.json form payload (aiohttp FormData)."""
     form_data = aiohttp.FormData()
-    form_data.add_field("From", from_number)
+    if service := (_get_scoped_secret("TWILIO_MESSAGING_SERVICE_SID", "") or "").strip():
+        form_data.add_field("MessagingServiceSid", service)  # Twilio picks the sender from the service
+    else:
+        form_data.add_field("From", from_number)
     form_data.add_field("To", to_number)
     form_data.add_field("Body", body)
     return form_data
@@ -85,7 +89,7 @@ def check_sms_requirements() -> bool:
 
 
 class SmsAdapter(BasePlatformAdapter):
-    """Twilio SMS <-> Hermes: one session per inbound number; replies always from TWILIO_PHONE_NUMBER."""
+    """Twilio SMS <-> Hermes: one session per inbound number; replies from TWILIO_PHONE_NUMBER or its Messaging Service."""
     # Answers /p/<profile>/... on the default listener for a served secondary (shared_ingress).
     serves_profile_prefix: bool = True
 

@@ -24,6 +24,10 @@ requires_env:
     prompt: "Twilio phone number"
     password: false
 optional_env:
+  - name: TWILIO_MESSAGING_SERVICE_SID
+    description: "Send through this Twilio Messaging Service (starts with MG), as US A2P 10DLC registration requires"
+    prompt: "Messaging Service SID (or empty)"
+    password: false
   - name: SMS_ALLOWED_USERS
     description: "Comma-separated phone numbers allowed to talk to the bot"
     prompt: "Allowed users (comma-separated)"
