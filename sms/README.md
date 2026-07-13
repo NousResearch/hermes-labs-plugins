@@ -124,6 +124,7 @@ Text your Twilio number — Hermes will respond via SMS.
 | `TWILIO_ACCOUNT_SID` | Yes | Twilio Account SID (starts with `AC`) |
 | `TWILIO_AUTH_TOKEN` | Yes | Twilio Auth Token (also used for webhook signature validation) |
 | `TWILIO_PHONE_NUMBER` | Yes | Your Twilio phone number (E.164 format) |
+| `TWILIO_MESSAGING_SERVICE_SID` | No | Send through this Messaging Service (starts with `MG`) instead of the bare number. US numbers registered for A2P 10DLC need it, or carriers block the message (Twilio error 30034) |
 | `SMS_WEBHOOK_URL` | Yes | Public URL for Twilio signature validation — must match the webhook URL in your Twilio Console |
 | `SMS_WEBHOOK_PORT` | No | Webhook listener port (default: `8080`) |
 | `SMS_WEBHOOK_HOST` | No | Webhook bind address (default: `127.0.0.1`) |
