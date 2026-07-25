@@ -5,7 +5,7 @@ import base64
 import os
 import socket
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -176,6 +176,73 @@ class TestWeComConnect:
         assert "invalid secret" in (adapter.fatal_error_message or "")
 
 
+
+
+class TestWeComHeartbeat:
+    @pytest.mark.asyncio
+    async def test_ping_omits_body_field(self, monkeypatch):
+        import wecom_plugin.adapter as wecom_module
+        from wecom_plugin.adapter import APP_CMD_PING, WeComAdapter
+
+        adapter = WeComAdapter(PlatformConfig(enabled=True))
+        adapter._running = True
+
+        async def capture_once(_payload):
+            adapter._running = False
+
+        send_json = AsyncMock(side_effect=capture_once)
+        adapter._ws = SimpleNamespace(closed=False, send_json=send_json)
+        monkeypatch.setattr(wecom_module.asyncio, "sleep", AsyncMock())
+
+        await adapter._heartbeat_loop()
+
+        send_json.assert_awaited_once()
+        payload = send_json.await_args.args[0]
+        assert payload["cmd"] == APP_CMD_PING
+        assert payload["headers"]["req_id"].startswith("ping-")
+        assert "body" not in payload
+
+
+class TestWeComQrScan:
+    @patch("wecom_plugin.adapter.time")
+    @patch("wecom_plugin.adapter.json.loads")
+    @patch("wecom_plugin.adapter.logger")
+    @patch("urllib.request.urlopen")
+    @patch("urllib.request.Request")
+    def test_qr_scan_timeout_uses_monotonic_clock(
+        self,
+        mock_request,
+        mock_urlopen,
+        _mock_logger,
+        mock_json_loads,
+        mock_time,
+    ):
+        from wecom_plugin.adapter import qr_scan_for_bot_info
+
+        generate_resp = MagicMock()
+        generate_resp.read.return_value = b'{"data":{"scode":"abc","auth_url":"https://example.com/qr"}}'
+        generate_resp.__enter__.return_value = generate_resp
+        generate_resp.__exit__.return_value = False
+
+        poll_resp = MagicMock()
+        poll_resp.read.return_value = b'{"data":{"status":"pending"}}'
+        poll_resp.__enter__.return_value = poll_resp
+        poll_resp.__exit__.return_value = False
+
+        mock_urlopen.side_effect = [generate_resp, poll_resp]
+        mock_json_loads.side_effect = [
+            {"data": {"scode": "abc", "auth_url": "https://example.com/qr"}},
+            {"data": {"status": "pending"}},
+        ]
+        mock_time.monotonic.side_effect = [1000, 1000.2, 1001.1]
+        mock_time.time.side_effect = [1000, 900, 901, 902]
+        mock_time.sleep = MagicMock()
+
+        with patch("builtins.print"), patch.dict("sys.modules", {"qrcode": None}):
+            result = qr_scan_for_bot_info(timeout_seconds=1)
+
+        assert result is None
+        assert mock_urlopen.call_count == 2
 
 
 class TestWeComReplyMode:
