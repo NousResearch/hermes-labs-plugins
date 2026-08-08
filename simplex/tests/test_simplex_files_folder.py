@@ -93,7 +93,7 @@ async def test_deferred_voice_note_completes_with_joined_absolute_path(tmp_path,
     sent, events = _wire(adapter, tmp_path, monkeypatch)
 
     await _deliver(adapter, _chat_item(file_id=22, file_name="voice_1.m4a", msg_type="voice", text=""))
-    assert sent == ["/freceive 22"] and events == []  # parked, not dispatched
+    assert sent == ["/freceive 22 approved_relays=on"] and events == []  # parked, not dispatched
 
     done = _chat_item(file_id=22, file_name="voice_1.m4a", file_path="voice_1.m4a", msg_type="voice", text="")
     await adapter._handle_event({"resp": {"type": "rcvFileComplete", "chatItem": done}})

@@ -750,7 +750,7 @@ async def test_incomplete_file_is_delivered_on_rcv_file_complete(tmp_path, file_
     adapter.handle_message.assert_not_awaited()
     assert "direct:42:7" in adapter._pending_file_transfers
     sent = json.loads(adapter._ws.send.await_args.args[0])
-    assert sent["cmd"] == "/freceive 7"
+    assert sent["cmd"] == "/freceive 7 approved_relays=on"
 
     path = str(tmp_path / file_name)
     await adapter._handle_event(_rcv_file_complete(path, file_name))

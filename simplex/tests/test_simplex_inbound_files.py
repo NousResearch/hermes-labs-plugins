@@ -67,7 +67,7 @@ async def test_xftp_file_is_received_only_for_authorized_senders(simplex):
             "type": "rcvFileDescrReady", "rcvFileTransfer": {"fileId": file_id},
             "chatItem": _chat_item(contact_id, file_id=file_id, file_name="doc.pdf")}})
 
-    assert sent == ["/freceive 12"]
+    assert sent == ["/freceive 12 approved_relays=on"]
 
 
 @pytest.mark.asyncio
@@ -82,7 +82,7 @@ async def test_voice_note_is_received_only_for_authorized_senders(simplex):
 
     await adapter._handle_event({"resp": {"type": "newChatItems", "chatItems": [
         _chat_item(OWNER, file_id=22, file_name="note.m4a", msg_type="voice", text="")]}})
-    assert sent == ["/freceive 22"]
+    assert sent == ["/freceive 22 approved_relays=on"]
     assert f"direct:{OWNER}:22" in adapter._pending_file_transfers
     await adapter.disconnect()
 
@@ -108,7 +108,7 @@ async def test_group_file_is_received_only_from_authorized_members_of_allowed_gr
     await _descr_ready(adapter, _group_item(8, str(OWNER), file_id=32), 32)  # group not allowed
     await _descr_ready(adapter, _group_item(7, str(OWNER), file_id=33), 33)
 
-    assert sent == ["/freceive 33"]
+    assert sent == ["/freceive 33 approved_relays=on"]
 
 
 @pytest.mark.asyncio
@@ -136,7 +136,7 @@ async def test_rcv_invitation_with_populated_path_is_deferred_until_complete(sim
     item["chatItem"]["file"]["fileStatus"] = {"type": "rcvInvitation"}
 
     await adapter._handle_event({"resp": {"type": "newChatItems", "chatItems": [item]}})
-    assert sent == ["/freceive 57"]
+    assert sent == ["/freceive 57 approved_relays=on"]
     assert events == []
     assert f"direct:{OWNER}:57" in adapter._pending_file_transfers
 
@@ -163,7 +163,7 @@ async def test_completion_path_read_from_rcv_file_transfer_without_chat_item(sim
     await _descr_ready(adapter, item, 71)
     await adapter._handle_event({"resp": {"type": "newChatItems", "chatItems": [item]}})
     # rcvFileDescrReady + newChatItems must only send /freceive once.
-    assert sent == ["/freceive 71"]
+    assert sent == ["/freceive 71 approved_relays=on"]
 
     png = tmp_path / "x.png"
     png.write_bytes(b"\x89PNG\r\n")
@@ -297,7 +297,7 @@ async def test_failed_freceive_write_is_retried_and_successful_write_is_not(simp
     await adapter._handle_event({"resp": {"type": "newChatItems", "chatItems": [copy.deepcopy(item)]}})
 
     cmds = [json.loads(c.args[0])["cmd"] for c in adapter._ws.send.await_args_list]
-    assert cmds == ["/freceive 7"]
+    assert cmds == ["/freceive 7 approved_relays=on"]
     await adapter.disconnect()
 
 
@@ -403,7 +403,7 @@ async def test_incomplete_status_is_deferred(simplex, tmp_path, status):
 
     await adapter._handle_event({"resp": {"type": "newChatItems", "chatItems": [item]}})
 
-    assert sent == ["/freceive 97"]
+    assert sent == ["/freceive 97 approved_relays=on"]
     assert events == []
     assert f"direct:{OWNER}:97" in adapter._pending_file_transfers
     await adapter.disconnect()
