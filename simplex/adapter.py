@@ -383,7 +383,9 @@ class SimplexAdapter(BasePlatformAdapter):
         key = _file_key(chat_item, file_id)
         if key in self._requested_files:
             return
-        if not await self._send_fire_and_forget(f"/freceive {file_id}"):
+        # approved_relays: without it the daemon refuses any file on a relay the bot's own profile does not list
+        # (``fileNotApproved``). Callers come here only for a sender ``_may_receive_file`` let through.
+        if not await self._send_fire_and_forget(f"/freceive {file_id} approved_relays=on"):
             return  # write failed: leave the key unrecorded so a later event retries
         self._requested_files[key] = None
         while len(self._requested_files) > self._max_requested_files:
