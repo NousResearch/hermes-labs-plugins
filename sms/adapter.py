@@ -195,8 +195,8 @@ class SmsAdapter(BasePlatformAdapter):
         return {"name": chat_id, "type": "dm"}
 
     def format_message(self, content: str) -> str:
-        """Strip markdown — SMS renders it as literal characters."""
-        return strip_markdown(content)
+        """Strip markdown — SMS renders it as literal characters. A link keeps its address: phones make it tappable."""
+        return strip_markdown(content, keep_link_targets=True)
 
     # -- Twilio signature validation -----------------------------------------
 
@@ -300,7 +300,7 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
         _sess_kw, _req_kw = proxy_kwargs_for_aiohttp(proxy)
         url, headers = _messages_endpoint(account_sid, auth_token)
         async with _new_session(**_sess_kw) as session:
-            form_data = _twilio_form(from_number, chat_id, strip_markdown(message))
+            form_data = _twilio_form(from_number, chat_id, strip_markdown(message, keep_link_targets=True))
             async with session.post(url, data=form_data, headers=headers, **_req_kw) as resp:
                 body = await resp.json()
                 if resp.status >= 400:
