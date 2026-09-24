@@ -48,3 +48,10 @@ async def test_a_messaging_service_replaces_the_bare_number(monkeypatch, env, se
     async with twilio(monkeypatch, **env) as forms:
         await send_both_ways("hi")
     assert forms == [{**sender, "To": "+15550000001", "Body": "hi"}] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_link_keeps_its_address(monkeypatch):
+    async with twilio(monkeypatch) as forms:
+        await send_both_ways("**Pay** [here](https://pay.example/i/42)")
+    assert [form["Body"] for form in forms] == ["Pay here\nhttps://pay.example/i/42"] * 2
