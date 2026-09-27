@@ -122,6 +122,28 @@ def _display_name(obj: dict, profile_key: str, default: str = "") -> str:
     return obj.get("localDisplayName", "") or (obj.get(profile_key, {}) or {}).get("displayName", default)
 
 
+def _reply_fields(quote: Any, chat_info: dict) -> dict[str, Any]:
+    """The ``MessageEvent`` reply fields for an item's ``quotedItem``: which message it answers, its text and author."""
+    quote = _as_dict(quote)
+    text = _as_dict(quote.get("content")).get("text")
+    message_id = quote.get("itemId") if quote.get("itemId") is not None else quote.get("sharedMsgId")
+    if not isinstance(text, str) or not text:
+        return {}
+    direction = _as_dict(quote.get("chatDir"))
+    kind, author_id, author_name = direction.get("type"), None, None
+    if kind == "directRcv":
+        contact = _as_dict(chat_info.get("contact"))
+        author_id, author_name = contact.get("contactId"), _display_name(contact, "profile")
+    elif kind == "groupRcv":
+        member = _as_dict(direction.get("groupMember"))
+        author_id, author_name = member.get("memberId"), _display_name(member, "memberProfile")
+    return dict(
+        # A quoted message the daemon no longer has carries no ID; the quote is still worth showing.
+        reply_to_message_id=str(message_id) if message_id is not None else "unknown", reply_to_text=text,
+        reply_to_author_id=str(author_id) if author_id is not None else None, reply_to_author_name=author_name or None,
+        reply_to_is_own_message=kind in ("directSnd", "groupSnd"))
+
+
 def _send_cmd(chat_id: str, items: list) -> str:
     """Structured ``/_send <target> json …`` addressing *chat_id* by ID. The bare ``@name`` / ``#[id]``
     syntax is a display-name lookup that silently drops unresolved names; json.dumps escapes text."""
@@ -687,9 +709,13 @@ class SimplexAdapter(BasePlatformAdapter):
             timestamp = datetime.now(tz=UTC)
         msg_event = MessageEvent(
             source=source, text=text or "", message_type=msg_type, media_urls=media_urls,
-            media_types=media_types, media_filenames=media_filenames, timestamp=timestamp, raw_message=chat_item)
+            media_types=media_types, media_filenames=media_filenames, timestamp=timestamp, raw_message=chat_item,
+            **_reply_fields(chat_item_data.get("quotedItem"), chat_info))
         logger.debug("SimpleX: message from %s in %s: %s", _redact_id(sender_id), chat_id[:20], (text or "")[:50])
         if msg_type == MessageType.TEXT and text:  # batch rapid-fire text into one combined message
+            key = self._text_batch_key(msg_event)
+            if (held := self._pending_text_batches.get(key)) is not None and held.reply_context_conflicts(msg_event):
+                await self._flush_text_batch_now(key)  # a merged input has room for one quote only
             self._enqueue_text_event(msg_event)
         else:
             await self.handle_message(msg_event)
