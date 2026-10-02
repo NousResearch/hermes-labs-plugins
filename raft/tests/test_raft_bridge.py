@@ -1,0 +1,65 @@
+"""The bridge child process and the wakes it delivers, with a stand-in ``raft`` command on PATH."""
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from aiohttp import ClientSession
+
+from gateway.config import PlatformConfig
+from raft_plugin.adapter import BRIDGE_TOKEN_HEADER, RaftAdapter
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in raft command is a script")
+
+
+@pytest.fixture
+def raft_cli(tmp_path, monkeypatch):
+    """``raft_cli(body)`` installs a ``raft`` that writes its environment to ``env.json`` and then runs *body*."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("RAFT_PROFILE", "agent")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    seen = tmp_path / "env.json"
+
+    def install(body="time.sleep(60)") -> Path:
+        script = bin_dir / "raft"
+        script.write_text(f"#!{sys.executable}\nimport json, os, signal, sys, time\n"
+                          f"with open({str(seen) + '.part'!r}, 'w') as f: json.dump(dict(os.environ), f)\n"
+                          f"os.replace({str(seen) + '.part'!r}, {str(seen)!r})\n{body}\n")
+        script.chmod(0o755)
+        return seen
+    return install
+
+
+async def until(condition, timeout=10):
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_a_wake_waits_while_hermes_is_paused():
+    from agent import estop
+
+    adapter = RaftAdapter(PlatformConfig(enabled=True, extra={"bridge_token": "t"}))
+    adapter.set_message_handler(AsyncMock())
+    adapter.handle_message = AsyncMock()
+    adapter._spawn_bridge = lambda port: setattr(adapter, "url", f"http://127.0.0.1:{port}/wake")
+    assert await adapter.connect()
+    try:
+        async with ClientSession() as http:
+            estop.engage("maintenance")
+            async with http.post(adapter.url, json={"eventId": "1"}, headers={BRIDGE_TOKEN_HEADER: "t"}) as resp:
+                assert resp.status == 503 and "Retry-After" in resp.headers
+            adapter.handle_message.assert_not_awaited()
+            estop.disengage()
+            async with http.post(adapter.url, json={"eventId": "1"}, headers={BRIDGE_TOKEN_HEADER: "t"}) as resp:
+                assert resp.status == 202
+            adapter.handle_message.assert_awaited_once()
+    finally:
+        estop.disengage()
+        await adapter.disconnect()
