@@ -359,7 +359,8 @@ class SimplexAdapter(BasePlatformAdapter):
         contact_req_id = (resp.get("contactRequest", {}) or {}).get("contactRequestId")
         if contact_req_id is not None:
             logger.info("SimpleX: auto-accepting contact request %s", _redact_id(str(contact_req_id)))
-            await self._send_command(f"/accept {contact_req_id}")
+            # This handler runs on the socket reader: waiting for the reply here would stop the reader that delivers it.
+            await self._send_fire_and_forget(f"/_accept {contact_req_id}")
 
     def _may_receive_file(self, chat_item: dict) -> bool:
         """/freceive makes the daemon fetch a sender-chosen XFTP file: only the gateway's explicit
@@ -507,7 +508,8 @@ class SimplexAdapter(BasePlatformAdapter):
         await self._safe_handle_chat_item(item, "SimpleX: error processing deferred file message")
 
     _EVENT_HANDLERS = {
-        "contactRequest": _on_contact_request, "rcvFileDescrReady": _on_rcv_file_descr_ready,
+        "receivedContactRequest": _on_contact_request, "contactRequest": _on_contact_request,
+        "rcvFileDescrReady": _on_rcv_file_descr_ready,
         "newChatItems": _on_new_chat_items, "newChatItem": _on_new_chat_item, "rcvFileComplete": _on_rcv_file_complete,
     }
 
@@ -688,7 +690,7 @@ class SimplexAdapter(BasePlatformAdapter):
         return None
 
     async def _send_fire_and_forget(self, command: str) -> bool:
-        """Send a command the daemon never replies to with a corrId (e.g. ``/freceive``);
+        """Send a command without waiting for a reply (all the socket reader itself may do);
         returns whether the WebSocket write succeeded."""
         return await self._send_ws({"corrId": self._make_corr_id(), "cmd": command})
 
