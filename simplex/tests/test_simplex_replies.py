@@ -1,13 +1,14 @@
 """What a send reports back, and how a reply reaches the chat."""
 
 import contextlib
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from fake_daemon import FakeDaemon, composed_text, wait_for
 from gateway.config import PlatformConfig
-from simplex_plugin.adapter import SimplexAdapter
+from simplex_plugin.adapter import SimplexAdapter, _standalone_send
 
 
 @contextlib.asynccontextmanager
@@ -105,3 +106,20 @@ async def test_a_failed_file_does_not_send_the_text_again(tmp_path):
         result = await adapter._send_with_retry("4", f"here it is MEDIA:{tmp_path}/report.pdf")
         assert not result.success and "fileNotFound" in result.error
         assert [text for text in texts(daemon) if text] == ["here it is"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("letter", ["a", "語", "\x1b"], ids=["ascii", "three-bytes", "escaped"])
+async def test_a_long_message_arrives_whole_in_parts_the_protocol_takes(letter):
+    long = "\n".join(letter * 99 for _ in range(150))
+
+    async with FakeDaemon() as daemon:
+        async with connected(daemon) as adapter:
+            assert adapter.splits_long_messages  # cron does not cut the output first
+            assert (await adapter.send("4", long)).success
+        live = texts(daemon)
+        daemon.commands.clear()
+        assert (await _standalone_send(PlatformConfig(enabled=True, extra={"ws_url": daemon.url}), "4", long))["success"]
+        for parts in (live, texts(daemon)):
+            assert len(parts) > 1 and all(len(json.dumps(p, ensure_ascii=False).encode()) <= 8002 for p in parts)
+            assert "".join(parts).count(letter) == long.count(letter)
