@@ -25,7 +25,7 @@ import time
 from collections import OrderedDict
 from datetime import datetime, timezone, UTC
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from weakref import WeakValueDictionary
 
 from urllib.parse import unquote
@@ -42,7 +42,9 @@ from gateway.platforms.event import MessageEvent, MessageType, shared_sender_suf
 
 logger = logging.getLogger(__name__)
 
-MAX_MESSAGE_LENGTH = 8000  # SimpleX has no hard limit; chunk for sanity
+# SimpleX caps an encoded chat message at 15,602 bytes (13,380 with post-quantum encryption). 8,000 JSON-escaped
+# bytes leave room for the envelope and for forwarding in groups.
+MAX_MESSAGE_LENGTH = 8000
 WS_RETRY_DELAY_INITIAL = 2.0
 WS_RETRY_DELAY_MAX = 60.0
 WS_READY_TIMEOUT = 10.0  # connect() waits this long for the listener's socket
@@ -149,6 +151,11 @@ def _file_key(chat_item: dict, file_id: int) -> str:
     return f"{chat_ref}:{file_id}"
 
 
+def _json_text_len(text: str) -> int:
+    """Bytes *text* takes inside the protocol's JSON message: escapes and non-ASCII letters count for more than one."""
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass")) - 2
+
+
 def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -192,6 +199,7 @@ class SimplexAdapter(BasePlatformAdapter):
     """SimpleX Chat adapter using the simplex-chat daemon WebSocket API."""
 
     MAX_MESSAGE_LENGTH = MAX_MESSAGE_LENGTH
+    splits_long_messages = True  # send() splits, so cron hands over the full output instead of cutting it
     SUPPORTS_MESSAGE_EDITING = False  # no edit_message: a streamed reply would leave a cut-off copy beside the final one
     serial_receive_loop = True  # the WebSocket loop awaits each event before reading the next
 
@@ -248,6 +256,10 @@ class SimplexAdapter(BasePlatformAdapter):
         logger.info(
             "SimpleX adapter initialized: url=%s auto_accept=%s groups=%s",
             self.ws_url, self.auto_accept, "enabled" if self.group_allow_from else "disabled")
+
+    @property
+    def message_len_fn(self) -> Callable[[str], int]:
+        return _json_text_len
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         try:
@@ -763,7 +775,7 @@ class SimplexAdapter(BasePlatformAdapter):
         notes or documents. A text the daemon neither accepted nor refused in time counts as sent, without a
         message ID: sending it again could deliver it twice."""
         media_paths: list[str] = []
-        reply: Optional[asyncio.Future] = None
+        parts: list = []  # in order: the reply to each text part (or why it was not written), then the files
         # Texts leave in call order: one without a tag must not overtake one whose files are being checked.
         async with self._text_order.setdefault(chat_id, asyncio.Lock()):
             if "MEDIA:" in content:
@@ -777,14 +789,17 @@ class SimplexAdapter(BasePlatformAdapter):
                     logger.warning("SimpleX: checking the files of a text timed out, sending it without them")
                 except (Exception, SystemExit) as exc:  # health: allow BLE001 -- the text still goes out (a config backend outage is a SystemExit)
                     logger.warning("SimpleX: cannot apply a profile's delivery policy, sending the text without its files: %s", exc)
-            if content:
+            for chunk in self.truncate_message(content, self.MAX_MESSAGE_LENGTH, _json_text_len) if content else ():
                 try:
-                    reply = await self._start_command(
-                        _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": content}}]))
+                    parts.append(await self._start_command(
+                        _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": chunk}}])))
                 except ConnectionError as e:
-                    return SendResult(success=False, error=str(e), retryable=True)
+                    parts.append(SendResult(success=False, error=str(e), retryable=True))
+                    break
 
         async def deliver(part) -> SendResult:
+            if isinstance(part, SendResult):
+                return part
             if isinstance(part, asyncio.Future):
                 resp = await self._reply(part, _SEND_REPLY_SECONDS)
                 return SendResult(success=True) if resp is None else _send_result(resp)
@@ -792,8 +807,8 @@ class SimplexAdapter(BasePlatformAdapter):
             return await (self.send_voice if is_voice else self.send_document)(chat_id, part)
 
         # Outside the lock, so the next text is not held up behind this one's reply. send_chunks marks a failure
-        # after the text arrived as partial: the caller then does not send the text again.
-        parts = [*([reply] if reply is not None else []), *media_paths]
+        # after some text arrived as partial: the caller then does not send that text again.
+        parts += media_paths
         return await send_chunks(parts, deliver) if parts else SendResult(success=True)
 
     async def list_channels(self) -> Optional[list[dict[str, Any]]]:
@@ -986,12 +1001,12 @@ async def _standalone_send(
     if not ws_url:
         return send_error("SimpleX standalone send: SIMPLEX_WS_URL is required")
     try:
-        payload = {
-            "corrId": f"{_CORR_PREFIX}snd-{int(time.time() * 1000)}",
-            "cmd": _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": message}}])}
         async with _wsclient.connect(ws_url, open_timeout=10, close_timeout=5) as ws:
-            await ws.send(json.dumps(payload))
-            await asyncio.sleep(0.5)  # let the daemon process the command before closing
+            for n, chunk in enumerate(BasePlatformAdapter.truncate_message(message, MAX_MESSAGE_LENGTH, _json_text_len)):
+                await ws.send(json.dumps({
+                    "corrId": f"{_CORR_PREFIX}snd-{int(time.time() * 1000)}-{n}",
+                    "cmd": _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": chunk}}])}))
+            await asyncio.sleep(0.5)  # let the daemon process the commands before closing
         return {"success": True, "platform": "simplex", "chat_id": chat_id}
     except Exception as e:
         return send_error(f"SimpleX send failed: {describe_proxy_error(e, env_proxy_for_redaction(ws_url)) or e}")  # websockets reads *_PROXY
