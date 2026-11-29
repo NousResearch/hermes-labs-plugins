@@ -128,7 +128,7 @@ class TestReconnectTriggersLedgerReplay:
         await asyncio.sleep(0)  # let the spawned task run
         await asyncio.sleep(0)
 
-        assert calls == [(Platform.WECOM, None)]
+        assert calls == [(Platform(wecom_adapter.PLATFORM_NAME), None)]
 
     @pytest.mark.asyncio
     async def test_redelivery_trigger_without_runner_is_noop(self):

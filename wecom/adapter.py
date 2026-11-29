@@ -325,7 +325,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        coro = redeliver(Platform.WECOM, profile=getattr(self, "_owner_profile", None))
+        coro = redeliver(Platform(PLATFORM_NAME), profile=getattr(self, "_owner_profile", None))
         if not asyncio.iscoroutine(coro):
             return
         task = asyncio.ensure_future(coro)
