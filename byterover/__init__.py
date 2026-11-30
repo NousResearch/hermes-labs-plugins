@@ -154,6 +154,8 @@ class ByteRoverMemoryProvider(MemoryProvider):
         self._auto_extract = _coerce_bool(self._config.get("auto_extract"), True)
         self._cwd, self._session_id, self._turn_count = "", "", 0
         self._sync_thread: Optional[threading.Thread] = None
+        self._curation_done = threading.Condition()
+        self._pending_curations = 0
 
     @property
     def name(self) -> str:
@@ -199,9 +201,16 @@ class ByteRoverMemoryProvider(MemoryProvider):
                     logger.info(on_done)
             except Exception as e:
                 logger.debug("ByteRover %s failed: %s", what, e)
+            finally:
+                with self._curation_done:
+                    self._pending_curations -= 1
+                    if not self._pending_curations:
+                        self._curation_done.notify_all()
 
         t = spawn_context_thread(_work, name=name)
-        t.start()
+        with self._curation_done:
+            t.start()
+            self._pending_curations += 1
         return t
 
     def _auto_extract_enabled(self, what: str) -> bool:
@@ -261,8 +270,8 @@ class ByteRoverMemoryProvider(MemoryProvider):
         return json.dumps(on_ok(result.get("output", ""))) if result["success"] else tool_error(result.get("error", fail_msg))
 
     def shutdown(self) -> None:
-        if self._sync_thread and self._sync_thread.is_alive():
-            self._sync_thread.join(timeout=10.0)
+        with self._curation_done:
+            self._curation_done.wait_for(lambda: self._pending_curations == 0, timeout=10.0)
 
 
 def _format_query_output(output: str) -> dict:
