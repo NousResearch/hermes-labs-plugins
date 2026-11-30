@@ -45,6 +45,7 @@ Add to `~/.hermes/.env`:
 
 ```bash
 RAFT_PROFILE=your-agent-profile
+RAFT_EXPECTED_AGENT_ID=your-agent-id   # shown on Raft's setup card; required by newer Raft CLIs
 ```
 
 That's it — the adapter auto-enables when `RAFT_PROFILE` is set. It generates a per-session bridge token, picks an ephemeral port, and spawns the bridge child process automatically when the gateway starts.
@@ -81,3 +82,6 @@ The adapter automatically spawns `raft agent bridge` as a child process, passing
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `RAFT_PROFILE` | Raft agent profile slug — auto-enables the adapter when set | _(required)_ |
+| `RAFT_EXPECTED_AGENT_ID` | Agent ID from Raft's setup card. Newer Raft CLIs refuse to start the bridge without it (`BRIDGE_EXPECTED_AGENT_REQUIRED`) | _(unset)_ |
+
+With several Hermes profiles in one gateway, set both in each profile's own `.env`. A profile never uses another's.

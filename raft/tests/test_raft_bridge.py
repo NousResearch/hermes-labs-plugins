@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from aiohttp import ClientSession
 
+from agent.secret_scope import set_multiplex_active
 from gateway.config import PlatformConfig
 from raft_plugin.adapter import BRIDGE_TOKEN_HEADER, RaftAdapter
 
@@ -98,3 +99,41 @@ async def test_a_slow_bridge_does_not_hold_up_the_gateway_when_it_stops(raft_cli
     await stopping
     assert ticks > 10  # the loop kept running
     assert bridge.poll() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own, expected", [
+    ({"RAFT_PROFILE": "second", "RAFT_EXPECTED_AGENT_ID": "agent-2"}, "agent-2"),
+    ({"RAFT_PROFILE": "second"}, None),
+], ids=["own-id", "no-id"])
+async def test_a_second_profile_never_gets_the_first_ones_agent(raft_cli, tmp_path, monkeypatch, own, expected):
+    from gateway.run import _profile_runtime_scope
+
+    seen = raft_cli()
+    root = tmp_path / "hermes"
+    second = root / "profiles" / "second"
+    second.mkdir(parents=True)
+    (root / ".env").write_text("RAFT_PROFILE=first\n")
+    (second / ".env").write_text("".join(f"{k}={v}\n" for k, v in own.items()))
+    monkeypatch.setenv("HERMES_HOME", str(root))
+    monkeypatch.setenv("RAFT_EXPECTED_AGENT_ID", "agent-1")
+    monkeypatch.setenv("SLOCK_HOME", "/first/slock")
+    set_multiplex_active(True)
+    try:
+        with _profile_runtime_scope(second):
+            adapter = RaftAdapter(PlatformConfig(enabled=True))
+            assert await adapter.connect()
+            await until(seen.exists)
+            await adapter.disconnect()
+        env = json.loads(seen.read_text())
+        assert (env["RAFT_PROFILE"], env.get("RAFT_EXPECTED_AGENT_ID"), env.get("SLOCK_HOME")) == ("second", expected, None)
+
+        seen.unlink()
+        with _profile_runtime_scope(root):  # the launch profile keeps what it was started with
+            adapter = RaftAdapter(PlatformConfig(enabled=True))
+            assert await adapter.connect()
+            await until(seen.exists)
+            await adapter.disconnect()
+        assert json.loads(seen.read_text())["RAFT_EXPECTED_AGENT_ID"] == "agent-1"
+    finally:
+        set_multiplex_active(False)
