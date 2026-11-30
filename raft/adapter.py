@@ -36,8 +36,9 @@ from agent.estop import check_paused
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, SendResult, merge_pending_message_event
 from gateway.platforms.event import MessageEvent, MessageType
-from gateway.platforms._shared import coerce_port, profile_scoped as _profile_scoped, secrets_match
+from gateway.platforms._shared import coerce_port, get_scoped_secret, profile_scoped as _profile_scoped, secrets_match
 from hermes_cli.process_identity import release_process_group_once_empty, spawn_owned
+from hermes_constants import get_routing_process_hermes_home, hermes_home_key
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,20 @@ def _resolve_raft_profile() -> str:
         except Exception:
             return ""
     return os.environ.get("RAFT_PROFILE", "").strip()
+
+
+# What a profile's own .env may set for its bridge, besides RAFT_PROFILE.
+_BRIDGE_ENV = ("RAFT_EXPECTED_AGENT_ID", "RAFT_HOME", "RAFT_PROFILE_DIR", "RAFT_AGENT_BRIDGE_STATE_DIR",
+               "SLOCK_HOME", "SLOCK_PROFILE_DIR")
+
+
+def _own_bridge_env(env: dict[str, str]) -> dict[str, str]:
+    """*env* with only this profile's Raft settings. In a gateway that serves several profiles the process environment
+    holds the launch profile's: another profile's bridge would look for the wrong agent and refuse to run."""
+    if not _profile_scoped() or hermes_home_key() == hermes_home_key(get_routing_process_hermes_home()):
+        return env
+    env = {k: v for k, v in env.items() if not k.upper().startswith(("RAFT_", "SLOCK_"))}
+    return env | {name: value for name in _BRIDGE_ENV if (value := (get_scoped_secret(name, "") or "").strip())}
 
 
 def check_raft_requirements() -> bool:
@@ -399,7 +414,7 @@ class RaftAdapter(BasePlatformAdapter):
                           "--wake-channel-endpoint", endpoint]
         from terminal_backends.local import hermes_subprocess_env
         # The raft CLI needs its own profile and channel token, never Hermes' credentials.
-        env = {**hermes_subprocess_env(), "RAFT_PROFILE": profile, "RAFT_CHANNEL_TOKEN": self._bridge_token}
+        env = {**_own_bridge_env(hermes_subprocess_env()), "RAFT_PROFILE": profile, "RAFT_CHANNEL_TOKEN": self._bridge_token}
         env["HOME"] = env["HERMES_REAL_HOME"]  # the raft CLI's own login lives under the user's HOME
         try:
             # Owned: the bridge dies with this gateway however it dies (a SIGKILLed or OOM-killed

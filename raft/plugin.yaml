@@ -19,6 +19,12 @@ requires_env:
     prompt: "Raft agent profile"
     password: false
     category: setting
+optional_env:
+  - name: RAFT_EXPECTED_AGENT_ID
+    description: "Agent ID from Raft's setup card; newer Raft CLIs refuse to start the bridge without it"
+    prompt: "Raft agent ID"
+    password: false
+    category: setting
 provides_hooks:
   - on_session_start
   - pre_llm_call
