@@ -16,6 +16,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from contextlib import suppress
 from datetime import datetime, timezone, UTC
 from pathlib import Path
@@ -270,7 +271,10 @@ def _compact(s: str) -> str:
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9 ]", "", _compact(s).lower())
+    text = unicodedata.normalize("NFC", _compact(s).lower())
+    if not any(ch.isalnum() for ch in text):
+        return text  # Symbol-only memories still need distinct keys.
+    return "".join(ch for ch in text if ch == " " or unicodedata.category(ch)[0] in "LMN")
 
 
 def _build_overlay(profile: dict, query_result: dict, local_entries: list[str] | None = None) -> str:
@@ -281,8 +285,9 @@ def _build_overlay(profile: dict, query_result: dict, local_entries: list[str] |
         out: list[str] = []
         for m in list(items or [])[:5]:
             c = _compact((m or {}).get("content") or "")
-            if c and _norm(c) not in seen:
-                seen.add(_norm(c))
+            key = _norm(c)
+            if c and key not in seen:
+                seen.add(key)
                 out.append(c)
         return out
 
