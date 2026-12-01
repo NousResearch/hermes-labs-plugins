@@ -206,6 +206,13 @@ class TestBuildOverlay:
         # The profile item matches a local entry, should be filtered
         assert result == ""
 
+    def test_unicode_local_entries_filter_equivalent_memories(self):
+        profile = {"memories": [{"content": text} for text in ("café", "cafe", "✔️", "✈️")]}
+        result = _build_overlay(profile, {}, local_entries=["Cafe\u0301", "✔️"])
+        assert result.splitlines() == [
+            "[RetainDB Context]", "Profile:", "- cafe", "- ✈️", "Relevant memories:", "- None",
+        ]
+
     def test_max_five_items_per_section(self):
         profile = {"memories": [{"content": f"Fact {i}"} for i in range(10)]}
         result = _build_overlay(profile, {})
@@ -276,6 +283,23 @@ class TestPrefetch:
         p = RetainDBMemoryProvider()
         p.queue_prefetch("test")
         assert spawned == []
+
+    def test_prefetch_keeps_distinct_chinese_memories(self):
+        provider = RetainDBMemoryProvider()
+        provider._client = MagicMock()
+        provider._client.get_profile.return_value = {"memories": [{"content": "喜欢绿茶"}]}
+        provider._client.query_context.return_value = {
+            "results": [{"content": "喜欢绿茶。"}, {"content": "周五开会"}],
+        }
+        provider._client.ask_user.return_value = {}
+        provider._client.get_agent_model.return_value = {}
+
+        provider.queue_prefetch("有什么安排")
+        for thread in provider._prefetch_threads:
+            thread.join(timeout=5)
+        assert provider.prefetch("有什么安排").splitlines() == [
+            "[RetainDB Context]", "Profile:", "- 喜欢绿茶", "Relevant memories:", "- 周五开会",
+        ]
 
     def test_prefetch_returns_empty_when_nothing_cached(self, tmp_path, monkeypatch):
         p = self._make_initialized_provider(tmp_path, monkeypatch)
