@@ -130,7 +130,7 @@ def test_init_fallback_uses_its_own_provider_model_hook(monkeypatch):
         skip_context_files=True, skip_memory=True, enabled_toolsets=[], api_mode="chat_completions",
     )
 
-    recompute_init_fallback_api_mode(agent, agent.client)
+    recompute_init_fallback_api_mode(agent, agent.client, {"provider": "copilot", "model": "grok-4.7"})
 
     assert agent.api_mode == "codex_responses"
 
