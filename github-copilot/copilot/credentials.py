@@ -495,10 +495,35 @@ def _derive_base_url_from_proxy_ep(token: str) -> Optional[str]:
     return f"https://{proxy_ep}"
 
 
+def _ghe_hostname() -> Optional[str]:
+    """``COPILOT_GH_HOST`` when it names a GitHub Enterprise host, else ``None``.
+
+    Mirrors ``_token_exchange_url``'s own host resolution (get_secret, not os.environ: the host
+    lives in the profile's .env next to the token, and one gateway process serves many profiles).
+    Some enterprise hosts (e.g. GHEC ``*.ghe.com``) answer the ``copilot_internal/v2/token``
+    exchange with a 404 rather than a usable token; ``get_copilot_api_token`` falls back to this
+    for those hosts instead of defaulting to the public ``api.githubcopilot.com``.
+    """
+    hostname = (get_secret("COPILOT_GH_HOST") or "").strip().rstrip("/")
+    if hostname.startswith(("https://", "http://")):
+        hostname = hostname.split("://", 1)[1]
+    if hostname and hostname.lower() != "github.com":
+        return hostname
+    return None
+
+
 def get_copilot_api_token(raw_token: str) -> tuple[str, Optional[str]]:
     """``(api_token, base_url)`` from the exchange, or ``(raw_token, None)`` when it fails
     (accounts that don't need exchange keep working). A fine-grained PAT is returned as-is: the
-    exchange endpoint 404s for it while the API takes it directly as the bearer token."""
+    exchange endpoint 404s for it while the API takes it directly as the bearer token.
+
+    When the exchange fails for a GitHub Enterprise host (``COPILOT_GH_HOST`` set to something
+    other than ``github.com``), the raw OAuth token is sent directly to ``copilot-api.<hostname>``
+    instead of silently defaulting to the public ``api.githubcopilot.com`` (which rejects an
+    enterprise-scoped token), matching the Copilot CLI's own GHE handling. Some GHE hosts answer
+    the exchange endpoint with 404 rather than a usable token (e.g. GHEC ``*.ghe.com`` hosts), so
+    this is a *fallback*, not a replacement for the exchange attempt.
+    """
     if not raw_token:
         return raw_token, None
     if _is_fine_grained_pat(raw_token):
@@ -508,6 +533,12 @@ def get_copilot_api_token(raw_token: str) -> tuple[str, Optional[str]]:
         return api_token, base_url
     except Exception as exc:
         logger.debug("Copilot token exchange failed, using raw token: %s", exc)
+        ghe_host = _ghe_hostname()
+        if ghe_host:
+            base_url = f"https://copilot-api.{ghe_host}"
+            logger.debug("GHE Copilot host %s: exchange failed, routing raw token to %s",
+                         ghe_host, base_url)
+            return raw_token, base_url
         return raw_token, None
 
 
