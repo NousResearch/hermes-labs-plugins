@@ -1,6 +1,6 @@
 [project]
 name = "hermes-dingtalk"
-version = "2.0.0"
+version = "2.1.0"
 description = "DingTalk gateway platform for Hermes Agent (Hermes Labs plugin, unsupported)"
 readme = "README.md"
 license = { text = "MIT" }
