@@ -4,6 +4,7 @@ The SDKs install with the plugin (its ``pyproject.toml``). config.yaml ``platfor
 ``extra.client_id`` / ``extra.client_secret`` (or DINGTALK_CLIENT_ID / DINGTALK_CLIENT_SECRET)."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -11,6 +12,8 @@ import time
 import traceback
 import uuid
 from datetime import datetime, UTC
+from functools import partial
+from pathlib import Path
 from typing import Any, Optional
 
 # Optional SDKs: catch broad Exception, not just ImportError — their transitive cryptography
@@ -45,6 +48,12 @@ except Exception:
     CARD_SDK_AVAILABLE = False
     dingtalk_card_client = dingtalk_card_models = dingtalk_robot_client = dingtalk_robot_models = None
     open_api_models = tea_util_models = None
+
+try:
+    from alibabacloud_dingtalk.conv_file_1_0 import client as conv_file_client, models as conv_file_models
+    from alibabacloud_dingtalk.storage_1_0 import client as storage_client, models as storage_models
+except Exception:
+    conv_file_client = conv_file_models = storage_client = storage_models = None
 
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.helpers import MessageDeduplicator, compile_mention_patterns
@@ -214,6 +223,9 @@ class DingTalkAdapter(BasePlatformAdapter):
         self._mention_patterns: list[re.Pattern] = self._compile_mention_patterns()
         self._allowed_users: set[str] = {item.lower() for item in self._csv_setting("allowed_users", "DINGTALK_ALLOWED_USERS")}
         self._stream_client = self._stream_task = self._http_client = self._card_sdk = self._robot_sdk = None
+        self._file_operator_union_id = str(extra.get("file_operator_union_id") or "").strip()
+        self._file_parent_id = str(extra.get("file_parent_id") or 0)
+        self._conv_file_sdk = self._storage_sdk = None
         self._robot_code: str = extra.get("robot_code") or self._client_id
         self._dedup = MessageDeduplicator(max_size=1000)
         self._session_webhooks: dict[str, tuple[str, int]] = {}  # chat_id -> (webhook, expired_time_ms)
@@ -247,6 +259,13 @@ class DingTalkAdapter(BasePlatformAdapter):
                     logger.info("[%s] Card SDK initialized with template: %s", self.name, self._card_template_id)
                 else:
                     logger.info("[%s] Robot SDK initialized (media download)", self.name)
+            if self._file_operator_union_id and conv_file_client and storage_client and open_api_models:
+                try:
+                    file_config = open_api_models.Config(protocol="https", region_id="central")
+                    self._conv_file_sdk = conv_file_client.Client(file_config)
+                    self._storage_sdk = storage_client.Client(file_config)
+                except Exception as exc:
+                    logger.warning("[%s] File SDK setup failed (%s)", self.name, type(exc).__name__)
             self._stream_client.register_callback_handler(dingtalk_stream.ChatbotMessage.TOPIC, _IncomingHandler(self, asyncio.get_running_loop()))
             self._stream_task = asyncio.create_task(self._run_stream())
             self._mark_connected()
@@ -376,6 +395,7 @@ class DingTalkAdapter(BasePlatformAdapter):
         if self._http_client:
             await self._http_client.aclose()
         self._http_client = self._stream_client = None
+        self._conv_file_sdk = self._storage_sdk = None
         for store in (self._session_webhooks, self._message_contexts, self._streaming_cards, self._done_emoji_fired, self._dedup, self._bg_tasks):
             store.clear()
         logger.info("[%s] Disconnected", self.name)
@@ -558,8 +578,94 @@ class DingTalkAdapter(BasePlatformAdapter):
         return SendResult(success=False, error=_NO_LOCAL_UPLOAD % ("image uploads", "media upload"))
 
     async def send_document(self, chat_id: str, file_path: str, caption: Optional[str] = None, file_name: Optional[str] = None, reply_to=None, metadata=None, **kwargs) -> SendResult:
-        """Webhook replies cannot upload local files."""
-        return SendResult(success=False, error=_NO_LOCAL_UPLOAD % ("file attachments", "message send"))
+        """Upload and send a local file through DingTalk conversation storage."""
+        union_id = self._file_operator_union_id
+        if not union_id:
+            return SendResult(success=False, error="Set platforms.dingtalk.extra.file_operator_union_id to send files.")
+        if self._conv_file_sdk is None or self._storage_sdk is None or self._http_client is None:
+            return SendResult(success=False, error="DingTalk file SDK is unavailable.")
+
+        path = Path(file_path).expanduser()
+        if not path.is_file():
+            return SendResult(success=False, error=f"File not found: {path.name}")
+        name = Path(file_name or path.name).name
+        stage = "getting an access token"
+        try:
+            token = await self._get_access_token()
+            if not token:
+                return SendResult(success=False, error="Unable to get DingTalk access token.")
+            stage = "resolving conversation storage"
+            space_response = await self._sdk_call(
+                self._conv_file_sdk.get_space_with_options_async,
+                conv_file_models.GetSpaceRequest(open_conversation_id=chat_id, union_id=union_id),
+                conv_file_models.GetSpaceHeaders,
+                token,
+            )
+            space_id = space_response.body.space.space_id
+            if not space_id:
+                return SendResult(success=False, error="DingTalk returned no conversation space ID.")
+            stage = "uploading the file"
+            dentry_id = await self._upload_document(space_id, union_id, token, path, name)
+            stage = "sending the file to the conversation"
+            response = await self._sdk_call(
+                self._conv_file_sdk.send_with_options_async,
+                conv_file_models.SendRequest(
+                    dentry_id=dentry_id, open_conversation_id=chat_id, space_id=space_id, union_id=union_id,
+                ),
+                conv_file_models.SendHeaders,
+                token,
+            )
+        except Exception as exc:
+            # SDK and HTTP exceptions can include access tokens or signed upload URLs.
+            return SendResult(success=False, error=f"DingTalk failed while {stage} ({type(exc).__name__}).")
+
+        if caption:
+            try:
+                caption_result = await self.send(chat_id, caption, reply_to=reply_to, metadata=metadata)
+                if not caption_result.success:
+                    logger.warning("[%s] File sent but caption delivery failed", self.name)
+            except Exception:
+                logger.warning("[%s] File sent but caption delivery failed", self.name)
+        return SendResult(success=True, message_id=dentry_id, raw_response=response)
+
+    async def _upload_document(self, space_id: str, union_id: str, token: str, path: Path, name: str) -> str:
+        data = await asyncio.to_thread(path.read_bytes)
+        precheck = storage_models.GetFileUploadInfoRequestOptionPreCheckParam(
+            md_5=hashlib.md5(data, usedforsecurity=False).hexdigest(),
+            name=name, parent_id=self._file_parent_id, size=len(data),
+        )
+        upload = await self._sdk_call(
+            partial(self._storage_sdk.get_file_upload_info_with_options_async, space_id),
+            storage_models.GetFileUploadInfoRequest(
+                multipart=False, protocol="HEADER_SIGNATURE", union_id=union_id,
+                option=storage_models.GetFileUploadInfoRequestOption(
+                    pre_check_param=precheck, prefer_intranet=False, storage_driver="DINGTALK",
+                ),
+            ),
+            storage_models.GetFileUploadInfoHeaders,
+            token,
+        )
+        signature = upload.body.header_signature_info
+        urls = signature.resource_urls if signature else None
+        if not upload.body.upload_key or not urls or not urls[0].startswith("https://"):
+            raise ValueError("DingTalk returned incomplete signed upload information")
+        put = await self._http_client.put(
+            urls[0], content=data, headers=signature.headers or {}, timeout=60.0, follow_redirects=False,
+        )
+        put.raise_for_status()
+        commit = await self._sdk_call(
+            partial(self._storage_sdk.commit_file_with_options_async, space_id),
+            storage_models.CommitFileRequest(
+                name=name, parent_id=self._file_parent_id, upload_key=upload.body.upload_key, union_id=union_id,
+            ),
+            storage_models.CommitFileHeaders,
+            token,
+        )
+        dentry = commit.body.dentry
+        dentry_id = getattr(dentry, "id", None) or getattr(dentry, "uuid", None)
+        if not dentry_id:
+            raise ValueError("DingTalk returned no committed file ID")
+        return dentry_id
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         """Return basic info about a DingTalk conversation."""
