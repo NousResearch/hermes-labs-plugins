@@ -632,5 +632,224 @@ class TestCardLifecycle:
         adapter_with_card._card_sdk.streaming_update_with_options_async.assert_awaited_once()
 
 # ---------------------------------------------------------------------------
+# Inbound media local caching
+# ---------------------------------------------------------------------------
+
+_PNG_1X1 = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+    b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+class _FakeStreamResponse:
+    def __init__(self, body: bytes, content_type: str = "application/octet-stream", exc: Exception | None = None):
+        self._body = body
+        self.headers = {"content-type": content_type}
+        self._exc = exc
+
+    def raise_for_status(self):
+        if self._exc:
+            raise self._exc
+
+    async def aiter_bytes(self):
+        yield self._body
+
+
+class _FakeAsyncClient:
+    def __init__(self, response: _FakeStreamResponse):
+        self._response = response
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return None
+
+    def stream(self, method: str, url: str):
+        resp = self._response
+
+        class _CM:
+            async def __aenter__(self):
+                return resp
+
+            async def __aexit__(self, *args):
+                return None
+
+        return _CM()
+
+
+class TestCacheInboundMedia:
+    """Resolved DingTalk media URLs must be cached locally so core native admission retains them."""
+
+    @pytest.mark.asyncio
+    async def test_caches_remote_png_with_octet_stream_header(self, monkeypatch):
+        import os
+        import utils.url_safety as url_safety
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        from gateway.session_envelope import _drop_remote_media
+
+        monkeypatch.setattr(url_safety, "is_safe_url", lambda _u: True)
+        monkeypatch.setattr(
+            url_safety,
+            "create_ssrf_safe_async_client",
+            lambda **_kw: _FakeAsyncClient(_FakeStreamResponse(_PNG_1X1, "application/octet-stream")),
+        )
+
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        msg = SimpleNamespace(extensions={})
+        urls, mtypes = await adapter._cache_media_locally(
+            ["https://static-legacy.dingtalk.com/media/pic_1"], ["image"], msg
+        )
+
+        assert len(urls) == 1
+        assert os.path.isabs(urls[0]) and os.path.exists(urls[0])
+        assert urls[0].endswith(".png")
+        assert mtypes == ["image/png"]
+
+        # Core native admission retains local paths instead of dropping them with a placeholder note.
+        from gateway.platforms.event import MessageEvent, MessageType
+        ev = MessageEvent(
+            text="",
+            message_type=MessageType.PHOTO,
+            source=adapter.build_source(chat_id="cid-1", user_id="u-1", chat_type="dm"),
+            message_id="m-1",
+            media_urls=urls,
+            media_types=mtypes,
+        )
+        admitted = _drop_remote_media(ev)
+        assert admitted.text == ""
+        assert admitted.media_urls == urls
+
+    @pytest.mark.asyncio
+    async def test_caches_remote_document_preserving_filename(self, monkeypatch):
+        import os
+        import utils.url_safety as url_safety
+        from dingtalk_plugin.adapter import DingTalkAdapter
+
+        monkeypatch.setattr(url_safety, "is_safe_url", lambda _u: True)
+        monkeypatch.setattr(
+            url_safety,
+            "create_ssrf_safe_async_client",
+            lambda **_kw: _FakeAsyncClient(_FakeStreamResponse(b"%PDF-1.4 demo", "application/pdf")),
+        )
+
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        msg = SimpleNamespace(extensions={"content": {"fileName": "report.pdf"}})
+        urls, mtypes = await adapter._cache_media_locally(
+            ["https://static-legacy.dingtalk.com/media/doc_1"], ["application/pdf"], msg
+        )
+
+        assert len(urls) == 1
+        assert os.path.isabs(urls[0]) and os.path.exists(urls[0])
+        assert urls[0].endswith("report.pdf")
+        assert mtypes == ["application/pdf"]
+
+    @pytest.mark.asyncio
+    async def test_blocks_unsafe_url_and_degrades_gracefully(self, monkeypatch):
+        import utils.url_safety as url_safety
+        from dingtalk_plugin.adapter import DingTalkAdapter
+
+        called = False
+
+        def _should_not_dial(**_kw):
+            nonlocal called
+            called = True
+            raise AssertionError("must not dial blocked URL")
+
+        monkeypatch.setattr(url_safety, "is_safe_url", lambda _u: False)
+        monkeypatch.setattr(url_safety, "create_ssrf_safe_async_client", _should_not_dial)
+
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        msg = SimpleNamespace(extensions={})
+        urls, mtypes = await adapter._cache_media_locally(
+            ["http://169.254.169.254/latest/meta-data/"], ["image"], msg
+        )
+
+        assert not called
+        assert urls == ["http://169.254.169.254/latest/meta-data/"]
+        assert mtypes == ["image"]
+
+    @pytest.mark.asyncio
+    async def test_http_failure_falls_back_without_crashing(self, monkeypatch):
+        import utils.url_safety as url_safety
+        from dingtalk_plugin.adapter import DingTalkAdapter
+
+        monkeypatch.setattr(url_safety, "is_safe_url", lambda _u: True)
+        monkeypatch.setattr(
+            url_safety,
+            "create_ssrf_safe_async_client",
+            lambda **_kw: _FakeAsyncClient(_FakeStreamResponse(b"", exc=RuntimeError("boom"))),
+        )
+
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        msg = SimpleNamespace(extensions={})
+        urls, mtypes = await adapter._cache_media_locally(
+            ["https://static-legacy.dingtalk.com/media/fail"], ["image"], msg
+        )
+
+        assert urls == ["https://static-legacy.dingtalk.com/media/fail"]
+        assert mtypes == ["image"]
+
+    @pytest.mark.asyncio
+    async def test_skips_local_paths_and_unresolved_codes(self, tmp_path, monkeypatch):
+        import utils.url_safety as url_safety
+        from dingtalk_plugin.adapter import DingTalkAdapter
+
+        monkeypatch.setattr(url_safety, "create_ssrf_safe_async_client", MagicMock(side_effect=AssertionError("should not download")))
+        local_file = str(tmp_path / "already_local.png")
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        msg = SimpleNamespace(extensions={})
+        urls, mtypes = await adapter._cache_media_locally(
+            [local_file, "raw_download_code_not_a_url"], ["image/png", "image"], msg
+        )
+
+        assert urls == [local_file, "raw_download_code_not_a_url"]
+        assert mtypes == ["image/png", "image"]
+
+    @pytest.mark.asyncio
+    async def test_on_message_emits_local_cached_path_for_picture(self, monkeypatch):
+        import os
+        import utils.url_safety as url_safety
+        from dingtalk_plugin.adapter import DingTalkAdapter
+
+        monkeypatch.setattr(url_safety, "is_safe_url", lambda _u: True)
+        monkeypatch.setattr(
+            url_safety,
+            "create_ssrf_safe_async_client",
+            lambda **_kw: _FakeAsyncClient(_FakeStreamResponse(_PNG_1X1, "application/octet-stream")),
+        )
+
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        adapter._get_access_token = AsyncMock(return_value="tok")
+        adapter._robot_sdk = MagicMock()
+        adapter._sdk_call = AsyncMock(
+            return_value=SimpleNamespace(body=SimpleNamespace(download_url="https://static-legacy.dingtalk.com/media/p1"))
+        )
+        captured = []
+        adapter.handle_message = AsyncMock(side_effect=lambda ev: captured.append(ev))
+
+        msg = _FakeChatbotMessage.from_dict({
+            "msgId": "msg-pic-1",
+            "conversationId": "cid-pic-1",
+            "conversationType": "1",
+            "senderId": "u-1",
+            "senderStaffId": "staff-1",
+            "senderNick": "Alice",
+        })
+        msg.message_type = "picture"
+        msg.image_content = SimpleNamespace(download_code="dl_code_1")
+        msg.extensions = {}
+
+        await adapter._on_message(msg)
+
+        assert len(captured) == 1
+        ev = captured[0]
+        assert len(ev.media_urls) == 1
+        assert os.path.isabs(ev.media_urls[0]) and os.path.exists(ev.media_urls[0])
+        assert ev.media_types == ["image/png"]
+
+
+# ---------------------------------------------------------------------------
 # AI Card Tests
 # ---------------------------------------------------------------------------

@@ -6,6 +6,7 @@ The SDKs install with the plugin (its ``pyproject.toml``). config.yaml ``platfor
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import traceback
@@ -48,7 +49,10 @@ except Exception:
 
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.helpers import MessageDeduplicator, compile_mention_patterns
-from gateway.platforms.base import BasePlatformAdapter, SendResult, describe_proxy_error, env_proxy_for_redaction
+from gateway.platforms.base import (
+    BasePlatformAdapter, SendResult, cache_media_bytes_async, describe_proxy_error,
+    env_proxy_for_redaction, read_httpx_body_with_limit, ssrf_redirect_guard,
+)
 from gateway.platforms.event import MessageEvent
 from gateway.platforms._shared import (
     apply_yaml_bridge as _apply_yaml_bridge, decode_json_list_literal as _decode_json_list_literal,
@@ -485,6 +489,8 @@ class DingTalkAdapter(BasePlatformAdapter):
         await self._resolve_media_codes(message)  # download codes -> URLs so vision tools can use them
         text = self._extract_text(message)
         msg_type, media_urls, media_types = self._extract_media(message)
+        if media_urls:
+            media_urls, media_types = await self._cache_media_locally(media_urls, media_types, message)
         if not text and not media_urls:
             return logger.debug("[%s] Empty message, skipping", self.name)
         source = self.build_source(chat_id=chat_id, chat_name=getattr(message, "conversation_title", None), chat_type="group" if is_group else "dm",
@@ -690,14 +696,86 @@ class DingTalkAdapter(BasePlatformAdapter):
                                             dingtalk_robot_models.RobotMessageFileDownloadHeaders, token)
             body = response.body if response else None
             url = getattr(body, "download_url", None) if body else None
-            if not body:
-                logger.warning("[%s] Failed to download media: empty response for code %s", self.name, code)
-            elif url and hasattr(obj, key):
+            if not body or not url:
+                logger.warning("[%s] Failed to download media: empty download_url for code %s (body=%r)", self.name, code, body)
+            elif hasattr(obj, key):
                 setattr(obj, key, url)
-            elif url and isinstance(obj, dict):
+            elif isinstance(obj, dict):
                 obj[key] = url
         except Exception as e:
             logger.error("[%s] Error resolving media code %s: %s", self.name, code, e)
+
+    @staticmethod
+    def _sniff_image_mime(data: bytes) -> str:
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if data.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if data.startswith((b"GIF87a", b"GIF89a")):
+            return "image/gif"
+        if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            return "image/webp"
+        return ""
+
+    async def _cache_media_locally(
+        self, media_urls: list[str], media_types: list[str], message: Any
+    ) -> tuple[list[str], list[str]]:
+        """Download resolved DingTalk remote media URLs into local cache paths.
+
+        Hermes core native admission requires local absolute paths in ``media_urls``
+        and drops remote URLs with a placeholder note.
+        """
+        from utils.url_safety import create_ssrf_safe_async_client, is_safe_url
+
+        ext_content = (getattr(message, "extensions", None) or {}).get("content")
+        default_filename = ext_content.get("fileName", "") if isinstance(ext_content, dict) else ""
+
+        async def _download_one(url: str, mtype: str) -> tuple[str, str]:
+            if os.path.isabs(url) or not url.startswith(("http://", "https://")):
+                return url, mtype
+            if not is_safe_url(url):
+                logger.warning("[%s] Blocked unsafe media download URL", self.name)
+                return url, mtype
+            low = (mtype or "").lower()
+            default_kind = (
+                "image" if low == "image" or low.startswith("image/")
+                else "audio" if low == "audio" or low.startswith("audio/")
+                else "video" if low == "video" or low.startswith("video/")
+                else None
+            )
+            limit_kind = default_kind or "document"
+            try:
+                async with create_ssrf_safe_async_client(
+                    timeout=30.0, follow_redirects=True, event_hooks={"response": [ssrf_redirect_guard]},
+                ) as client:
+                    async with client.stream("GET", url) as response:
+                        response.raise_for_status()
+                        data = await read_httpx_body_with_limit(response, media_type=limit_kind)
+                        resp_ct = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
+                sniffed = self._sniff_image_mime(data)
+                if sniffed:
+                    mime = sniffed
+                    default_kind = "image"
+                elif resp_ct and resp_ct != "application/octet-stream":
+                    mime = resp_ct
+                elif "/" in low:
+                    mime = low
+                else:
+                    mime = ""
+                cached = await cache_media_bytes_async(
+                    data, filename=default_filename, mime_type=mime, default_kind=default_kind,
+                )
+                if cached:
+                    logger.info("[%s] Cached inbound %s to %s (%s)", self.name, cached.kind, cached.path, cached.media_type)
+                    return cached.path, cached.media_type
+                logger.warning("[%s] Downloaded media failed validation (mtype=%s, bytes=%d)", self.name, mtype, len(data))
+            except Exception as e:
+                logger.warning("[%s] Failed to cache inbound media locally: %s", self.name, e)
+            return url, mtype
+
+        padded_types = [media_types[i] if i < len(media_types) else "" for i in range(len(media_urls))]
+        results = await asyncio.gather(*(_download_one(u, t) for u, t in zip(media_urls, padded_types)))
+        return [r[0] for r in results], [r[1] for r in results]
 
     @staticmethod
     def _normalize_markdown(text: str) -> str:
