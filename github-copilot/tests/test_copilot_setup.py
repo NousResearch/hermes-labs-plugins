@@ -86,3 +86,88 @@ def test_saved_token_is_what_the_card_reports(github, tmp_path):
     assert "COPILOT_GITHUB_TOKEN=gho_saved" in (tmp_path / ".env").read_text()
     status = profile.account_status()
     assert (status["logged_in"], status["source"], status["source_label"]) == (True, "env_var", "COPILOT_GITHUB_TOKEN")
+
+
+def _add_copilot_pool_row(token: str, *, label: str = "github-device-1", entry_id: str = "pool87"):
+    from agent.credential_pool import AUTH_TYPE_API_KEY, PooledCredential, load_pool
+
+    load_pool("copilot").add_entry(PooledCredential(
+        provider="copilot", id=entry_id, label=label, auth_type=AUTH_TYPE_API_KEY, priority=0,
+        source="manual:device_code", access_token=token, base_url="https://api.githubcopilot.com"))
+
+
+def test_account_status_reports_pool_only_login(github, monkeypatch):
+    profile, _fake = github
+    credentials = sys.modules[f"{type(profile).__module__}.credentials"]
+
+    monkeypatch.setattr(credentials, "get_copilot_api_token", lambda raw: (_ for _ in ()).throw(AssertionError("no network")))
+    _add_copilot_pool_row("ghu_pooled_token", label="work-copilot")
+
+    status = profile.account_status()
+    assert status["logged_in"] is True
+    assert status["source"] == "credential_pool"
+    assert status["source_label"] == "Credential pool (work-copilot)"
+    assert status["token_preview"] is None
+    assert status["has_refresh_token"] is False
+
+
+def test_account_status_pool_only_without_label(github):
+    profile, _fake = github
+    _add_copilot_pool_row("ghu_pooled_token", label="")
+
+    status = profile.account_status()
+    assert (status["logged_in"], status["source"], status["source_label"]) == (True, "credential_pool", "Credential pool")
+
+
+def test_account_status_prefers_env_over_pool(github):
+    profile, _fake = github
+    _add_copilot_pool_row("ghu_pooled_token", label="work-copilot")
+    profile.save_device_login("gho_env_wins")
+
+    status = profile.account_status()
+    assert (status["logged_in"], status["source"], status["source_label"]) == (True, "env_var", "COPILOT_GITHUB_TOKEN")
+
+
+def test_copilot_api_key_falls_back_to_pool_only_login(github, monkeypatch):
+    profile, _fake = github
+    credentials = sys.modules[f"{type(profile).__module__}.credentials"]
+    setup = sys.modules[f"{type(profile).__module__}.setup"]
+
+    _add_copilot_pool_row("ghu_pooled_token", label="github-device-1")
+    seen = []
+    monkeypatch.setattr(
+        credentials, "get_copilot_api_token",
+        lambda raw: (seen.append(raw), ("tid=exchanged_pool", None))[1],
+    )
+
+    api_key, source = setup.copilot_api_key()
+    assert api_key == "tid=exchanged_pool"
+    assert source == "credential_pool:copilot"
+    assert seen == ["ghu_pooled_token"]
+
+
+def test_copilot_api_key_keeps_already_exchanged_pool_token(github, monkeypatch):
+    profile, _fake = github
+    credentials = sys.modules[f"{type(profile).__module__}.credentials"]
+    setup = sys.modules[f"{type(profile).__module__}.setup"]
+
+    _add_copilot_pool_row("tid=already_exchanged;exp=9999999999", label="github-device-1")
+    monkeypatch.setattr(credentials, "get_copilot_api_token", lambda raw: (_ for _ in ()).throw(AssertionError("should not re-exchange")))
+
+    api_key, source = setup.copilot_api_key()
+    assert api_key == "tid=already_exchanged;exp=9999999999"
+    assert source == "credential_pool:copilot"
+
+
+def test_copilot_api_key_ignores_classic_pat_env_and_uses_pool(github, monkeypatch):
+    profile, _fake = github
+    credentials = sys.modules[f"{type(profile).__module__}.credentials"]
+    setup = sys.modules[f"{type(profile).__module__}.setup"]
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_classic_pat_unsupported")
+    _add_copilot_pool_row("ghu_pooled_token", label="github-device-1")
+    monkeypatch.setattr(credentials, "get_copilot_api_token", lambda raw: ("tid=from_pool", None))
+
+    api_key, source = setup.copilot_api_key()
+    assert api_key == "tid=from_pool"
+    assert source == "credential_pool:copilot"
