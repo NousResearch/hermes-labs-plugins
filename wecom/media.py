@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlparse
 from gateway.platforms.base import SendResult, cache_document_from_bytes_async, cache_image_from_bytes_async
 
 from ._i18n import t
+from .streaming import STREAM_NOT_SUBSCRIBED_ERRCODE  # media failures must trigger the same 846609 recovery
 
 logger = logging.getLogger("plugins.platforms.wecom.adapter")
 
@@ -328,7 +329,7 @@ class WeComMediaMixin:
             return SendResult(success=False, error="Timeout sending media to WeCom")
         except Exception as exc:
             logger.error("[%s] Failed to send media %s: %s", self.name, media_source, exc)
-            return SendResult(success=False, error=str(exc))
+            return self._send_failure(str(exc), str(STREAM_NOT_SUBSCRIBED_ERRCODE) in str(exc))
         raw: dict[str, Any] = {"upload": upload_result, "media": media_response}
         downgrade = self.warning_text(f"ℹ️ {prepared['downgrade_note']}") if prepared["downgraded"] and prepared["downgrade_note"] else None
         for key, text in (("caption", caption), ("downgrade", downgrade or None)):
