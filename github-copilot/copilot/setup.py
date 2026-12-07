@@ -50,11 +50,19 @@ def _copilot_catalog(api_key: str):
 
 
 def copilot_api_key() -> tuple[str, str]:
-    """``(Copilot API token, source env var)`` for a setup flow: the first supported env token,
-    exchanged (the raw token when the exchange is unavailable); ``("", "")`` when there is none."""
-    from .credentials import get_copilot_api_token, resolve_copilot_token
+    """``(Copilot API token, source)`` for a setup flow: the first supported env token, else the
+    active credential-pool row (``hermes auth add copilot``), exchanged (the raw token when the
+    exchange is unavailable); ``("", "")`` when there is none."""
+    from .credentials import _pool_token, get_copilot_api_token, resolve_copilot_token, validate_copilot_token
     raw, source = resolve_copilot_token()
-    return (get_copilot_api_token(raw)[0], source) if raw else ("", "")
+    if not raw:
+        with contextlib.suppress(Exception):
+            raw, source = _pool_token()
+    if not raw:
+        return "", ""
+    if not validate_copilot_token(raw)[0]:
+        return raw, source  # pool row already holding an exchanged API token
+    return get_copilot_api_token(raw)[0], source
 
 
 def _raw_model_ids(api_key: str) -> list:
@@ -183,8 +191,9 @@ def setup_reasoning_efforts(model: str) -> tuple:
 
 
 def account_status() -> dict[str, Any]:
-    """Card status from the env-token ladder only (no token exchange: this runs
-    on every Accounts list). A token here is managed on the Keys tab, so it reads as ``env_var``."""
+    """Card status from the env-token ladder, else the ``copilot`` credential pool (no token
+    exchange or subprocess: this runs on every Accounts list). An env token is managed on the Keys
+    tab (``env_var``); a ``hermes auth add copilot`` row reads as ``credential_pool``."""
     from hermes_cli.config import get_env_value
     from .credentials import COPILOT_ENV_VARS, validate_copilot_token
     from agent.secret_scope import secret_source_label
@@ -193,6 +202,17 @@ def account_status() -> dict[str, Any]:
         if token and validate_copilot_token(token)[0]:
             return {"logged_in": True, "source": "env_var", "source_label": f"{var}{secret_source_label(var)}",
                     "token_preview": None, "expires_at": None, "has_refresh_token": False}
+    with contextlib.suppress(Exception):
+        from agent.credential_pool import load_pool
+        pool = load_pool("copilot")
+        entry = pool.peek() or next(
+            (e for e in pool.entries() if str(getattr(e, "access_token", "") or "").strip()), None)
+        if entry is not None and str(getattr(entry, "access_token", "") or "").strip():
+            label = str(getattr(entry, "label", "") or "").strip()
+            source_label = f"Credential pool ({label})" if label else "Credential pool"
+            return {"logged_in": True, "source": "credential_pool", "source_label": source_label,
+                    "token_preview": None, "expires_at": None,
+                    "has_refresh_token": bool(getattr(entry, "refresh_token", None))}
     return {"logged_in": False, "source": None}
 
 
