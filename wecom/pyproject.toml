@@ -1,6 +1,6 @@
 [project]
 name = "hermes-wecom"
-version = "2.0.0"
+version = "2.0.1"
 description = "WeCom (Enterprise WeChat) gateway platform for Hermes Agent: AI Bot and callback-app modes (Hermes Labs plugin, unsupported)"
 readme = "README.md"
 license = { text = "MIT" }
