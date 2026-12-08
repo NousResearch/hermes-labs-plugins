@@ -11,6 +11,7 @@ import dataclasses
 import logging
 import time
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from .helpers import ASTRA_EFFORTS, base_url_host_matches, clamp_effort, get_json, is_astra_model
 
@@ -218,11 +219,12 @@ def _fetch_github_models(api_key: Optional[str] = None, timeout: float = 5.0) ->
 
 def copilot_picker_catalog(force_refresh: bool = False) -> Optional[list[str]]:
     """The account's live catalog ids, else None: core then serves ``STATIC_MODELS`` (the profile's
-    ``static_models``) marked as a placeholder, never cached as the account's catalog."""
+    ``static_models``) marked as a placeholder, never cached as the account's catalog. None also when
+    ``model.base_url`` routes Copilot to a relay: the token then never goes to GitHub."""
     from .activation import github_calls_allowed
 
     if _configured_off_github_base_url():
-        return None  # relay_aware_catalog contract: never send the credential past the configured relay
+        return None  # relay_aware_catalog contract: a relay's credential never goes to GitHub
     try:
         # Provider listings (``hermes status``, pickers, Desktop) warm every listed provider's
         # catalog; a home that never chose Copilot keeps the curated list and GitHub is not called.
@@ -242,10 +244,11 @@ def _is_github_models_base_url(base_url: Optional[str]) -> bool:
 
 
 def _configured_off_github_base_url() -> bool:
-    """Whether config.yaml routes this profile to a ``model.base_url`` on a host GitHub does not run.
+    """Whether config.yaml routes this profile to a ``model.base_url`` outside ``HOSTNAMES``.
 
-    Such a URL is a relay: the live catalog would send the account's token to GitHub instead.
-    A config that does not load, or a URL that does not parse, counts as a relay."""
+    Such a URL is a relay: the live catalog would send the account's token to GitHub instead. The
+    ``METADATA_HOSTNAMES`` take other credentials, so they are relays too. A config that does not
+    load, or a URL that does not parse, counts as a relay."""
     from .activation import COPILOT_PROVIDER_IDS
 
     try:
@@ -257,9 +260,12 @@ def _configured_off_github_base_url() -> bool:
     if not isinstance(model, dict) or str(model.get("provider") or "").strip().lower() not in COPILOT_PROVIDER_IDS:
         return False
     base_url = str(model.get("base_url") or "").strip()
+    if not base_url:
+        return False
     try:
-        return bool(base_url) and not _is_github_models_base_url(base_url)
-    except ValueError:  # urllib rejects the host (``https://[broken``): no GitHub host, so a relay
+        urlsplit(base_url).port  # raises ValueError on a port that does not parse
+        return not any(base_url_host_matches(base_url, host) for host in HOSTNAMES)
+    except ValueError:  # urllib rejects the URL (``https://[broken``, ``:abc``): no GitHub host, so a relay
         return True
 
 
