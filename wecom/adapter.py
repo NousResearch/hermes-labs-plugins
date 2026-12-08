@@ -323,7 +323,12 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                 await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS)
                 try:
                     if self._ws and not self._ws.closed:
-                        await self._send_json({"cmd": APP_CMD_PING, "headers": {"req_id": self._new_req_id("ping")}, "body": {}})
+                        await self._send_json(
+                            {
+                                "cmd": APP_CMD_PING,
+                                "headers": {"req_id": self._new_req_id("ping")},
+                            }
+                        )
                 except Exception as exc:
                     logger.debug("[%s] Heartbeat send failed: %s", self.name, exc)
         except asyncio.CancelledError:
@@ -459,7 +464,11 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         if reply_text and not has_reply_context:  # quote-only message: the quote becomes the text
             text = reply_text
         if not text and not media_urls:
-            logger.info("[%s] Empty WeCom message skipped: is_group=%s chat=%s msgtype=%r", self.name, is_group, chat_id, body.get("msgtype"))
+            # Container shape (keys/types only — url sign tokens are never logged) for
+            # payload forensics: distinguishes "no url key" from "not a dict" from "download/decrypt failed".
+            _mf = {k: (sorted(v.keys()) if isinstance(v, dict) else type(v).__name__)
+                   for k, v in body.items() if k in ("image", "file", "video", "voice", "mixed")}
+            logger.info("[%s] Empty WeCom message skipped: is_group=%s chat=%s msgtype=%r body_keys=%s media_fields=%s", self.name, is_group, chat_id, body.get("msgtype"), sorted(body.keys()), _mf)
             return
         source = self.build_source(chat_id=chat_id, chat_type="group" if is_group else "dm", user_id=sender_id or None, user_name=sender_id or None,
                                    message_id=msg_id)
@@ -529,6 +538,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
             return MessageType.DOCUMENT
         if any(mtype.startswith("image/") for mtype in media_types):
             return MessageType.TEXT if text else MessageType.PHOTO
+        if any(mtype.startswith("video/") for mtype in media_types):
+            return MessageType.TEXT if text else MessageType.VIDEO
         if str(body.get("msgtype") or "").lower() == "voice":
             return MessageType.VOICE
         return MessageType.TEXT
@@ -715,14 +726,50 @@ def qr_scan_for_bot_info(*, timeout_seconds: int = _QR_POLL_TIMEOUT) -> Optional
     return None
 
 
-async def _send_via(adapter, chat_id, message, *, live: bool):
+# Same extension rule core's outbound sender uses; kept here because that helper is not plugin API.
+_STANDALONE_IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"})
+_STANDALONE_VIDEO_EXTS = frozenset({".mp4", ".mov", ".avi", ".mkv", ".webm", ".3gp"})
+
+
+def _media_send_method(path, is_voice: bool, *, force_document: bool) -> str:
+    ext = os.path.splitext(str(path))[1].lower()
+    if force_document:
+        return "send_document"
+    if ext in _STANDALONE_IMAGE_EXTS:
+        return "send_image_file"
+    if ext in _STANDALONE_VIDEO_EXTS:
+        return "send_video"
+    return "send_voice" if is_voice else "send_document"
+
+
+async def _send_via(adapter, chat_id, message, *, live: bool, media_files=None, force_document=False):
+    """Send the text, then each MEDIA attachment through its native adapter method.
+
+    Without a running gateway, core routes a media send to ``standalone_sender_fn`` with
+    ``media_files`` / ``force_document``; calling only ``adapter.send`` reported success while the
+    attachment was dropped (#153045)."""
+    label = "WeCom live adapter" if live else "WeCom"
     try:
-        result = await adapter.send(chat_id, message)
+        result = None
+        if (message or "").strip():
+            result = await adapter.send(chat_id, message)
+            if not result.success:
+                return send_error(f"{label} send failed: {result.error}")
+            if not media_files:
+                return {"success": True, "platform": "wecom", "chat_id": chat_id,
+                        "message_id": result.message_id}
+        for media_path, is_voice in media_files or ():
+            method = _media_send_method(media_path, bool(is_voice), force_document=force_document)
+            result = await getattr(adapter, method)(chat_id, media_path)
+            if not result.success:
+                return send_error(f"{label} media send failed: {result.error}")
     except Exception as e:
-        return send_error(f"WeCom{' live adapter' if live else ''} send failed: {describe_proxy_error(e, env_proxy_for_redaction(adapter._ws_url, trust_env=gateway_trust_env())) or e}")
+        return send_error(f"{label} send failed: {describe_proxy_error(e, env_proxy_for_redaction(adapter._ws_url, trust_env=gateway_trust_env())) or e}")
+    if result is None:
+        return send_error(f"{label} send failed: no deliverable text or media")
     if result.success:
         return {"success": True, "platform": "wecom", "chat_id": chat_id, "message_id": result.message_id}
-    return send_error(f"WeCom send failed: {result.error}")
+    return send_error(f"{label} send failed: {result.error}")
 
 
 async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_files=None, force_document=False):
@@ -738,7 +785,8 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
     except Exception:
         adapter = None
     if adapter is not None:
-        return await _send_via(adapter, chat_id, message, live=True)
+        return await _send_via(adapter, chat_id, message, live=True,
+                               media_files=media_files, force_document=force_document)
     if not check_wecom_requirements():
         return send_error("WeCom requirements not met. Need aiohttp + WECOM_BOT_ID/SECRET.")
     try:
@@ -746,7 +794,8 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
         if not await adapter.connect():
             return send_error(f"WeCom: failed to connect - {getattr(adapter, 'fatal_error_message', None) or 'unknown error'}")
         try:
-            return await _send_via(adapter, chat_id, message, live=False)
+            return await _send_via(adapter, chat_id, message, live=False,
+                                   media_files=media_files, force_document=force_document)
         finally:
             await adapter.disconnect()
     except Exception as e:

@@ -1,6 +1,6 @@
 name: byterover
 label: ByteRover
-version: 2.0.0
+version: 2.0.1
 requires_hermes: ">=0.22.0"  # oldest tested release: spawn_context_thread, strip_launch_profile_env
 description: >
   ByteRover memory provider for Hermes Agent (Hermes Labs plugin: built by Nous Research,
