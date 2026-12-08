@@ -715,6 +715,22 @@ def qr_scan_for_bot_info(*, timeout_seconds: int = _QR_POLL_TIMEOUT) -> Optional
     return None
 
 
+# Same extension rule core's outbound sender uses; kept here because that helper is not plugin API.
+_STANDALONE_IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"})
+_STANDALONE_VIDEO_EXTS = frozenset({".mp4", ".mov", ".avi", ".mkv", ".webm", ".3gp"})
+
+
+def _media_send_method(path, is_voice: bool, *, force_document: bool) -> str:
+    ext = os.path.splitext(str(path))[1].lower()
+    if force_document:
+        return "send_document"
+    if ext in _STANDALONE_IMAGE_EXTS:
+        return "send_image_file"
+    if ext in _STANDALONE_VIDEO_EXTS:
+        return "send_video"
+    return "send_voice" if is_voice else "send_document"
+
+
 async def _send_via(adapter, chat_id, message, *, live: bool, media_files=None, force_document=False):
     """Send the text, then each MEDIA attachment through its native adapter method.
 
@@ -731,10 +747,8 @@ async def _send_via(adapter, chat_id, message, *, live: bool, media_files=None, 
             if not media_files:
                 return {"success": True, "platform": "wecom", "chat_id": chat_id,
                         "message_id": result.message_id}
-        from gateway.outbound.senders import _adapter_media_method
         for media_path, is_voice in media_files or ():
-            ext = os.path.splitext(str(media_path))[1].lower()
-            method, _kind = _adapter_media_method(ext, bool(is_voice), force_document=force_document)
+            method = _media_send_method(media_path, bool(is_voice), force_document=force_document)
             result = await getattr(adapter, method)(chat_id, media_path)
             if not result.success:
                 return send_error(f"{label} media send failed: {result.error}")
