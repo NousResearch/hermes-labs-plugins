@@ -192,6 +192,9 @@ def _token_exchange_url() -> str:
     return f"https://api.{host}/copilot_internal/v2/token"
 
 _EDITOR_VERSION = "vscode/1.104.1"
+# VS Code's Copilot Chat sends its extension version with every request; corporate Copilot
+# proxies that enforce a minimum client version reject a request without it (#116).
+_EDITOR_PLUGIN_VERSION = "copilot-chat/0.26.7"
 _GITHUB_API_VERSION = "2026-08-01"
 _EXCHANGE_USER_AGENT = "GitHubCopilotChat/0.26.7"
 
@@ -530,6 +533,8 @@ def copilot_request_headers(
         # Without a dated API version /models caps Claude/GPT-6 at 200-272K
         # max_prompt_tokens; with it the real window (~936K-1M) is reported.
         "X-GitHub-Api-Version": _GITHUB_API_VERSION}
+    if not is_pat:
+        headers["Editor-Plugin-Version"] = _EDITOR_PLUGIN_VERSION
     if is_vision:
         headers["Copilot-Vision-Request"] = "true"
     return headers
