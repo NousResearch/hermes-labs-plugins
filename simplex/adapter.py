@@ -288,6 +288,7 @@ class SimplexAdapter(BasePlatformAdapter):
         self._timed_out_file_ids: OrderedDict[str, None] = OrderedDict()
         self._max_timed_out_files = 500
         self._file_wait_seconds = _FILE_WAIT_SECONDS
+        self._file_recovery_task: Optional[asyncio.Task] = None  # re-check of waiting files after a reconnect
         self._pending_responses: dict[str, asyncio.Future] = {}  # awaited command replies
         self._corr_counter = 0
         self._text_order: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()  # chat_id -> send() order
@@ -340,6 +341,7 @@ class SimplexAdapter(BasePlatformAdapter):
         self._running = False
         await cancel_task(self._ws_task)
         await cancel_task(self._health_task)
+        await cancel_task(self._file_recovery_task)
         if self._ws:
             with contextlib.suppress(Exception):
                 await self._ws.close()
@@ -376,6 +378,9 @@ class SimplexAdapter(BasePlatformAdapter):
                     backoff = WS_RETRY_DELAY_INITIAL
                     self._last_ws_activity = time.time()
                     logger.info("SimpleX WS: connected")
+                    if self._pending_file_transfers or self._timed_out_file_ids:  # their completion may have been missed
+                        await cancel_task(self._file_recovery_task)
+                        self._file_recovery_task = asyncio.create_task(self._recover_pending_files())
                     async for raw in ws:
                         if not self._running:
                             break
@@ -467,9 +472,8 @@ class SimplexAdapter(BasePlatformAdapter):
             return self._is_sender_authorized(sender_id, "group", f"group:{group_id}") is True
         return False
 
-    async def _request_file(self, chat_item: dict, file_id: int) -> None:
+    async def _request_file(self, key: str, file_id: int) -> None:
         """Ask the daemon for an XFTP file once per conversation-scoped transfer."""
-        key = _file_key(chat_item, file_id)
         if key in self._requested_files:
             return
         # approved_relays: without it the daemon refuses any file on a relay the bot's own profile does not list
@@ -489,7 +493,7 @@ class SimplexAdapter(BasePlatformAdapter):
                 logger.debug("SimpleX: not receiving fileId=%s from an unauthorized sender", file_id)
                 return
             logger.debug("SimpleX: rcvFileDescrReady for fileId=%s — sending /freceive", file_id)
-            await self._request_file(chat_item, file_id)
+            await self._request_file(_file_key(chat_item, file_id), file_id)
 
     async def _on_new_chat_items(self, resp: dict) -> None:
         chat_items = resp.get("chatItems", []) or []
@@ -519,7 +523,7 @@ class SimplexAdapter(BasePlatformAdapter):
                 if (evicted_task := self._pending_file_timeouts.pop(evicted_key, None)) is not None:
                     evicted_task.cancel()
         self._pending_file_transfers[key] = chat_item
-        await self._request_file(chat_item, file_id)
+        await self._request_file(key, file_id)
         if (prev := self._pending_file_timeouts.pop(key, None)) is not None:
             prev.cancel()
         self._pending_file_timeouts[key] = asyncio.create_task(self._expire_pending_file(key, file_id))
@@ -531,6 +535,7 @@ class SimplexAdapter(BasePlatformAdapter):
         except asyncio.CancelledError:
             return
         self._pending_file_timeouts.pop(key, None)
+        await self._recover_file(key, file_id)  # the daemon may have it, and only the completion event was missed
         pending = self._pending_file_transfers.pop(key, None)
         if pending is None:
             return
@@ -544,6 +549,29 @@ class SimplexAdapter(BasePlatformAdapter):
             self._timed_out_file_ids.popitem(last=False)
         pending["_hermes_deliver_without_file"] = True
         await self._safe_handle_chat_item(pending, "SimpleX: error delivering deferred file message")
+
+    async def _recover_file(self, key: str, file_id: int) -> None:
+        """Ask the daemon where a transfer stands: a finished file is delivered as if its completion event had
+        arrived, one that never started is requested again. *key* was recorded for an authorized sender."""
+        resp = _as_dict(await self._send_command(f"/fstatus {file_id}", timeout=10.0))
+        # The reply has unnamed fields: {"type": "fileTransferStatusXFTP", "data": [user, {chatInfo, chatItem}]}.
+        data = resp.get("data")
+        item = _as_dict(data[1] if isinstance(data, list) and len(data) == 2 else resp.get("chatItem"))
+        if _file_key(item, file_id) != key:
+            return  # an error, or another conversation's file
+        status = _as_dict(_as_dict(_as_dict(item.get("chatItem")).get("file")).get("fileStatus")).get("type")
+        if status == "rcvComplete":
+            await self._on_rcv_file_complete({"chatItem": item})
+        elif status == "rcvInvitation":
+            self._requested_files.pop(key, None)
+            await self._request_file(key, file_id)
+        elif status in _TERMINAL_FAILED_FILE_STATUSES or status == "rcvError":
+            self._timed_out_file_ids.pop(key, None)  # never coming
+
+    async def _recover_pending_files(self) -> None:
+        for key in [*self._pending_file_transfers, *self._timed_out_file_ids]:
+            if key in self._pending_file_transfers or key in self._timed_out_file_ids:
+                await self._recover_file(key, int(key.rsplit(":", 1)[-1]))
 
     def _pop_pending_transfer(self, event_item: dict, file_id: int) -> tuple[Optional[str], Optional[dict]]:
         """Pop parked transfer by conversation key, falling back to ``fileId`` suffix only when the

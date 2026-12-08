@@ -7,7 +7,8 @@ import sys
 
 import pytest
 
-from fake_daemon import FakeDaemon
+import simplex_plugin.adapter as _simplex
+from fake_daemon import FakeDaemon, wait_for
 from gateway.config import PlatformConfig
 from simplex_plugin.adapter import SimplexAdapter
 
@@ -91,3 +92,39 @@ async def test_a_contact_picked_by_name_is_addressed_by_id(monkeypatch):
 def test_a_mistyped_batch_delay_does_not_keep_simplex_from_starting(monkeypatch):
     monkeypatch.setenv("HERMES_SIMPLEX_TEXT_BATCH_DELAY", "0.8s")
     assert make_adapter("ws://127.0.0.1:1")._text_batch_delay_seconds == 0.8
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_finished_while_the_socket_was_down_is_delivered(tmp_path, monkeypatch):
+    monkeypatch.setattr(_simplex, "WS_RETRY_DELAY_INITIAL", 0.01)
+    report = tmp_path / "report.pdf"
+    report.write_text("x")
+
+    def item(**file):
+        return {"chatInfo": {"type": "direct", "contact": {"contactId": 4, "localDisplayName": "alice"}},
+                "chatItem": {"chatDir": {"type": "directRcv"}, "meta": {"itemTs": "2026-01-01T00:00:00Z"},
+                             "content": {"type": "rcvMsgContent", "msgContent": {"type": "file", "text": "read this"}},
+                             "file": {"fileId": 8, "fileName": "report.pdf", **file}}}
+
+    def reply(cmd):
+        done = item(fileSource={"filePath": str(report)}, fileStatus={"type": "rcvComplete"})
+        return {"type": "fileTransferStatusXFTP", "data": [{}, done]} if cmd == "/fstatus 8" else None
+
+    async with FakeDaemon(reply=reply) as daemon:
+        adapter = make_adapter(daemon.url)
+        adapter.set_authorization_check(lambda *_args: True)
+        events = []
+
+        async def capture(event):
+            events.append(event)
+        adapter.handle_message = capture
+        assert await adapter.connect()
+        try:
+            await daemon.emit({"type": "newChatItems", "chatItems": [item(fileStatus={"type": "rcvInvitation"})]})
+            await daemon.saw("/freceive 8")
+            for ws in list(daemon.clients):  # the completion event is lost with the socket
+                await ws.close()
+            await wait_for(lambda: events)
+            assert [(e.text, e.media_urls) for e in events] == [("read this", [str(report)])]
+        finally:
+            await adapter.disconnect()
