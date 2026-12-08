@@ -88,6 +88,9 @@ class TestRequestHeaders:
         headers = copilot_request_headers(token="tid=abc;exp=1")
         assert headers["Copilot-Integration-Id"] == "vscode-chat"
         assert headers["Editor-Version"].startswith("vscode/")
+        # A version-enforcing Copilot proxy rejects a VS Code identity without its Chat
+        # extension version (#116).
+        assert headers["Editor-Plugin-Version"].startswith("copilot-chat/")
 
     def test_fine_grained_pat_claims_the_cli_attribution(self):
         """The VS Code ids answer a fine-grained PAT with 400 "Personal Access Tokens are not
@@ -97,6 +100,7 @@ class TestRequestHeaders:
         assert headers["Copilot-Integration-Id"] == "copilot-developer-cli"
         assert headers["Editor-Version"].startswith("copilot/")
         assert headers["x-initiator"] == "agent"
+        assert "Editor-Plugin-Version" not in headers
 
     def test_env_token_selects_the_attribution_without_a_token_argument(self, monkeypatch):
         from github_copilot_plugin.copilot.credentials import copilot_request_headers
