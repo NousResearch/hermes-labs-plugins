@@ -184,7 +184,8 @@ platforms:
 ```
 
 The operator needs access to the destination conversation and its storage. Enable the DingTalk
-OpenAPI scopes `ConvFile.Space.Read`, `Storage.UploadInfo.Read`, and `ConvFile.File.Send`.
+OpenAPI scopes `ConvFile.Space.Read`, `Storage.UploadInfo.Read`, `Storage.File.Write` (to commit the upload),
+and `ConvFile.File.Send`.
 The plugin uses the conversation's open ID and sends file contents to DingTalk's signed storage endpoint.
 - No telemetry of its own.
 
