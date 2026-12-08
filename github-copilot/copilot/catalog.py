@@ -7,6 +7,7 @@ Fills the generic ProviderProfile catalog seams (``providers/base.py`` L4 + I2-c
 from __future__ import annotations
 
 import copy
+import dataclasses
 import logging
 import time
 from typing import Any, Optional
@@ -220,6 +221,8 @@ def copilot_picker_catalog(force_refresh: bool = False) -> Optional[list[str]]:
     ``static_models``) marked as a placeholder, never cached as the account's catalog."""
     from .activation import github_calls_allowed
 
+    if _configured_off_github_base_url():
+        return None  # relay_aware_catalog contract: never send the credential past the configured relay
     try:
         # Provider listings (``hermes status``, pickers, Desktop) warm every listed provider's
         # catalog; a home that never chose Copilot keeps the curated list and GitHub is not called.
@@ -236,6 +239,28 @@ def _is_github_models_base_url(base_url: Optional[str]) -> bool:
     # Host match (never a URL prefix): the plan hosts api.<plan>.githubcopilot.com share the account's
     # catalog, and ``https://api.githubcopilot.com.example`` is not GitHub.
     return any(base_url_host_matches(str(base_url or "").strip(), host) for host in _CATALOG_HOSTS)
+
+
+def _configured_off_github_base_url() -> bool:
+    """Whether config.yaml routes this profile to a ``model.base_url`` on a host GitHub does not run.
+
+    Such a URL is a relay: the live catalog would send the account's token to GitHub instead.
+    A config that does not load, or a URL that does not parse, counts as a relay."""
+    from .activation import COPILOT_PROVIDER_IDS
+
+    try:
+        from hermes_cli.config import load_config
+
+        model = (load_config() or {}).get("model")
+    except Exception:
+        return True
+    if not isinstance(model, dict) or str(model.get("provider") or "").strip().lower() not in COPILOT_PROVIDER_IDS:
+        return False
+    base_url = str(model.get("base_url") or "").strip()
+    try:
+        return bool(base_url) and not _is_github_models_base_url(base_url)
+    except ValueError:  # urllib rejects the host (``https://[broken``): no GitHub host, so a relay
+        return True
 
 
 # ─── context windows ───
@@ -398,8 +423,17 @@ def github_model_reasoning_efforts(
     return _github_reasoning_efforts_for_model_id(str(model_id or normalized))
 
 
-# ProviderProfile kwargs filling the I2-cat catalog seams.
+def _core_has_relay_aware_catalog() -> bool:
+    from providers.base import ProviderProfile
+
+    return "relay_aware_catalog" in {f.name for f in dataclasses.fields(ProviderProfile)}
+
+
+# ProviderProfile kwargs filling the I2-cat catalog seams. relay_aware_catalog: plan hosts
+# (api.<plan>.githubcopilot.com) in model.base_url get the live catalog; older cores lack the field.
 CATALOG_FIELDS = dict(picker_catalog=copilot_picker_catalog, static_models=STATIC_MODELS)
+if _core_has_relay_aware_catalog():
+    CATALOG_FIELDS["relay_aware_catalog"] = True
 
 
 class CopilotCatalogMixin:
