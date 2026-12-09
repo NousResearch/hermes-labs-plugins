@@ -5,14 +5,15 @@ manifest_version: 2
 kind: backend
 author: NousResearch
 license: MIT
-homepage: https://github.com/NousResearch/hermes-official-plugins/tree/main/dispatch
+homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/dispatch
 description: >
   Bring your own sandbox: a terminal backend driven by a program you write.
   Hermes runs it to spawn, exec in, pause and delete one sandbox per session,
   so Docker, Kubernetes, Apple containers, E2B or any VM pool becomes a Hermes
   backend in a 20-line script, with no Hermes code. Skills and credential
   files sync in over the same exec job. Select it with
-  `hermes config set terminal.backend dispatch`.
+  `hermes config set terminal.backend dispatch`. A Hermes Labs plugin: built
+  by Nous Research, not supported.
 requires_hermes: ">=0.22.4"
 platforms: [linux, macos]
 tags: [terminal, sandbox, remote, docker, kubernetes]

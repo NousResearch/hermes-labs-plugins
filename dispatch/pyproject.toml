@@ -1,7 +1,7 @@
 [project]
 name = "hermes-dispatch"
 version = "1.0.0"
-description = "Dispatch-program terminal backend for Hermes Agent: bring your own sandbox (official plugin)"
+description = "Dispatch-program terminal backend for Hermes Agent: bring your own sandbox (Hermes Labs plugin, unsupported)"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Nous Research" }]
@@ -10,4 +10,4 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/NousResearch/hermes-official-plugins/tree/main/dispatch"
+Homepage = "https://github.com/NousResearch/hermes-labs-plugins/tree/main/dispatch"

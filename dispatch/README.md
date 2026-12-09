@@ -1,8 +1,11 @@
-<p align="center"><img src="../assets/dispatch.jpg" alt="Dispatch: official Hermes Agent plugin" width="100%"></p>
+<p align="center"><img src="../assets/dispatch.jpg" alt="Dispatch, a Hermes Labs plugin" width="100%"></p>
 
 # Dispatch for Hermes Agent
 
-> Part of the [Hermes Official Plugins](../README.md), Nous Research's official plugins for Hermes Agent.
+> **Labs plugin: works, but unsupported.** Nous Research built it and does not maintain it. See
+> [what "labs" means](../README.md#what-labs-means).
+
+Part of [Hermes Labs Plugins](../README.md): built by Nous Research, **not supported**.
 
 Bring your own sandbox. A terminal backend for [Hermes Agent](https://github.com/NousResearch/hermes-agent)
 whose sandbox comes from a program **you** write. Hermes runs that program to spawn, exec in, pause and
