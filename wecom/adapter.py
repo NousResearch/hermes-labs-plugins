@@ -35,7 +35,7 @@ from gateway.platforms.event import MessageEvent, MessageType
 
 from gateway.platforms._shared import get_scoped_secret as _get_scoped_secret, send_error
 from .send_queue import ChatSendQueueMixin
-from .media import WeComMediaMixin, APP_CMD_SEND
+from .media import WeComMediaMixin, APP_CMD_SEND, MEDIA_UPLOAD_TIMEOUT_SECONDS
 from .streaming import (
     WeComStreamMixin, ReplyQueue, StreamTurn, APP_CMD_RESPONSE,
     STREAM_NOT_SUBSCRIBED_ERRCODE, MAX_STREAM_CONTENT_LENGTH,
@@ -150,6 +150,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         # Text batching (clients split long messages ~4000 chars); attachment-only frames are held
         # for the merge window so the trailing text callback joins the same event (official: 800ms).
         self._text_batch_delay_seconds = _env_float("HERMES_WECOM_TEXT_BATCH_DELAY_SECONDS", 0.6)
+        self._media_upload_timeout_seconds = _env_float("HERMES_WECOM_MEDIA_UPLOAD_TIMEOUT_SECONDS", MEDIA_UPLOAD_TIMEOUT_SECONDS)
         self._text_batch_split_delay_seconds = _env_float("HERMES_WECOM_TEXT_BATCH_SPLIT_DELAY_SECONDS", 2.0)
         self._attachment_text_merge_delay_seconds = _extra_float("attachment_text_merge_delay_seconds", 0.8)
         # Stream keep-alive config (see streaming.py STREAM_* constants).
