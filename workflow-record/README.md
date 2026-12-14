@@ -19,9 +19,35 @@ record  ->  /learn  ->  replay
 hermes plugins install workflow-record
 ```
 
-It adds one CLI command (`hermes record`) and one skill (`workflow-record:replay-recording`). No
-model tools, no hooks, nothing runs during chats. The only dependency is `websockets`, which Hermes
-already ships.
+It adds one CLI command (`hermes record`), one skill (`workflow-record:replay-recording`) and a
+**Teach a task** page in Hermes Desktop. No model tools, no hooks, nothing runs during chats. The
+only dependency is `websockets`, which Hermes already ships.
+
+## Teach a task from Desktop
+
+The Desktop page does the same recording with a picker, a visible indicator and a review step:
+
+1. Enable the plugin's Desktop half in **Capabilities → Plugins** (it ships off, like every
+   plugin's Desktop half). A **Teach a task** button appears on the rail.
+2. Start a browser Hermes can reach over CDP (same endpoints as `hermes record`, below). The page
+   lists its open tabs; pick the one to teach and press **Start recording**. Only that tab is
+   attached: what you do in other tabs or windows is never captured, and you choose the tab
+   instead of getting the browser's first one.
+3. While it records, a red **Recording: <tab title>** indicator stays in the title bar on every
+   page, and the Teach page counts the captured actions.
+4. **Stop and review** shows every step before anything is kept. Password, one-time-code and card
+   fields read **Hidden** (they were masked inside the page and never crossed to Hermes). Tick
+   **Hide** on any other value you do not want kept, such as an account number in a plain field.
+   **Discard** deletes the recording: nothing is written and nothing is sent.
+5. **Save recording** writes the file (owner-only, same place as `hermes record`). Sending it to
+   your model is a separate button: the page first says that the recording goes, as a chat
+   message, to the model the chat uses (it names it), which then writes the replay skill.
+   **Send to /learn in this chat** puts the `/learn` line in the focused chat; **Not now** keeps
+   the file and sends nothing.
+
+The page talks to the plugin's own backend (`dashboard/plugin_api.py`, mounted under
+`/api/plugins/workflow-record/`). That backend runs inside the gateway and is imported only when
+the plugin is enabled for the agent (`plugins.enabled`). One recording runs at a time per gateway.
 
 ## Record
 
