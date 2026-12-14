@@ -41,3 +41,25 @@ def test_tool_steps_do_not_each_become_a_message():
     assert resolve_display_setting({}, "simplex", "tool_progress") == "off"
     assert resolve_display_setting({"display": {"platforms": {"simplex": {"tool_progress": "all"}}}},
                                    "simplex", "tool_progress") == "all"
+
+
+@pytest.mark.asyncio
+async def test_a_lost_or_refused_message_is_not_reported_as_sent():
+    def refuse(cmd):
+        error = {"type": "errorStore", "storeError": {"type": "contactNotFound", "contactId": 5}}
+        return {"type": "chatCmdError", "chatError": error} if cmd.startswith("/_send @5 ") else None
+
+    async with FakeDaemon(reply=refuse) as daemon, connected(daemon) as adapter:
+        refused = await adapter.send("5", "hello")
+        assert not refused.success and "contactNotFound" in refused.error
+        await adapter._ws.close()
+        adapter._ws = None
+        lost = await adapter.send("4", "hello")
+        assert not lost.success and lost.retryable
+
+
+@pytest.mark.asyncio
+async def test_a_sent_message_carries_the_daemons_item_id():
+    async with FakeDaemon() as daemon, connected(daemon) as adapter:
+        assert (await adapter.send("4", "one")).message_id == "101"
+        assert (await adapter.send("4", "two")).message_id == "102"
