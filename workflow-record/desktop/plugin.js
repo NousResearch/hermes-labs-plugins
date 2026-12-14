@@ -9,6 +9,7 @@
 import {
   Badge,
   Button,
+  COMPOSER_AREAS,
   Codicon,
   PALETTE_AREA,
   ROUTES_AREA,
@@ -36,8 +37,8 @@ const en = {
   pickTabHint: 'Only this tab is recorded. Anything you do in other tabs or windows is not.',
   refresh: 'Refresh tabs',
   noBrowser: 'No browser to record',
-  noBrowserHint:
-    'Start Chrome with remote debugging (in a chat, /browser connect opens one on port 9222), or set browser.cdp_url. Details: {0}',
+  noBrowserHint: x =>
+    `Start Chrome with remote debugging (in a chat, /browser connect opens one on port 9222), or set browser.cdp_url. Details: ${x}`,
   noTabs: 'The browser has no open tabs. Open the page you want to teach, then refresh.',
   untitled: 'Untitled tab',
   start: 'Start recording',
@@ -50,7 +51,7 @@ const en = {
   discard: 'Discard',
   discardHint: 'Discarding deletes the recording. Nothing is saved and nothing is sent.',
   discarded: 'Recording discarded. Nothing was saved or sent.',
-  recorderStopped: 'The recorder stopped: {0}',
+  recorderStopped: x => `The recorder stopped: ${x}`,
   previewTitle: 'Review what was recorded',
   previewHint:
     'Nothing has been saved or sent yet. Values marked Hidden never left the page. Tick "Hide" on anything else you do not want kept.',
@@ -65,18 +66,18 @@ const en = {
   save: 'Save recording',
   saving: 'Saving…',
   savedTitle: n => (n === 1 ? 'Saved 1 step' : `Saved ${n} steps`),
-  savedAt: 'Saved on this computer at {0}. It has not been sent anywhere.',
+  savedAt: x => `Saved on this computer at ${x}. It has not been sent anywhere.`,
   transferTitle: 'Before you teach it',
-  transferBody:
-    'Teaching sends this recording, with hidden values still hidden, to the model this chat uses ({0}) as a chat message. That model reads the steps and writes a skill that repeats them with the browser tools.',
+  transferBody: x =>
+    `Teaching sends this recording, with hidden values still hidden, to the model this chat uses (${x}) as a chat message. That model reads the steps and writes a skill that repeats them with the browser tools.`,
   transferUnknownModel: 'your active model',
-  teach: 'Send to /learn in this chat',
+  teach: 'Send to /learn',
   copy: 'Copy the /learn line',
   copied: 'Copied the /learn line',
   notNow: 'Not now',
   noChat: 'Open a chat first, then send it from here.',
   sent: 'Sent to /learn in your chat',
-  failed: 'Something went wrong: {0}',
+  failed: x => `Something went wrong: ${x}`,
   backendOff:
     'The workflow-record plugin is not enabled for this agent. Enable it in Capabilities → Plugins (its agent half), then reopen this page.'
 }
@@ -93,8 +94,8 @@ const LOCALES = {
     pickTabHint: 'Nur dieser Tab wird aufgezeichnet. Was du in anderen Tabs oder Fenstern tust, nicht.',
     refresh: 'Tabs aktualisieren',
     noBrowser: 'Kein Browser zum Aufzeichnen',
-    noBrowserHint:
-      'Starte Chrome mit Remote-Debugging (im Chat öffnet /browser connect einen auf Port 9222) oder setze browser.cdp_url. Details: {0}',
+    noBrowserHint: x =>
+      `Starte Chrome mit Remote-Debugging (im Chat öffnet /browser connect einen auf Port 9222) oder setze browser.cdp_url. Details: ${x}`,
     noTabs: 'Der Browser hat keine offenen Tabs. Öffne die Seite, die du beibringen willst, und aktualisiere.',
     untitled: 'Tab ohne Titel',
     start: 'Aufzeichnung starten',
@@ -107,7 +108,7 @@ const LOCALES = {
     discard: 'Verwerfen',
     discardHint: 'Verwerfen löscht die Aufzeichnung. Nichts wird gespeichert oder gesendet.',
     discarded: 'Aufzeichnung verworfen. Nichts wurde gespeichert oder gesendet.',
-    recorderStopped: 'Die Aufzeichnung wurde beendet: {0}',
+    recorderStopped: x => `Die Aufzeichnung wurde beendet: ${x}`,
     previewTitle: 'Aufgezeichnetes prüfen',
     previewHint:
       'Noch ist nichts gespeichert oder gesendet. Als Verborgen markierte Werte haben die Seite nie verlassen. Hake „Verbergen“ bei allem an, was nicht behalten werden soll.',
@@ -122,18 +123,18 @@ const LOCALES = {
     save: 'Aufzeichnung speichern',
     saving: 'Wird gespeichert…',
     savedTitle: n => (n === 1 ? '1 Schritt gespeichert' : `${n} Schritte gespeichert`),
-    savedAt: 'Auf diesem Computer gespeichert unter {0}. Sie wurde nirgendwohin gesendet.',
+    savedAt: x => `Auf diesem Computer gespeichert unter ${x}. Sie wurde nirgendwohin gesendet.`,
     transferTitle: 'Bevor du es beibringst',
-    transferBody:
-      'Beim Beibringen wird diese Aufzeichnung (verborgene Werte bleiben verborgen) als Chatnachricht an das Modell dieses Chats ({0}) gesendet. Dieses Modell liest die Schritte und schreibt einen Skill, der sie mit den Browser-Tools wiederholt.',
+    transferBody: x =>
+      `Beim Beibringen wird diese Aufzeichnung (verborgene Werte bleiben verborgen) als Chatnachricht an das Modell dieses Chats (${x}) gesendet. Dieses Modell liest die Schritte und schreibt einen Skill, der sie mit den Browser-Tools wiederholt.`,
     transferUnknownModel: 'dein aktives Modell',
-    teach: 'An /learn in diesem Chat senden',
+    teach: 'An /learn senden',
     copy: '/learn-Zeile kopieren',
     copied: '/learn-Zeile kopiert',
     notNow: 'Nicht jetzt',
     noChat: 'Öffne zuerst einen Chat und sende es dann von hier.',
     sent: 'An /learn in deinem Chat gesendet',
-    failed: 'Etwas ist schiefgelaufen: {0}',
+    failed: x => `Etwas ist schiefgelaufen: ${x}`,
     backendOff:
       'Das Plugin workflow-record ist für diesen Agenten nicht aktiviert. Aktiviere es unter Fähigkeiten → Plugins (Agententeil) und öffne diese Seite erneut.'
   },
@@ -147,8 +148,8 @@ const LOCALES = {
     pickTabHint: 'Solo se graba esta pestaña. Lo que hagas en otras pestañas o ventanas, no.',
     refresh: 'Actualizar pestañas',
     noBrowser: 'No hay navegador que grabar',
-    noBrowserHint:
-      'Inicia Chrome con depuración remota (en un chat, /browser connect abre uno en el puerto 9222) o define browser.cdp_url. Detalles: {0}',
+    noBrowserHint: x =>
+      `Inicia Chrome con depuración remota (en un chat, /browser connect abre uno en el puerto 9222) o define browser.cdp_url. Detalles: ${x}`,
     noTabs: 'El navegador no tiene pestañas abiertas. Abre la página que quieres enseñar y actualiza.',
     untitled: 'Pestaña sin título',
     start: 'Empezar a grabar',
@@ -161,7 +162,7 @@ const LOCALES = {
     discard: 'Descartar',
     discardHint: 'Descartar elimina la grabación. No se guarda ni se envía nada.',
     discarded: 'Grabación descartada. No se guardó ni se envió nada.',
-    recorderStopped: 'La grabación se detuvo: {0}',
+    recorderStopped: x => `La grabación se detuvo: ${x}`,
     previewTitle: 'Revisa lo que se grabó',
     previewHint:
       'Todavía no se ha guardado ni enviado nada. Los valores marcados como Oculto nunca salieron de la página. Marca «Ocultar» en cualquier otro que no quieras conservar.',
@@ -176,18 +177,18 @@ const LOCALES = {
     save: 'Guardar grabación',
     saving: 'Guardando…',
     savedTitle: n => (n === 1 ? '1 paso guardado' : `${n} pasos guardados`),
-    savedAt: 'Guardada en este equipo en {0}. No se ha enviado a ningún sitio.',
+    savedAt: x => `Guardada en este equipo en ${x}. No se ha enviado a ningún sitio.`,
     transferTitle: 'Antes de enseñarla',
-    transferBody:
-      'Al enseñarla, esta grabación (con los valores ocultos aún ocultos) se envía como mensaje de chat al modelo que usa este chat ({0}). Ese modelo lee los pasos y escribe una habilidad que los repite con las herramientas del navegador.',
+    transferBody: x =>
+      `Al enseñarla, esta grabación (con los valores ocultos aún ocultos) se envía como mensaje de chat al modelo que usa este chat (${x}). Ese modelo lee los pasos y escribe una habilidad que los repite con las herramientas del navegador.`,
     transferUnknownModel: 'tu modelo activo',
-    teach: 'Enviar a /learn en este chat',
+    teach: 'Enviar a /learn',
     copy: 'Copiar la línea /learn',
     copied: 'Línea /learn copiada',
     notNow: 'Ahora no',
     noChat: 'Abre primero un chat y luego envíala desde aquí.',
     sent: 'Enviada a /learn en tu chat',
-    failed: 'Algo salió mal: {0}',
+    failed: x => `Algo salió mal: ${x}`,
     backendOff:
       'El plugin workflow-record no está activado para este agente. Actívalo en Capacidades → Plugins (su parte de agente) y vuelve a abrir esta página.'
   },
@@ -201,8 +202,8 @@ const LOCALES = {
     pickTabHint: "Seul cet onglet est enregistré. Ce que vous faites dans d'autres onglets ou fenêtres ne l'est pas.",
     refresh: 'Actualiser les onglets',
     noBrowser: 'Aucun navigateur à enregistrer',
-    noBrowserHint:
-      'Lancez Chrome avec le débogage à distance (dans une conversation, /browser connect en ouvre un sur le port 9222) ou définissez browser.cdp_url. Détails : {0}',
+    noBrowserHint: x =>
+      `Lancez Chrome avec le débogage à distance (dans une conversation, /browser connect en ouvre un sur le port 9222) ou définissez browser.cdp_url. Détails : ${x}`,
     noTabs: "Le navigateur n'a aucun onglet ouvert. Ouvrez la page à enseigner, puis actualisez.",
     untitled: 'Onglet sans titre',
     start: "Démarrer l'enregistrement",
@@ -215,7 +216,7 @@ const LOCALES = {
     discard: 'Abandonner',
     discardHint: "Abandonner supprime l'enregistrement. Rien n'est sauvegardé ni envoyé.",
     discarded: "Enregistrement abandonné. Rien n'a été sauvegardé ni envoyé.",
-    recorderStopped: "L'enregistrement s'est arrêté : {0}",
+    recorderStopped: x => `L'enregistrement s'est arrêté : ${x}`,
     previewTitle: 'Vérifiez ce qui a été enregistré',
     previewHint:
       "Rien n'a encore été sauvegardé ni envoyé. Les valeurs marquées Masqué n'ont jamais quitté la page. Cochez « Masquer » pour tout ce que vous ne voulez pas garder.",
@@ -230,18 +231,18 @@ const LOCALES = {
     save: "Sauvegarder l'enregistrement",
     saving: 'Sauvegarde…',
     savedTitle: n => (n === 1 ? '1 étape sauvegardée' : `${n} étapes sauvegardées`),
-    savedAt: "Sauvegardé sur cet ordinateur dans {0}. Il n'a été envoyé nulle part.",
+    savedAt: x => `Sauvegardé sur cet ordinateur dans ${x}. Il n'a été envoyé nulle part.`,
     transferTitle: "Avant de l'enseigner",
-    transferBody:
-      "L'enseigner envoie cet enregistrement (les valeurs masquées restent masquées) comme message de conversation au modèle de cette conversation ({0}). Ce modèle lit les étapes et écrit une compétence qui les répète avec les outils du navigateur.",
+    transferBody: x =>
+      `L'enseigner envoie cet enregistrement (les valeurs masquées restent masquées) comme message de conversation au modèle de cette conversation (${x}). Ce modèle lit les étapes et écrit une compétence qui les répète avec les outils du navigateur.`,
     transferUnknownModel: 'votre modèle actif',
-    teach: 'Envoyer à /learn dans cette conversation',
+    teach: 'Envoyer à /learn',
     copy: 'Copier la ligne /learn',
     copied: 'Ligne /learn copiée',
     notNow: 'Pas maintenant',
     noChat: "Ouvrez d'abord une conversation, puis envoyez-le d'ici.",
     sent: 'Envoyé à /learn dans votre conversation',
-    failed: "Une erreur s'est produite : {0}",
+    failed: x => `Une erreur s'est produite : ${x}`,
     backendOff:
       "Le plugin workflow-record n'est pas activé pour cet agent. Activez-le dans Capacités → Plugins (sa partie agent), puis rouvrez cette page."
   },
@@ -255,8 +256,8 @@ const LOCALES = {
     pickTabHint: '記録されるのはこのタブだけです。ほかのタブやウィンドウでの操作は記録されません。',
     refresh: 'タブを更新',
     noBrowser: '記録できるブラウザーがありません',
-    noBrowserHint:
-      'リモートデバッグを有効にして Chrome を起動するか(チャットで /browser connect を使うとポート 9222 で起動します)、browser.cdp_url を設定してください。詳細: {0}',
+    noBrowserHint: x =>
+      `リモートデバッグを有効にして Chrome を起動するか(チャットで /browser connect を使うとポート 9222 で起動します)、browser.cdp_url を設定してください。詳細: ${x}`,
     noTabs: 'ブラウザーに開いているタブがありません。教えたいページを開いてから更新してください。',
     untitled: '無題のタブ',
     start: '記録を開始',
@@ -269,7 +270,7 @@ const LOCALES = {
     discard: '破棄',
     discardHint: '破棄すると記録は削除されます。何も保存も送信もされません。',
     discarded: '記録を破棄しました。何も保存も送信もされていません。',
-    recorderStopped: '記録が停止しました: {0}',
+    recorderStopped: x => `記録が停止しました: ${x}`,
     previewTitle: '記録内容を確認',
     previewHint:
       'まだ何も保存も送信もされていません。「非表示」と表示された値はページから出ていません。残したくない値には「隠す」にチェックを入れてください。',
@@ -284,18 +285,18 @@ const LOCALES = {
     save: '記録を保存',
     saving: '保存しています…',
     savedTitle: n => `${n} 件の手順を保存しました`,
-    savedAt: 'このコンピューターの {0} に保存しました。どこにも送信されていません。',
+    savedAt: x => `このコンピューターの ${x} に保存しました。どこにも送信されていません。`,
     transferTitle: '教える前に',
-    transferBody:
-      '教えると、この記録(隠した値は隠したまま)がチャットメッセージとして、このチャットのモデル({0})に送信されます。そのモデルが手順を読み、ブラウザーツールで繰り返すスキルを作成します。',
+    transferBody: x =>
+      `教えると、この記録(隠した値は隠したまま)がチャットメッセージとして、このチャットのモデル(${x})に送信されます。そのモデルが手順を読み、ブラウザーツールで繰り返すスキルを作成します。`,
     transferUnknownModel: '現在のモデル',
-    teach: 'このチャットの /learn に送信',
+    teach: '/learn に送信',
     copy: '/learn の行をコピー',
     copied: '/learn の行をコピーしました',
     notNow: '今はしない',
     noChat: '先にチャットを開いてから、ここから送信してください。',
     sent: 'チャットの /learn に送信しました',
-    failed: '問題が発生しました: {0}',
+    failed: x => `問題が発生しました: ${x}`,
     backendOff:
       'このエージェントでは workflow-record プラグインが有効になっていません。機能 → プラグイン(エージェント側)で有効にしてから、このページを開き直してください。'
   },
@@ -308,8 +309,8 @@ const LOCALES = {
     pickTabHint: '只录制这个标签页。你在其他标签页或窗口中的操作不会被录制。',
     refresh: '刷新标签页',
     noBrowser: '没有可录制的浏览器',
-    noBrowserHint:
-      '请以远程调试模式启动 Chrome(在对话中,/browser connect 会在 9222 端口打开一个),或设置 browser.cdp_url。详情:{0}',
+    noBrowserHint: x =>
+      `请以远程调试模式启动 Chrome(在对话中,/browser connect 会在 9222 端口打开一个),或设置 browser.cdp_url。详情:${x}`,
     noTabs: '浏览器没有打开的标签页。打开你要教的页面,然后刷新。',
     untitled: '无标题标签页',
     start: '开始录制',
@@ -322,7 +323,7 @@ const LOCALES = {
     discard: '丢弃',
     discardHint: '丢弃会删除这次录制。不会保存,也不会发送任何内容。',
     discarded: '已丢弃录制。没有保存或发送任何内容。',
-    recorderStopped: '录制已停止:{0}',
+    recorderStopped: x => `录制已停止:${x}`,
     previewTitle: '检查录制的内容',
     previewHint: '目前还没有保存或发送任何内容。标为“已隐藏”的值从未离开页面。不想保留的其他值,请勾选“隐藏”。',
     noSteps: '那个标签页中没有捕获到操作。',
@@ -336,18 +337,18 @@ const LOCALES = {
     save: '保存录制',
     saving: '正在保存…',
     savedTitle: n => `已保存 ${n} 个步骤`,
-    savedAt: '已保存在这台电脑的 {0}。尚未发送到任何地方。',
+    savedAt: x => `已保存在这台电脑的 ${x}。尚未发送到任何地方。`,
     transferTitle: '在教之前',
-    transferBody:
-      '教的时候,这份录制(已隐藏的值仍然隐藏)会作为一条对话消息发送给此对话使用的模型({0})。该模型读取这些步骤,并编写一个用浏览器工具重复它们的技能。',
+    transferBody: x =>
+      `教的时候,这份录制(已隐藏的值仍然隐藏)会作为一条对话消息发送给此对话使用的模型(${x})。该模型读取这些步骤,并编写一个用浏览器工具重复它们的技能。`,
     transferUnknownModel: '你当前的模型',
-    teach: '发送到此对话的 /learn',
+    teach: '发送到 /learn',
     copy: '复制 /learn 行',
     copied: '已复制 /learn 行',
     notNow: '暂不',
     noChat: '请先打开一个对话,再从这里发送。',
     sent: '已发送到你对话中的 /learn',
-    failed: '出了点问题:{0}',
+    failed: x => `出了点问题:${x}`,
     backendOff: '此智能体未启用 workflow-record 插件。请在“能力 → 插件”中启用它(智能体部分),然后重新打开此页面。'
   },
   'zh-hant': {
@@ -359,8 +360,8 @@ const LOCALES = {
     pickTabHint: '只錄製這個分頁。你在其他分頁或視窗中的操作不會被錄製。',
     refresh: '重新整理分頁',
     noBrowser: '沒有可錄製的瀏覽器',
-    noBrowserHint:
-      '請以遠端偵錯模式啟動 Chrome(在對話中,/browser connect 會在 9222 連接埠開啟一個),或設定 browser.cdp_url。詳情:{0}',
+    noBrowserHint: x =>
+      `請以遠端偵錯模式啟動 Chrome(在對話中,/browser connect 會在 9222 連接埠開啟一個),或設定 browser.cdp_url。詳情:${x}`,
     noTabs: '瀏覽器沒有開啟的分頁。開啟你要教的頁面,然後重新整理。',
     untitled: '無標題分頁',
     start: '開始錄製',
@@ -373,7 +374,7 @@ const LOCALES = {
     discard: '捨棄',
     discardHint: '捨棄會刪除這次錄製。不會儲存,也不會傳送任何內容。',
     discarded: '已捨棄錄製。沒有儲存或傳送任何內容。',
-    recorderStopped: '錄製已停止:{0}',
+    recorderStopped: x => `錄製已停止:${x}`,
     previewTitle: '檢查錄製的內容',
     previewHint: '目前還沒有儲存或傳送任何內容。標為「已隱藏」的值從未離開頁面。不想保留的其他值,請勾選「隱藏」。',
     noSteps: '那個分頁中沒有擷取到操作。',
@@ -387,18 +388,18 @@ const LOCALES = {
     save: '儲存錄製',
     saving: '正在儲存…',
     savedTitle: n => `已儲存 ${n} 個步驟`,
-    savedAt: '已儲存在這台電腦的 {0}。尚未傳送到任何地方。',
+    savedAt: x => `已儲存在這台電腦的 ${x}。尚未傳送到任何地方。`,
     transferTitle: '在教之前',
-    transferBody:
-      '教的時候,這份錄製(已隱藏的值仍然隱藏)會作為一則對話訊息傳送給此對話使用的模型({0})。該模型讀取這些步驟,並撰寫一個用瀏覽器工具重複它們的技能。',
+    transferBody: x =>
+      `教的時候,這份錄製(已隱藏的值仍然隱藏)會作為一則對話訊息傳送給此對話使用的模型(${x})。該模型讀取這些步驟,並撰寫一個用瀏覽器工具重複它們的技能。`,
     transferUnknownModel: '你目前的模型',
-    teach: '傳送到此對話的 /learn',
+    teach: '傳送到 /learn',
     copy: '複製 /learn 行',
     copied: '已複製 /learn 行',
     notNow: '暫不',
     noChat: '請先開啟一個對話,再從這裡傳送。',
     sent: '已傳送到你對話中的 /learn',
-    failed: '出了點問題:{0}',
+    failed: x => `出了點問題:${x}`,
     backendOff: '此代理程式未啟用 workflow-record 外掛。請在「功能 → 外掛」中啟用它(代理程式部分),然後重新開啟此頁面。'
   },
   ru: {
@@ -411,8 +412,8 @@ const LOCALES = {
     pickTabHint: 'Записывается только эта вкладка. Действия в других вкладках и окнах не записываются.',
     refresh: 'Обновить вкладки',
     noBrowser: 'Нет браузера для записи',
-    noBrowserHint:
-      'Запустите Chrome с удалённой отладкой (в чате /browser connect откроет его на порту 9222) или задайте browser.cdp_url. Подробности: {0}',
+    noBrowserHint: x =>
+      `Запустите Chrome с удалённой отладкой (в чате /browser connect откроет его на порту 9222) или задайте browser.cdp_url. Подробности: ${x}`,
     noTabs: 'В браузере нет открытых вкладок. Откройте страницу, которой хотите научить, и обновите.',
     untitled: 'Вкладка без названия',
     start: 'Начать запись',
@@ -425,7 +426,7 @@ const LOCALES = {
     discard: 'Удалить',
     discardHint: 'Удаление стирает запись. Ничего не сохраняется и не отправляется.',
     discarded: 'Запись удалена. Ничего не сохранено и не отправлено.',
-    recorderStopped: 'Запись остановилась: {0}',
+    recorderStopped: x => `Запись остановилась: ${x}`,
     previewTitle: 'Проверьте, что записано',
     previewHint:
       'Пока ничего не сохранено и не отправлено. Значения с пометкой «Скрыто» не покидали страницу. Отметьте «Скрыть» для всего, что не хотите сохранять.',
@@ -440,18 +441,18 @@ const LOCALES = {
     save: 'Сохранить запись',
     saving: 'Сохранение…',
     savedTitle: n => `Сохранено шагов: ${n}`,
-    savedAt: 'Сохранено на этом компьютере: {0}. Никуда не отправлено.',
+    savedAt: x => `Сохранено на этом компьютере: ${x}. Никуда не отправлено.`,
     transferTitle: 'Прежде чем обучить',
-    transferBody:
-      'При обучении эта запись (скрытые значения остаются скрытыми) отправляется сообщением в чат модели этого чата ({0}). Эта модель читает шаги и пишет навык, который повторяет их с помощью инструментов браузера.',
+    transferBody: x =>
+      `При обучении эта запись (скрытые значения остаются скрытыми) отправляется сообщением в чат модели этого чата (${x}). Эта модель читает шаги и пишет навык, который повторяет их с помощью инструментов браузера.`,
     transferUnknownModel: 'ваша текущая модель',
-    teach: 'Отправить в /learn в этом чате',
+    teach: 'Отправить в /learn',
     copy: 'Скопировать строку /learn',
     copied: 'Строка /learn скопирована',
     notNow: 'Не сейчас',
     noChat: 'Сначала откройте чат, затем отправьте отсюда.',
     sent: 'Отправлено в /learn в вашем чате',
-    failed: 'Что-то пошло не так: {0}',
+    failed: x => `Что-то пошло не так: ${x}`,
     backendOff:
       'Плагин workflow-record не включён для этого агента. Включите его в «Возможности → Плагины» (часть агента) и откройте эту страницу снова.'
   },
@@ -465,8 +466,8 @@ const LOCALES = {
     pickTabHint: 'تُسجَّل علامة التبويب هذه فقط. لا يُسجَّل ما تفعله في علامات تبويب أو نوافذ أخرى.',
     refresh: 'تحديث علامات التبويب',
     noBrowser: 'لا يوجد متصفح للتسجيل',
-    noBrowserHint:
-      'شغّل Chrome مع التصحيح عن بُعد (في محادثة، يفتح /browser connect واحدًا على المنفذ 9222)، أو اضبط browser.cdp_url. التفاصيل: {0}',
+    noBrowserHint: x =>
+      `شغّل Chrome مع التصحيح عن بُعد (في محادثة، يفتح /browser connect واحدًا على المنفذ 9222)، أو اضبط browser.cdp_url. التفاصيل: ${x}`,
     noTabs: 'لا توجد علامات تبويب مفتوحة في المتصفح. افتح الصفحة التي تريد تعليمها ثم حدّث.',
     untitled: 'علامة تبويب بلا عنوان',
     start: 'بدء التسجيل',
@@ -479,7 +480,7 @@ const LOCALES = {
     discard: 'تجاهل',
     discardHint: 'التجاهل يحذف التسجيل. لا يُحفظ أي شيء ولا يُرسل.',
     discarded: 'تم تجاهل التسجيل. لم يُحفظ أو يُرسل أي شيء.',
-    recorderStopped: 'توقف التسجيل: {0}',
+    recorderStopped: x => `توقف التسجيل: ${x}`,
     previewTitle: 'راجع ما تم تسجيله',
     previewHint:
       'لم يُحفظ أو يُرسل أي شيء بعد. القيم المعلَّمة بـ«مخفي» لم تغادر الصفحة أبدًا. حدّد «إخفاء» لأي قيمة أخرى لا تريد الاحتفاظ بها.',
@@ -494,18 +495,18 @@ const LOCALES = {
     save: 'حفظ التسجيل',
     saving: 'جارٍ الحفظ…',
     savedTitle: n => `تم حفظ ${n} من الخطوات`,
-    savedAt: 'حُفظ على هذا الحاسوب في {0}. لم يُرسل إلى أي مكان.',
+    savedAt: x => `حُفظ على هذا الحاسوب في ${x}. لم يُرسل إلى أي مكان.`,
     transferTitle: 'قبل أن تعلّمه',
-    transferBody:
-      'عند التعليم يُرسل هذا التسجيل (مع بقاء القيم المخفية مخفية) كرسالة محادثة إلى النموذج الذي تستخدمه هذه المحادثة ({0}). يقرأ هذا النموذج الخطوات ويكتب مهارة تكررها بأدوات المتصفح.',
+    transferBody: x =>
+      `عند التعليم يُرسل هذا التسجيل (مع بقاء القيم المخفية مخفية) كرسالة محادثة إلى النموذج الذي تستخدمه هذه المحادثة (${x}). يقرأ هذا النموذج الخطوات ويكتب مهارة تكررها بأدوات المتصفح.`,
     transferUnknownModel: 'نموذجك النشط',
-    teach: 'إرسال إلى ‎/learn في هذه المحادثة',
+    teach: 'إرسال إلى ‎/learn',
     copy: 'نسخ سطر ‎/learn',
     copied: 'تم نسخ سطر ‎/learn',
     notNow: 'ليس الآن',
     noChat: 'افتح محادثة أولًا ثم أرسله من هنا.',
     sent: 'أُرسل إلى ‎/learn في محادثتك',
-    failed: 'حدث خطأ: {0}',
+    failed: x => `حدث خطأ: ${x}`,
     backendOff:
       'المكوّن الإضافي workflow-record غير مفعّل لهذا الوكيل. فعّله من القدرات ← المكونات الإضافية (جزء الوكيل)، ثم أعد فتح هذه الصفحة.'
   }
@@ -793,8 +794,17 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
 
 function Saved({ t, ctx, saved, onDone }) {
   const model = useValue(host.state.model)
-  const teach = () => {
-    const ok = host.composer.submit(null, saved.learn)
+  // The chat the user was typing in when one is still mounted; otherwise a fresh chat, so the
+  // line never lands in a composer the user did not mean (host.composer is fail-closed).
+  const teach = async () => {
+    let ok = host.composer.submit(null, saved.learn)
+    if (!ok) {
+      host.newChat()
+      for (let i = 0; i < 20 && !ok; i++) {
+        await new Promise(resolve => setTimeout(resolve, 150))
+        ok = host.composer.submit('new', saved.learn)
+      }
+    }
     if (ok) {
       host.notify({ kind: 'success', message: t('sent') })
       onDone()
@@ -829,6 +839,18 @@ function Saved({ t, ctx, saved, onDone }) {
         ]
       })
     ]
+  })
+}
+
+function RecordingStrip({ label }) {
+  const t = usePluginI18n(ID)
+  return jsxs('button', {
+    type: 'button',
+    'data-teach-chip': true,
+    onClick: () => host.navigate(PATH),
+    className: 'text-xs',
+    style: { ...row, gap: 6, border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: '2px 4px' },
+    children: [jsx('span', { style: recordingDot }), jsx('span', { children: label }), jsx('span', { style: muted, children: t('nav') })]
   })
 }
 
@@ -911,23 +933,32 @@ export default {
       }
     ])
 
-    // While a tab is being recorded, a titlebar indicator stays up on every page, so the
-    // recording is never running out of sight. It names the tab and opens the Teach page.
+    // While a tab is being recorded, an indicator stays up outside the Teach page so the
+    // recording never runs out of sight: under every chat composer (both shells) and in the
+    // classic titlebar. It names the tab and opens the Teach page.
     let disposeChip = null
     const syncChip = value => {
       const recording = value.state === 'recording'
       if (recording && !disposeChip) {
-        disposeChip = ctx.register({
-          id: 'recording',
-          area: TITLEBAR_AREAS.right,
-          data: {
-            id: 'workflow-record.recording',
-            label: `${t('recordingLabel')}: ${value.tab?.title || t('untitled')}`,
-            icon: jsx('span', { 'data-teach-chip': true, style: recordingDot }),
-            active: true,
-            onSelect: () => host.navigate(PATH)
+        const label = `${t('recordingLabel')}: ${value.tab?.title || t('untitled')}`
+        disposeChip = ctx.registerMany([
+          {
+            id: 'recording-composer',
+            area: COMPOSER_AREAS.underside,
+            render: () => jsx(RecordingStrip, { label })
+          },
+          {
+            id: 'recording',
+            area: TITLEBAR_AREAS.right,
+            data: {
+              id: 'workflow-record.recording',
+              label,
+              icon: jsx('span', { style: recordingDot }),
+              active: true,
+              onSelect: () => host.navigate(PATH)
+            }
           }
-        })
+        ])
       } else if (!recording && disposeChip) {
         disposeChip()
         disposeChip = null

@@ -33,8 +33,9 @@ The Desktop page does the same recording with a picker, a visible indicator and 
    lists its open tabs; pick the one to teach and press **Start recording**. Only that tab is
    attached: what you do in other tabs or windows is never captured, and you choose the tab
    instead of getting the browser's first one.
-3. While it records, a red **Recording: <tab title>** indicator stays in the title bar on every
-   page, and the Teach page counts the captured actions.
+3. While it records, a red **Recording: <tab title>** indicator sits under every chat's composer
+   (and in the title bar of the classic shell), so you see it from any chat, and the Teach page
+   counts the captured actions. Clicking the indicator opens the Teach page.
 4. **Stop and review** shows every step before anything is kept. Password, one-time-code and card
    fields read **Hidden** (they were masked inside the page and never crossed to Hermes). Tick
    **Hide** on any other value you do not want kept, such as an account number in a plain field.
@@ -42,8 +43,8 @@ The Desktop page does the same recording with a picker, a visible indicator and 
 5. **Save recording** writes the file (owner-only, same place as `hermes record`). Sending it to
    your model is a separate button: the page first says that the recording goes, as a chat
    message, to the model the chat uses (it names it), which then writes the replay skill.
-   **Send to /learn in this chat** puts the `/learn` line in the focused chat; **Not now** keeps
-   the file and sends nothing.
+   **Send to /learn** sends the `/learn` line in the chat you were typing in (or a new chat when
+   none is open); **Not now** keeps the file and sends nothing.
 
 The page talks to the plugin's own backend (`dashboard/plugin_api.py`, mounted under
 `/api/plugins/workflow-record/`). That backend runs inside the gateway and is imported only when
