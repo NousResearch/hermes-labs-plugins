@@ -1,0 +1,111 @@
+"""Backend for the Desktop "Teach a task" page: ``/api/plugins/workflow-record/...``.
+
+Routes (all JSON):
+
+* ``GET  /tabs``    the connected browser's open tabs, or ``{"error": ...}`` when no browser answers
+* ``POST /start``   ``{"tab": "<id>"}`` attach the recorder to that one tab
+* ``GET  /status``  ``idle`` / ``recording`` (tab + live step count) / ``preview`` (masked steps)
+* ``POST /stop``    stop recording; the masked recording is held in memory as a preview
+* ``POST /discard`` drop the recording or preview: nothing is written and nothing is sent
+* ``POST /save``    ``{"slug"?, "redact"?: [step index...]}`` write it; returns the path and the
+  ``/learn`` line the Desktop page offers to send
+
+Imported by core as a standalone module, so the plugin's own modules are loaded from the
+package directory above this file.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import importlib.util
+import sys
+from pathlib import Path
+from typing import Any, Dict, List
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+_PACKAGE = "workflow_record_plugin"
+
+
+def _plugin():
+    if _PACKAGE not in sys.modules:
+        root = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location(
+            _PACKAGE, root / "__init__.py", submodule_search_locations=[str(root)])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[_PACKAGE] = module
+        spec.loader.exec_module(module)
+    return importlib.import_module(f"{_PACKAGE}.cdp"), importlib.import_module(f"{_PACKAGE}.session")
+
+
+router = APIRouter()
+
+
+class StartBody(BaseModel):
+    tab: str = Field(min_length=1, max_length=200)
+
+
+class SaveBody(BaseModel):
+    slug: str = Field(default="", max_length=80)
+    redact: List[int] = Field(default_factory=list, max_length=10_000)
+
+
+def _refuse(exc: Exception) -> HTTPException:
+    code = getattr(exc, "code", "failed")
+    return HTTPException(status_code=409, detail={"code": code, "message": str(exc)})
+
+
+@router.get("/tabs")
+async def tabs() -> Dict[str, Any]:
+    cdp, _ = _plugin()
+    ws_url, source, error = await asyncio.to_thread(cdp.resolve_endpoint, None)
+    if not ws_url:
+        return {"tabs": [], "source": source, "error": error}
+    try:
+        return {"tabs": await cdp.list_tabs(ws_url), "source": source, "error": ""}
+    except Exception as exc:  # noqa: BLE001 - any failure means "no browser to record"; shown to the user
+        return {"tabs": [], "source": source, "error": str(exc)}
+
+
+@router.get("/status")
+async def status() -> Dict[str, Any]:
+    _, session = _plugin()
+    return session.SESSION.status()
+
+
+@router.post("/start")
+async def start(body: StartBody) -> Dict[str, Any]:
+    cdp, session = _plugin()
+    ws_url, _source, error = await asyncio.to_thread(cdp.resolve_endpoint, None)
+    if not ws_url:
+        raise HTTPException(status_code=409, detail={"code": "no_browser", "message": error})
+    try:
+        return await asyncio.to_thread(session.SESSION.start, ws_url, body.tab, cdp.record_over_cdp)
+    except session.SessionError as exc:
+        raise _refuse(exc) from exc
+
+
+@router.post("/stop")
+async def stop() -> Dict[str, Any]:
+    _, session = _plugin()
+    try:
+        return await asyncio.to_thread(session.SESSION.stop)
+    except session.SessionError as exc:
+        raise _refuse(exc) from exc
+
+
+@router.post("/discard")
+async def discard() -> Dict[str, Any]:
+    _, session = _plugin()
+    return await asyncio.to_thread(session.SESSION.discard)
+
+
+@router.post("/save")
+async def save(body: SaveBody) -> Dict[str, Any]:
+    _, session = _plugin()
+    try:
+        return await asyncio.to_thread(session.SESSION.save, body.slug, body.redact)
+    except session.SessionError as exc:
+        raise _refuse(exc) from exc

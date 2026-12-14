@@ -1,0 +1,952 @@
+// workflow-record Desktop half: "Teach a task".
+//
+// Start recording one browser tab you pick, see that it is recording (and which tab) while
+// you work, stop into a preview of every captured step with passwords already hidden, hide
+// any other value yourself, then save. Handing the recording to your model is a separate,
+// explained step: nothing is sent while you record, preview or discard.
+//
+// Talks only to this plugin's own backend (dashboard/plugin_api.py) through ctx.rest.
+import {
+  Badge,
+  Button,
+  Codicon,
+  PALETTE_AREA,
+  ROUTES_AREA,
+  SIDEBAR_NAV_AREA,
+  TITLEBAR_AREAS,
+  atom,
+  host,
+  usePluginI18n,
+  useValue
+} from '@hermes/plugin-sdk'
+import { useCallback, useEffect, useState } from 'react'
+import { jsx, jsxs } from 'react/jsx-runtime'
+
+const ID = 'workflow-record'
+const PATH = '/workflow-record'
+const POLL_MS = 2000
+
+const en = {
+  nav: 'Teach a task',
+  paletteOpen: 'Teach Hermes a browser task',
+  title: 'Teach Hermes a browser task',
+  intro:
+    'Do the task once in your browser while Hermes watches one tab. Passwords, one-time codes and card numbers are hidden inside the page before Hermes sees them.',
+  pickTab: 'Choose the tab to record',
+  pickTabHint: 'Only this tab is recorded. Anything you do in other tabs or windows is not.',
+  refresh: 'Refresh tabs',
+  noBrowser: 'No browser to record',
+  noBrowserHint:
+    'Start Chrome with remote debugging (in a chat, /browser connect opens one on port 9222), or set browser.cdp_url. Details: {0}',
+  noTabs: 'The browser has no open tabs. Open the page you want to teach, then refresh.',
+  untitled: 'Untitled tab',
+  start: 'Start recording',
+  starting: 'Starting…',
+  recordingLabel: 'Recording',
+  recordingTab: 'Recording only this tab',
+  stepsSoFar: n => (n === 1 ? '1 action captured so far' : `${n} actions captured so far`),
+  recordingHint: 'Work in that tab as you normally would. Come back here and press Stop when you are done.',
+  stop: 'Stop and review',
+  discard: 'Discard',
+  discardHint: 'Discarding deletes the recording. Nothing is saved and nothing is sent.',
+  discarded: 'Recording discarded. Nothing was saved or sent.',
+  recorderStopped: 'The recorder stopped: {0}',
+  previewTitle: 'Review what was recorded',
+  previewHint:
+    'Nothing has been saved or sent yet. Values marked Hidden never left the page. Tick "Hide" on anything else you do not want kept.',
+  noSteps: 'No actions were captured in that tab.',
+  stepClick: 'Click',
+  stepInput: 'Type',
+  stepEnter: 'Press Enter',
+  stepNavigate: 'Go to',
+  stepManual: 'Step',
+  hidden: 'Hidden',
+  hide: 'Hide',
+  save: 'Save recording',
+  saving: 'Saving…',
+  savedTitle: n => (n === 1 ? 'Saved 1 step' : `Saved ${n} steps`),
+  savedAt: 'Saved on this computer at {0}. It has not been sent anywhere.',
+  transferTitle: 'Before you teach it',
+  transferBody:
+    'Teaching sends this recording, with hidden values still hidden, to the model this chat uses ({0}) as a chat message. That model reads the steps and writes a skill that repeats them with the browser tools.',
+  transferUnknownModel: 'your active model',
+  teach: 'Send to /learn in this chat',
+  copy: 'Copy the /learn line',
+  copied: 'Copied the /learn line',
+  notNow: 'Not now',
+  noChat: 'Open a chat first, then send it from here.',
+  sent: 'Sent to /learn in your chat',
+  failed: 'Something went wrong: {0}',
+  backendOff:
+    'The workflow-record plugin is not enabled for this agent. Enable it in Capabilities → Plugins (its agent half), then reopen this page.'
+}
+
+const LOCALES = {
+  en,
+  de: {
+    nav: 'Aufgabe beibringen',
+    paletteOpen: 'Hermes eine Browser-Aufgabe beibringen',
+    title: 'Hermes eine Browser-Aufgabe beibringen',
+    intro:
+      'Erledige die Aufgabe einmal im Browser, während Hermes einen Tab beobachtet. Passwörter, Einmalcodes und Kartennummern werden schon in der Seite verborgen, bevor Hermes sie sieht.',
+    pickTab: 'Tab zum Aufzeichnen wählen',
+    pickTabHint: 'Nur dieser Tab wird aufgezeichnet. Was du in anderen Tabs oder Fenstern tust, nicht.',
+    refresh: 'Tabs aktualisieren',
+    noBrowser: 'Kein Browser zum Aufzeichnen',
+    noBrowserHint:
+      'Starte Chrome mit Remote-Debugging (im Chat öffnet /browser connect einen auf Port 9222) oder setze browser.cdp_url. Details: {0}',
+    noTabs: 'Der Browser hat keine offenen Tabs. Öffne die Seite, die du beibringen willst, und aktualisiere.',
+    untitled: 'Tab ohne Titel',
+    start: 'Aufzeichnung starten',
+    starting: 'Wird gestartet…',
+    recordingLabel: 'Aufnahme',
+    recordingTab: 'Nur dieser Tab wird aufgezeichnet',
+    stepsSoFar: n => (n === 1 ? 'Bisher 1 Aktion erfasst' : `Bisher ${n} Aktionen erfasst`),
+    recordingHint: 'Arbeite in diesem Tab wie gewohnt. Komm hierher zurück und drücke Stopp, wenn du fertig bist.',
+    stop: 'Stoppen und prüfen',
+    discard: 'Verwerfen',
+    discardHint: 'Verwerfen löscht die Aufzeichnung. Nichts wird gespeichert oder gesendet.',
+    discarded: 'Aufzeichnung verworfen. Nichts wurde gespeichert oder gesendet.',
+    recorderStopped: 'Die Aufzeichnung wurde beendet: {0}',
+    previewTitle: 'Aufgezeichnetes prüfen',
+    previewHint:
+      'Noch ist nichts gespeichert oder gesendet. Als Verborgen markierte Werte haben die Seite nie verlassen. Hake „Verbergen“ bei allem an, was nicht behalten werden soll.',
+    noSteps: 'In diesem Tab wurden keine Aktionen erfasst.',
+    stepClick: 'Klick',
+    stepInput: 'Eingabe',
+    stepEnter: 'Enter drücken',
+    stepNavigate: 'Gehe zu',
+    stepManual: 'Schritt',
+    hidden: 'Verborgen',
+    hide: 'Verbergen',
+    save: 'Aufzeichnung speichern',
+    saving: 'Wird gespeichert…',
+    savedTitle: n => (n === 1 ? '1 Schritt gespeichert' : `${n} Schritte gespeichert`),
+    savedAt: 'Auf diesem Computer gespeichert unter {0}. Sie wurde nirgendwohin gesendet.',
+    transferTitle: 'Bevor du es beibringst',
+    transferBody:
+      'Beim Beibringen wird diese Aufzeichnung (verborgene Werte bleiben verborgen) als Chatnachricht an das Modell dieses Chats ({0}) gesendet. Dieses Modell liest die Schritte und schreibt einen Skill, der sie mit den Browser-Tools wiederholt.',
+    transferUnknownModel: 'dein aktives Modell',
+    teach: 'An /learn in diesem Chat senden',
+    copy: '/learn-Zeile kopieren',
+    copied: '/learn-Zeile kopiert',
+    notNow: 'Nicht jetzt',
+    noChat: 'Öffne zuerst einen Chat und sende es dann von hier.',
+    sent: 'An /learn in deinem Chat gesendet',
+    failed: 'Etwas ist schiefgelaufen: {0}',
+    backendOff:
+      'Das Plugin workflow-record ist für diesen Agenten nicht aktiviert. Aktiviere es unter Fähigkeiten → Plugins (Agententeil) und öffne diese Seite erneut.'
+  },
+  es: {
+    nav: 'Enseñar una tarea',
+    paletteOpen: 'Enseñar a Hermes una tarea del navegador',
+    title: 'Enseñar a Hermes una tarea del navegador',
+    intro:
+      'Haz la tarea una vez en tu navegador mientras Hermes observa una pestaña. Las contraseñas, los códigos de un solo uso y los números de tarjeta se ocultan dentro de la página antes de que Hermes los vea.',
+    pickTab: 'Elige la pestaña que se grabará',
+    pickTabHint: 'Solo se graba esta pestaña. Lo que hagas en otras pestañas o ventanas, no.',
+    refresh: 'Actualizar pestañas',
+    noBrowser: 'No hay navegador que grabar',
+    noBrowserHint:
+      'Inicia Chrome con depuración remota (en un chat, /browser connect abre uno en el puerto 9222) o define browser.cdp_url. Detalles: {0}',
+    noTabs: 'El navegador no tiene pestañas abiertas. Abre la página que quieres enseñar y actualiza.',
+    untitled: 'Pestaña sin título',
+    start: 'Empezar a grabar',
+    starting: 'Iniciando…',
+    recordingLabel: 'Grabando',
+    recordingTab: 'Solo se graba esta pestaña',
+    stepsSoFar: n => (n === 1 ? '1 acción capturada hasta ahora' : `${n} acciones capturadas hasta ahora`),
+    recordingHint: 'Trabaja en esa pestaña como siempre. Vuelve aquí y pulsa Detener cuando termines.',
+    stop: 'Detener y revisar',
+    discard: 'Descartar',
+    discardHint: 'Descartar elimina la grabación. No se guarda ni se envía nada.',
+    discarded: 'Grabación descartada. No se guardó ni se envió nada.',
+    recorderStopped: 'La grabación se detuvo: {0}',
+    previewTitle: 'Revisa lo que se grabó',
+    previewHint:
+      'Todavía no se ha guardado ni enviado nada. Los valores marcados como Oculto nunca salieron de la página. Marca «Ocultar» en cualquier otro que no quieras conservar.',
+    noSteps: 'No se capturó ninguna acción en esa pestaña.',
+    stepClick: 'Clic',
+    stepInput: 'Escribir',
+    stepEnter: 'Pulsar Intro',
+    stepNavigate: 'Ir a',
+    stepManual: 'Paso',
+    hidden: 'Oculto',
+    hide: 'Ocultar',
+    save: 'Guardar grabación',
+    saving: 'Guardando…',
+    savedTitle: n => (n === 1 ? '1 paso guardado' : `${n} pasos guardados`),
+    savedAt: 'Guardada en este equipo en {0}. No se ha enviado a ningún sitio.',
+    transferTitle: 'Antes de enseñarla',
+    transferBody:
+      'Al enseñarla, esta grabación (con los valores ocultos aún ocultos) se envía como mensaje de chat al modelo que usa este chat ({0}). Ese modelo lee los pasos y escribe una habilidad que los repite con las herramientas del navegador.',
+    transferUnknownModel: 'tu modelo activo',
+    teach: 'Enviar a /learn en este chat',
+    copy: 'Copiar la línea /learn',
+    copied: 'Línea /learn copiada',
+    notNow: 'Ahora no',
+    noChat: 'Abre primero un chat y luego envíala desde aquí.',
+    sent: 'Enviada a /learn en tu chat',
+    failed: 'Algo salió mal: {0}',
+    backendOff:
+      'El plugin workflow-record no está activado para este agente. Actívalo en Capacidades → Plugins (su parte de agente) y vuelve a abrir esta página.'
+  },
+  fr: {
+    nav: 'Enseigner une tâche',
+    paletteOpen: 'Apprendre à Hermes une tâche du navigateur',
+    title: 'Apprendre à Hermes une tâche du navigateur',
+    intro:
+      'Faites la tâche une fois dans votre navigateur pendant que Hermes observe un onglet. Les mots de passe, codes à usage unique et numéros de carte sont masqués dans la page avant que Hermes ne les voie.',
+    pickTab: "Choisissez l'onglet à enregistrer",
+    pickTabHint: "Seul cet onglet est enregistré. Ce que vous faites dans d'autres onglets ou fenêtres ne l'est pas.",
+    refresh: 'Actualiser les onglets',
+    noBrowser: 'Aucun navigateur à enregistrer',
+    noBrowserHint:
+      'Lancez Chrome avec le débogage à distance (dans une conversation, /browser connect en ouvre un sur le port 9222) ou définissez browser.cdp_url. Détails : {0}',
+    noTabs: "Le navigateur n'a aucun onglet ouvert. Ouvrez la page à enseigner, puis actualisez.",
+    untitled: 'Onglet sans titre',
+    start: "Démarrer l'enregistrement",
+    starting: 'Démarrage…',
+    recordingLabel: 'Enregistrement',
+    recordingTab: 'Seul cet onglet est enregistré',
+    stepsSoFar: n => (n === 1 ? '1 action capturée pour le moment' : `${n} actions capturées pour le moment`),
+    recordingHint: "Travaillez dans cet onglet comme d'habitude. Revenez ici et appuyez sur Arrêter quand vous avez fini.",
+    stop: 'Arrêter et vérifier',
+    discard: 'Abandonner',
+    discardHint: "Abandonner supprime l'enregistrement. Rien n'est sauvegardé ni envoyé.",
+    discarded: "Enregistrement abandonné. Rien n'a été sauvegardé ni envoyé.",
+    recorderStopped: "L'enregistrement s'est arrêté : {0}",
+    previewTitle: 'Vérifiez ce qui a été enregistré',
+    previewHint:
+      "Rien n'a encore été sauvegardé ni envoyé. Les valeurs marquées Masqué n'ont jamais quitté la page. Cochez « Masquer » pour tout ce que vous ne voulez pas garder.",
+    noSteps: "Aucune action n'a été capturée dans cet onglet.",
+    stepClick: 'Clic',
+    stepInput: 'Saisie',
+    stepEnter: 'Appuyer sur Entrée',
+    stepNavigate: 'Aller à',
+    stepManual: 'Étape',
+    hidden: 'Masqué',
+    hide: 'Masquer',
+    save: "Sauvegarder l'enregistrement",
+    saving: 'Sauvegarde…',
+    savedTitle: n => (n === 1 ? '1 étape sauvegardée' : `${n} étapes sauvegardées`),
+    savedAt: "Sauvegardé sur cet ordinateur dans {0}. Il n'a été envoyé nulle part.",
+    transferTitle: "Avant de l'enseigner",
+    transferBody:
+      "L'enseigner envoie cet enregistrement (les valeurs masquées restent masquées) comme message de conversation au modèle de cette conversation ({0}). Ce modèle lit les étapes et écrit une compétence qui les répète avec les outils du navigateur.",
+    transferUnknownModel: 'votre modèle actif',
+    teach: 'Envoyer à /learn dans cette conversation',
+    copy: 'Copier la ligne /learn',
+    copied: 'Ligne /learn copiée',
+    notNow: 'Pas maintenant',
+    noChat: "Ouvrez d'abord une conversation, puis envoyez-le d'ici.",
+    sent: 'Envoyé à /learn dans votre conversation',
+    failed: "Une erreur s'est produite : {0}",
+    backendOff:
+      "Le plugin workflow-record n'est pas activé pour cet agent. Activez-le dans Capacités → Plugins (sa partie agent), puis rouvrez cette page."
+  },
+  ja: {
+    nav: 'タスクを教える',
+    paletteOpen: 'Hermes にブラウザー作業を教える',
+    title: 'Hermes にブラウザー作業を教える',
+    intro:
+      'Hermes が 1 つのタブを見ている間に、ブラウザーで作業を一度だけ行ってください。パスワード、ワンタイムコード、カード番号は Hermes に届く前にページ内で隠されます。',
+    pickTab: '記録するタブを選択',
+    pickTabHint: '記録されるのはこのタブだけです。ほかのタブやウィンドウでの操作は記録されません。',
+    refresh: 'タブを更新',
+    noBrowser: '記録できるブラウザーがありません',
+    noBrowserHint:
+      'リモートデバッグを有効にして Chrome を起動するか(チャットで /browser connect を使うとポート 9222 で起動します)、browser.cdp_url を設定してください。詳細: {0}',
+    noTabs: 'ブラウザーに開いているタブがありません。教えたいページを開いてから更新してください。',
+    untitled: '無題のタブ',
+    start: '記録を開始',
+    starting: '開始しています…',
+    recordingLabel: '記録中',
+    recordingTab: 'このタブだけを記録中',
+    stepsSoFar: n => `これまでに ${n} 件の操作を記録`,
+    recordingHint: 'そのタブでいつもどおり作業してください。終わったらここに戻って停止を押してください。',
+    stop: '停止して確認',
+    discard: '破棄',
+    discardHint: '破棄すると記録は削除されます。何も保存も送信もされません。',
+    discarded: '記録を破棄しました。何も保存も送信もされていません。',
+    recorderStopped: '記録が停止しました: {0}',
+    previewTitle: '記録内容を確認',
+    previewHint:
+      'まだ何も保存も送信もされていません。「非表示」と表示された値はページから出ていません。残したくない値には「隠す」にチェックを入れてください。',
+    noSteps: 'そのタブでは操作が記録されませんでした。',
+    stepClick: 'クリック',
+    stepInput: '入力',
+    stepEnter: 'Enter を押す',
+    stepNavigate: '移動',
+    stepManual: '手順',
+    hidden: '非表示',
+    hide: '隠す',
+    save: '記録を保存',
+    saving: '保存しています…',
+    savedTitle: n => `${n} 件の手順を保存しました`,
+    savedAt: 'このコンピューターの {0} に保存しました。どこにも送信されていません。',
+    transferTitle: '教える前に',
+    transferBody:
+      '教えると、この記録(隠した値は隠したまま)がチャットメッセージとして、このチャットのモデル({0})に送信されます。そのモデルが手順を読み、ブラウザーツールで繰り返すスキルを作成します。',
+    transferUnknownModel: '現在のモデル',
+    teach: 'このチャットの /learn に送信',
+    copy: '/learn の行をコピー',
+    copied: '/learn の行をコピーしました',
+    notNow: '今はしない',
+    noChat: '先にチャットを開いてから、ここから送信してください。',
+    sent: 'チャットの /learn に送信しました',
+    failed: '問題が発生しました: {0}',
+    backendOff:
+      'このエージェントでは workflow-record プラグインが有効になっていません。機能 → プラグイン(エージェント側)で有効にしてから、このページを開き直してください。'
+  },
+  zh: {
+    nav: '教一个任务',
+    paletteOpen: '教 Hermes 一个浏览器任务',
+    title: '教 Hermes 一个浏览器任务',
+    intro: '在 Hermes 观察一个标签页时,在浏览器中完成一次任务。密码、一次性验证码和卡号会在 Hermes 看到之前就在页面内隐藏。',
+    pickTab: '选择要录制的标签页',
+    pickTabHint: '只录制这个标签页。你在其他标签页或窗口中的操作不会被录制。',
+    refresh: '刷新标签页',
+    noBrowser: '没有可录制的浏览器',
+    noBrowserHint:
+      '请以远程调试模式启动 Chrome(在对话中,/browser connect 会在 9222 端口打开一个),或设置 browser.cdp_url。详情:{0}',
+    noTabs: '浏览器没有打开的标签页。打开你要教的页面,然后刷新。',
+    untitled: '无标题标签页',
+    start: '开始录制',
+    starting: '正在开始…',
+    recordingLabel: '录制中',
+    recordingTab: '只录制这个标签页',
+    stepsSoFar: n => `目前已捕获 ${n} 个操作`,
+    recordingHint: '像平常一样在那个标签页中操作。完成后回到这里按“停止”。',
+    stop: '停止并检查',
+    discard: '丢弃',
+    discardHint: '丢弃会删除这次录制。不会保存,也不会发送任何内容。',
+    discarded: '已丢弃录制。没有保存或发送任何内容。',
+    recorderStopped: '录制已停止:{0}',
+    previewTitle: '检查录制的内容',
+    previewHint: '目前还没有保存或发送任何内容。标为“已隐藏”的值从未离开页面。不想保留的其他值,请勾选“隐藏”。',
+    noSteps: '那个标签页中没有捕获到操作。',
+    stepClick: '点击',
+    stepInput: '输入',
+    stepEnter: '按 Enter',
+    stepNavigate: '前往',
+    stepManual: '步骤',
+    hidden: '已隐藏',
+    hide: '隐藏',
+    save: '保存录制',
+    saving: '正在保存…',
+    savedTitle: n => `已保存 ${n} 个步骤`,
+    savedAt: '已保存在这台电脑的 {0}。尚未发送到任何地方。',
+    transferTitle: '在教之前',
+    transferBody:
+      '教的时候,这份录制(已隐藏的值仍然隐藏)会作为一条对话消息发送给此对话使用的模型({0})。该模型读取这些步骤,并编写一个用浏览器工具重复它们的技能。',
+    transferUnknownModel: '你当前的模型',
+    teach: '发送到此对话的 /learn',
+    copy: '复制 /learn 行',
+    copied: '已复制 /learn 行',
+    notNow: '暂不',
+    noChat: '请先打开一个对话,再从这里发送。',
+    sent: '已发送到你对话中的 /learn',
+    failed: '出了点问题:{0}',
+    backendOff: '此智能体未启用 workflow-record 插件。请在“能力 → 插件”中启用它(智能体部分),然后重新打开此页面。'
+  },
+  'zh-hant': {
+    nav: '教一個任務',
+    paletteOpen: '教 Hermes 一個瀏覽器任務',
+    title: '教 Hermes 一個瀏覽器任務',
+    intro: '在 Hermes 觀察一個分頁時,在瀏覽器中完成一次任務。密碼、一次性驗證碼和卡號會在 Hermes 看到之前就在頁面內隱藏。',
+    pickTab: '選擇要錄製的分頁',
+    pickTabHint: '只錄製這個分頁。你在其他分頁或視窗中的操作不會被錄製。',
+    refresh: '重新整理分頁',
+    noBrowser: '沒有可錄製的瀏覽器',
+    noBrowserHint:
+      '請以遠端偵錯模式啟動 Chrome(在對話中,/browser connect 會在 9222 連接埠開啟一個),或設定 browser.cdp_url。詳情:{0}',
+    noTabs: '瀏覽器沒有開啟的分頁。開啟你要教的頁面,然後重新整理。',
+    untitled: '無標題分頁',
+    start: '開始錄製',
+    starting: '正在開始…',
+    recordingLabel: '錄製中',
+    recordingTab: '只錄製這個分頁',
+    stepsSoFar: n => `目前已擷取 ${n} 個操作`,
+    recordingHint: '像平常一樣在那個分頁中操作。完成後回到這裡按「停止」。',
+    stop: '停止並檢查',
+    discard: '捨棄',
+    discardHint: '捨棄會刪除這次錄製。不會儲存,也不會傳送任何內容。',
+    discarded: '已捨棄錄製。沒有儲存或傳送任何內容。',
+    recorderStopped: '錄製已停止:{0}',
+    previewTitle: '檢查錄製的內容',
+    previewHint: '目前還沒有儲存或傳送任何內容。標為「已隱藏」的值從未離開頁面。不想保留的其他值,請勾選「隱藏」。',
+    noSteps: '那個分頁中沒有擷取到操作。',
+    stepClick: '點擊',
+    stepInput: '輸入',
+    stepEnter: '按 Enter',
+    stepNavigate: '前往',
+    stepManual: '步驟',
+    hidden: '已隱藏',
+    hide: '隱藏',
+    save: '儲存錄製',
+    saving: '正在儲存…',
+    savedTitle: n => `已儲存 ${n} 個步驟`,
+    savedAt: '已儲存在這台電腦的 {0}。尚未傳送到任何地方。',
+    transferTitle: '在教之前',
+    transferBody:
+      '教的時候,這份錄製(已隱藏的值仍然隱藏)會作為一則對話訊息傳送給此對話使用的模型({0})。該模型讀取這些步驟,並撰寫一個用瀏覽器工具重複它們的技能。',
+    transferUnknownModel: '你目前的模型',
+    teach: '傳送到此對話的 /learn',
+    copy: '複製 /learn 行',
+    copied: '已複製 /learn 行',
+    notNow: '暫不',
+    noChat: '請先開啟一個對話,再從這裡傳送。',
+    sent: '已傳送到你對話中的 /learn',
+    failed: '出了點問題:{0}',
+    backendOff: '此代理程式未啟用 workflow-record 外掛。請在「功能 → 外掛」中啟用它(代理程式部分),然後重新開啟此頁面。'
+  },
+  ru: {
+    nav: 'Научить задаче',
+    paletteOpen: 'Научить Hermes задаче в браузере',
+    title: 'Научить Hermes задаче в браузере',
+    intro:
+      'Выполните задачу один раз в браузере, пока Hermes наблюдает за одной вкладкой. Пароли, одноразовые коды и номера карт скрываются прямо на странице, до того как их увидит Hermes.',
+    pickTab: 'Выберите вкладку для записи',
+    pickTabHint: 'Записывается только эта вкладка. Действия в других вкладках и окнах не записываются.',
+    refresh: 'Обновить вкладки',
+    noBrowser: 'Нет браузера для записи',
+    noBrowserHint:
+      'Запустите Chrome с удалённой отладкой (в чате /browser connect откроет его на порту 9222) или задайте browser.cdp_url. Подробности: {0}',
+    noTabs: 'В браузере нет открытых вкладок. Откройте страницу, которой хотите научить, и обновите.',
+    untitled: 'Вкладка без названия',
+    start: 'Начать запись',
+    starting: 'Запуск…',
+    recordingLabel: 'Запись',
+    recordingTab: 'Записывается только эта вкладка',
+    stepsSoFar: n => `Записано действий: ${n}`,
+    recordingHint: 'Работайте в этой вкладке как обычно. Когда закончите, вернитесь сюда и нажмите «Остановить».',
+    stop: 'Остановить и проверить',
+    discard: 'Удалить',
+    discardHint: 'Удаление стирает запись. Ничего не сохраняется и не отправляется.',
+    discarded: 'Запись удалена. Ничего не сохранено и не отправлено.',
+    recorderStopped: 'Запись остановилась: {0}',
+    previewTitle: 'Проверьте, что записано',
+    previewHint:
+      'Пока ничего не сохранено и не отправлено. Значения с пометкой «Скрыто» не покидали страницу. Отметьте «Скрыть» для всего, что не хотите сохранять.',
+    noSteps: 'В этой вкладке не записано ни одного действия.',
+    stepClick: 'Нажатие',
+    stepInput: 'Ввод',
+    stepEnter: 'Нажать Enter',
+    stepNavigate: 'Перейти',
+    stepManual: 'Шаг',
+    hidden: 'Скрыто',
+    hide: 'Скрыть',
+    save: 'Сохранить запись',
+    saving: 'Сохранение…',
+    savedTitle: n => `Сохранено шагов: ${n}`,
+    savedAt: 'Сохранено на этом компьютере: {0}. Никуда не отправлено.',
+    transferTitle: 'Прежде чем обучить',
+    transferBody:
+      'При обучении эта запись (скрытые значения остаются скрытыми) отправляется сообщением в чат модели этого чата ({0}). Эта модель читает шаги и пишет навык, который повторяет их с помощью инструментов браузера.',
+    transferUnknownModel: 'ваша текущая модель',
+    teach: 'Отправить в /learn в этом чате',
+    copy: 'Скопировать строку /learn',
+    copied: 'Строка /learn скопирована',
+    notNow: 'Не сейчас',
+    noChat: 'Сначала откройте чат, затем отправьте отсюда.',
+    sent: 'Отправлено в /learn в вашем чате',
+    failed: 'Что-то пошло не так: {0}',
+    backendOff:
+      'Плагин workflow-record не включён для этого агента. Включите его в «Возможности → Плагины» (часть агента) и откройте эту страницу снова.'
+  },
+  ar: {
+    nav: 'علّم مهمة',
+    paletteOpen: 'علّم Hermes مهمة في المتصفح',
+    title: 'علّم Hermes مهمة في المتصفح',
+    intro:
+      'نفّذ المهمة مرة واحدة في متصفحك بينما يراقب Hermes علامة تبويب واحدة. تُخفى كلمات المرور والرموز لمرة واحدة وأرقام البطاقات داخل الصفحة قبل أن يراها Hermes.',
+    pickTab: 'اختر علامة التبويب التي ستُسجَّل',
+    pickTabHint: 'تُسجَّل علامة التبويب هذه فقط. لا يُسجَّل ما تفعله في علامات تبويب أو نوافذ أخرى.',
+    refresh: 'تحديث علامات التبويب',
+    noBrowser: 'لا يوجد متصفح للتسجيل',
+    noBrowserHint:
+      'شغّل Chrome مع التصحيح عن بُعد (في محادثة، يفتح /browser connect واحدًا على المنفذ 9222)، أو اضبط browser.cdp_url. التفاصيل: {0}',
+    noTabs: 'لا توجد علامات تبويب مفتوحة في المتصفح. افتح الصفحة التي تريد تعليمها ثم حدّث.',
+    untitled: 'علامة تبويب بلا عنوان',
+    start: 'بدء التسجيل',
+    starting: 'جارٍ البدء…',
+    recordingLabel: 'يُسجِّل',
+    recordingTab: 'تُسجَّل علامة التبويب هذه فقط',
+    stepsSoFar: n => `عدد الإجراءات المسجلة حتى الآن: ${n}`,
+    recordingHint: 'اعمل في علامة التبويب تلك كالمعتاد. عد إلى هنا واضغط إيقاف عند الانتهاء.',
+    stop: 'إيقاف ومراجعة',
+    discard: 'تجاهل',
+    discardHint: 'التجاهل يحذف التسجيل. لا يُحفظ أي شيء ولا يُرسل.',
+    discarded: 'تم تجاهل التسجيل. لم يُحفظ أو يُرسل أي شيء.',
+    recorderStopped: 'توقف التسجيل: {0}',
+    previewTitle: 'راجع ما تم تسجيله',
+    previewHint:
+      'لم يُحفظ أو يُرسل أي شيء بعد. القيم المعلَّمة بـ«مخفي» لم تغادر الصفحة أبدًا. حدّد «إخفاء» لأي قيمة أخرى لا تريد الاحتفاظ بها.',
+    noSteps: 'لم تُسجَّل أي إجراءات في علامة التبويب تلك.',
+    stepClick: 'نقر',
+    stepInput: 'كتابة',
+    stepEnter: 'ضغط Enter',
+    stepNavigate: 'انتقال إلى',
+    stepManual: 'خطوة',
+    hidden: 'مخفي',
+    hide: 'إخفاء',
+    save: 'حفظ التسجيل',
+    saving: 'جارٍ الحفظ…',
+    savedTitle: n => `تم حفظ ${n} من الخطوات`,
+    savedAt: 'حُفظ على هذا الحاسوب في {0}. لم يُرسل إلى أي مكان.',
+    transferTitle: 'قبل أن تعلّمه',
+    transferBody:
+      'عند التعليم يُرسل هذا التسجيل (مع بقاء القيم المخفية مخفية) كرسالة محادثة إلى النموذج الذي تستخدمه هذه المحادثة ({0}). يقرأ هذا النموذج الخطوات ويكتب مهارة تكررها بأدوات المتصفح.',
+    transferUnknownModel: 'نموذجك النشط',
+    teach: 'إرسال إلى ‎/learn في هذه المحادثة',
+    copy: 'نسخ سطر ‎/learn',
+    copied: 'تم نسخ سطر ‎/learn',
+    notNow: 'ليس الآن',
+    noChat: 'افتح محادثة أولًا ثم أرسله من هنا.',
+    sent: 'أُرسل إلى ‎/learn في محادثتك',
+    failed: 'حدث خطأ: {0}',
+    backendOff:
+      'المكوّن الإضافي workflow-record غير مفعّل لهذا الوكيل. فعّله من القدرات ← المكونات الإضافية (جزء الوكيل)، ثم أعد فتح هذه الصفحة.'
+  }
+}
+
+// One shared view of the backend session for the page and the titlebar chip.
+const $teach = atom({ state: 'idle', tab: {}, events: 0, error: '' })
+
+const errorText = err => {
+  const detail = err && typeof err === 'object' ? err.detail || err.message : String(err ?? '')
+  if (detail && typeof detail === 'object') return String(detail.message || detail.code || '')
+  return String(detail || '')
+}
+
+const stepLabel = (t, step) =>
+  ({
+    click: t('stepClick'),
+    input: t('stepInput'),
+    enter: t('stepEnter'),
+    navigate: t('stepNavigate'),
+    manual: t('stepManual')
+  })[step.type] || step.type
+
+const stepTarget = step => {
+  if (step.type === 'navigate') return step.url
+  if (step.type === 'manual') return step.text
+  const tail = String(step.selector || '').split(' > ').pop()
+  return step.text ? `${step.text} (${tail})` : tail
+}
+
+const card = { border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8, padding: 12 }
+const row = { display: 'flex', alignItems: 'center', gap: 8 }
+const muted = { color: 'var(--ui-text-tertiary)' }
+const recordingDot = {
+  display: 'inline-block',
+  width: 9,
+  height: 9,
+  borderRadius: '50%',
+  background: 'var(--dt-destructive, currentColor)'
+}
+
+function TabPicker({ t, ctx, onStarted }) {
+  const [tabs, setTabs] = useState(null)
+  const [error, setError] = useState('')
+  const [chosen, setChosen] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(() => {
+    setTabs(null)
+    ctx
+      .rest('/tabs')
+      .then(res => {
+        setTabs(res.tabs || [])
+        setError(res.error || '')
+        setChosen(prev => ((res.tabs || []).some(tab => tab.id === prev) ? prev : ''))
+      })
+      .catch(err => {
+        setTabs([])
+        setError(errorText(err) || 'unavailable')
+      })
+  }, [ctx])
+
+  useEffect(load, [load])
+
+  const start = () => {
+    setBusy(true)
+    ctx
+      .rest('/start', { method: 'POST', body: { tab: chosen } })
+      .then(onStarted)
+      .catch(err => host.notifyError(err, t('failed', errorText(err))))
+      .finally(() => setBusy(false))
+  }
+
+  if (tabs !== null && error && !tabs.length) {
+    return jsxs('div', {
+      'data-teach-state': 'no-browser',
+      style: card,
+      children: [
+        jsx('div', { className: 'font-medium', children: t('noBrowser') }),
+        jsx('p', { className: 'text-sm', style: muted, children: t('noBrowserHint', error) }),
+        jsx(Button, { variant: 'secondary', size: 'sm', onClick: load, children: t('refresh') })
+      ]
+    })
+  }
+
+  return jsxs('div', {
+    'data-teach-state': 'idle',
+    style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
+    children: [
+      jsxs('div', {
+        style: { ...row, justifyContent: 'space-between' },
+        children: [
+          jsx('div', { className: 'font-medium', children: t('pickTab') }),
+          jsx(Button, { variant: 'ghost', size: 'sm', onClick: load, children: t('refresh') })
+        ]
+      }),
+      jsx('p', { className: 'text-sm', style: muted, children: t('pickTabHint') }),
+      tabs === null
+        ? jsx('p', { className: 'text-sm', style: muted, children: '…' })
+        : tabs.length === 0
+          ? jsx('p', { className: 'text-sm', style: muted, children: t('noTabs') })
+          : jsx('div', {
+              role: 'radiogroup',
+              'aria-label': t('pickTab'),
+              style: { display: 'flex', flexDirection: 'column', gap: 4 },
+              children: tabs.map(tab =>
+                jsxs(
+                  'label',
+                  {
+                    'data-teach-tab': tab.url,
+                    style: { ...row, padding: '6px 8px', borderRadius: 6, cursor: 'pointer',
+                      background: chosen === tab.id ? 'var(--ui-bg-quaternary)' : 'transparent' },
+                    children: [
+                      jsx('input', {
+                        type: 'radio',
+                        name: 'workflow-record-tab',
+                        checked: chosen === tab.id,
+                        onChange: () => setChosen(tab.id)
+                      }),
+                      jsxs('span', {
+                        style: { display: 'flex', flexDirection: 'column', minWidth: 0 },
+                        children: [
+                          jsx('span', { className: 'text-sm truncate', children: tab.title || t('untitled') }),
+                          jsx('span', { className: 'text-xs truncate', style: muted, children: tab.url })
+                        ]
+                      })
+                    ]
+                  },
+                  tab.id
+                )
+              )
+            }),
+      jsx('div', {
+        children: jsx(Button, {
+          disabled: !chosen || busy,
+          onClick: start,
+          children: jsxs('span', {
+            style: row,
+            children: [jsx(Codicon, { name: 'record' }), busy ? t('starting') : t('start')]
+          })
+        })
+      })
+    ]
+  })
+}
+
+function Recording({ t, ctx, status, onChange }) {
+  const [busy, setBusy] = useState(false)
+  const act = (path, after) => {
+    setBusy(true)
+    ctx
+      .rest(path, { method: 'POST' })
+      .then(res => {
+        onChange(res)
+        after?.()
+      })
+      .catch(err => host.notifyError(err, t('failed', errorText(err))))
+      .finally(() => setBusy(false))
+  }
+  return jsxs('div', {
+    'data-teach-state': 'recording',
+    style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
+    children: [
+      jsxs('div', {
+        style: row,
+        children: [jsx('span', { style: recordingDot }), jsx('span', { className: 'font-medium', children: t('recordingTab') })]
+      }),
+      jsxs('div', {
+        style: { display: 'flex', flexDirection: 'column' },
+        children: [
+          jsx('span', { 'data-teach-recording-title': true, className: 'text-sm', children: status.tab.title || t('untitled') }),
+          jsx('span', { className: 'text-xs', style: muted, children: status.tab.url })
+        ]
+      }),
+      jsx('p', { 'data-teach-count': status.events, className: 'text-sm', children: t('stepsSoFar', status.events) }),
+      status.error ? jsx('p', { className: 'text-sm', children: t('recorderStopped', status.error) }) : null,
+      jsx('p', { className: 'text-sm', style: muted, children: t('recordingHint') }),
+      jsxs('div', {
+        style: row,
+        children: [
+          jsx(Button, { disabled: busy, onClick: () => act('/stop'), children: t('stop') }),
+          jsx(Button, {
+            variant: 'ghost',
+            disabled: busy,
+            onClick: () => act('/discard', () => host.notify({ kind: 'info', message: t('discarded') })),
+            children: t('discard')
+          })
+        ]
+      })
+    ]
+  })
+}
+
+function Preview({ t, ctx, status, onChange, onSaved }) {
+  const [hide, setHide] = useState(() => new Set())
+  const [busy, setBusy] = useState(false)
+  const steps = status.preview?.steps || []
+  const toggle = index =>
+    setHide(prev => {
+      const next = new Set(prev)
+      next.has(index) ? next.delete(index) : next.add(index)
+      return next
+    })
+  const discard = () => {
+    setBusy(true)
+    ctx
+      .rest('/discard', { method: 'POST' })
+      .then(res => {
+        onChange(res)
+        host.notify({ kind: 'info', message: t('discarded') })
+      })
+      .catch(err => host.notifyError(err, t('failed', errorText(err))))
+      .finally(() => setBusy(false))
+  }
+  const save = () => {
+    setBusy(true)
+    const slug = (status.tab.title || 'recording').toLowerCase().slice(0, 40)
+    ctx
+      .rest('/save', { method: 'POST', body: { slug, redact: [...hide] } })
+      .then(onSaved)
+      .catch(err => host.notifyError(err, t('failed', errorText(err))))
+      .finally(() => setBusy(false))
+  }
+  return jsxs('div', {
+    'data-teach-state': 'preview',
+    style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
+    children: [
+      jsx('div', { className: 'font-medium', children: t('previewTitle') }),
+      jsx('p', { className: 'text-sm', style: muted, children: t('previewHint') }),
+      steps.length === 0
+        ? jsx('p', { className: 'text-sm', children: t('noSteps') })
+        : jsx('ol', {
+            style: { display: 'flex', flexDirection: 'column', gap: 4, margin: 0, paddingLeft: 18 },
+            children: steps.map(step =>
+              jsx(
+                'li',
+                {
+                  'data-teach-step': step.type,
+                  'data-teach-masked': step.masked ? 'true' : 'false',
+                  className: 'text-sm',
+                  children: jsxs('div', {
+                    style: { ...row, flexWrap: 'wrap' },
+                    children: [
+                      jsx('span', { className: 'font-medium', children: stepLabel(t, step) }),
+                      jsx('span', { style: { ...muted, wordBreak: 'break-all' }, children: stepTarget(step) }),
+                      step.type === 'input'
+                        ? step.masked
+                          ? jsx(Badge, { variant: 'muted', children: t('hidden') })
+                          : jsxs('span', {
+                              style: row,
+                              children: [
+                                jsx('code', { 'data-teach-value': true, children: hide.has(step.index) ? '••••' : step.value }),
+                                jsxs('label', {
+                                  style: { ...row, gap: 4, cursor: 'pointer' },
+                                  children: [
+                                    jsx('input', {
+                                      type: 'checkbox',
+                                      checked: hide.has(step.index),
+                                      onChange: () => toggle(step.index)
+                                    }),
+                                    t('hide')
+                                  ]
+                                })
+                              ]
+                            })
+                        : null
+                    ]
+                  })
+                },
+                step.index
+              )
+            )
+          }),
+      jsxs('div', {
+        style: row,
+        children: [
+          jsx(Button, { disabled: busy || steps.length === 0, onClick: save, children: busy ? t('saving') : t('save') }),
+          jsx(Button, { variant: 'ghost', disabled: busy, onClick: discard, children: t('discard') })
+        ]
+      }),
+      jsx('p', { className: 'text-xs', style: muted, children: t('discardHint') })
+    ]
+  })
+}
+
+function Saved({ t, ctx, saved, onDone }) {
+  const model = useValue(host.state.model)
+  const teach = () => {
+    const ok = host.composer.submit(null, saved.learn)
+    if (ok) {
+      host.notify({ kind: 'success', message: t('sent') })
+      onDone()
+    } else {
+      host.notify({ kind: 'warning', message: t('noChat') })
+    }
+  }
+  const copy = () =>
+    ctx.os
+      .writeClipboard(saved.learn)
+      .then(ok => ok && host.notify({ kind: 'info', message: t('copied') }))
+  return jsxs('div', {
+    'data-teach-state': 'saved',
+    style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
+    children: [
+      jsx('div', { className: 'font-medium', children: t('savedTitle', saved.steps) }),
+      jsx('p', { className: 'text-sm', style: { ...muted, wordBreak: 'break-all' }, children: t('savedAt', saved.path) }),
+      jsxs('div', {
+        'data-teach-transfer': true,
+        style: { ...card, background: 'var(--ui-bg-quaternary)' },
+        children: [
+          jsx('div', { className: 'font-medium', children: t('transferTitle') }),
+          jsx('p', { className: 'text-sm', children: t('transferBody', model || t('transferUnknownModel')) })
+        ]
+      }),
+      jsxs('div', {
+        style: row,
+        children: [
+          jsx(Button, { onClick: teach, children: t('teach') }),
+          jsx(Button, { variant: 'secondary', onClick: copy, children: t('copy') }),
+          jsx(Button, { variant: 'ghost', onClick: onDone, children: t('notNow') })
+        ]
+      })
+    ]
+  })
+}
+
+function TeachPage({ ctx }) {
+  const t = usePluginI18n(ID)
+  const status = useValue($teach)
+  const [saved, setSaved] = useState(null)
+  const [backendOff, setBackendOff] = useState(false)
+
+  const refresh = useCallback(
+    () =>
+      ctx
+        .rest('/status')
+        .then(res => {
+          setBackendOff(false)
+          $teach.set(res)
+        })
+        .catch(() => setBackendOff(true)),
+    [ctx]
+  )
+
+  useEffect(() => {
+    void refresh()
+    return ctx.setInterval(() => void refresh(), POLL_MS)
+  }, [ctx, refresh])
+
+  let body
+  if (backendOff) {
+    body = jsx('p', { 'data-teach-state': 'backend-off', className: 'text-sm', style: card, children: t('backendOff') })
+  } else if (saved) {
+    body = jsx(Saved, { t, ctx, saved, onDone: () => setSaved(null) })
+  } else if (status.state === 'recording') {
+    body = jsx(Recording, { t, ctx, status, onChange: res => $teach.set(res) })
+  } else if (status.state === 'preview') {
+    body = jsx(Preview, {
+      t,
+      ctx,
+      status,
+      onChange: res => $teach.set(res),
+      onSaved: res => {
+        setSaved(res)
+        void refresh()
+      }
+    })
+  } else {
+    body = jsx(TabPicker, { t, ctx, onStarted: res => $teach.set(res) })
+  }
+
+  return jsx('div', {
+    className: 'h-full overflow-auto',
+    children: jsxs('div', {
+      style: { maxWidth: 720, margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16 },
+      children: [
+        jsxs('div', {
+          children: [
+            jsx('h1', { className: 'text-lg font-semibold', children: t('title') }),
+            jsx('p', { className: 'text-sm', style: muted, children: t('intro') })
+          ]
+        }),
+        body
+      ]
+    })
+  })
+}
+
+export default {
+  id: ID,
+  name: 'Teach a task',
+  register(ctx) {
+    ctx.i18n.register(LOCALES)
+    const t = (key, ...args) => ctx.i18n.t(key, ...args)
+
+    ctx.registerMany([
+      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(TeachPage, { ctx }) },
+      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: t('nav'), codicon: 'record' } },
+      {
+        id: 'open',
+        area: PALETTE_AREA,
+        data: { id: 'workflow-record.open', label: t('paletteOpen'), keywords: ['record', 'teach', 'learn', 'browser'], run: () => host.navigate(PATH) }
+      }
+    ])
+
+    // While a tab is being recorded, a titlebar indicator stays up on every page, so the
+    // recording is never running out of sight. It names the tab and opens the Teach page.
+    let disposeChip = null
+    const syncChip = value => {
+      const recording = value.state === 'recording'
+      if (recording && !disposeChip) {
+        disposeChip = ctx.register({
+          id: 'recording',
+          area: TITLEBAR_AREAS.right,
+          data: {
+            id: 'workflow-record.recording',
+            label: `${t('recordingLabel')}: ${value.tab?.title || t('untitled')}`,
+            icon: jsx('span', { 'data-teach-chip': true, style: recordingDot }),
+            active: true,
+            onSelect: () => host.navigate(PATH)
+          }
+        })
+      } else if (!recording && disposeChip) {
+        disposeChip()
+        disposeChip = null
+      }
+    }
+    ctx.onDispose($teach.subscribe(syncChip))
+    ctx.onDispose(() => disposeChip?.())
+
+    // Keep the indicator honest when the Teach page is closed: poll only while recording.
+    ctx.setInterval(() => {
+      if ($teach.get().state !== 'recording') return
+      ctx
+        .rest('/status')
+        .then(res => $teach.set(res))
+        .catch(() => {})
+    }, POLL_MS)
+    ctx
+      .rest('/status')
+      .then(res => $teach.set(res))
+      .catch(() => {})
+  }
+}

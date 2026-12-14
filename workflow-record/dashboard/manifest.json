@@ -1,0 +1,12 @@
+{
+  "name": "workflow-record",
+  "label": "Teach a task",
+  "description": "Backend for the Desktop Teach a task page: record one browser tab, preview the masked steps, then save or discard.",
+  "icon": "Circle",
+  "version": "0.2.0",
+  "tab": {
+    "path": "/workflow-record",
+    "hidden": true
+  },
+  "api": "plugin_api.py"
+}
