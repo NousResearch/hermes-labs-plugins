@@ -388,7 +388,7 @@ function icarusSky(dock, bounds, frames, poses, patrol, play, activate, getSessi
     const dt=last?Math.min(.125,(now-last)/1000):0;last=now;clock+=dt
     if(clock>=clearAt){geometry.ceiling=room();clearAt=clock+((working||cur?.air) ? .12 : .35)}
     if(!reading&&!still&&!calm&&clock-lastSky>.18)paintSky()
-    const s=cur=behavior.tick(dt,geometry,{still,reading,working,calm,now:now/1000})
+    const s=cur=behavior.tick(dt,geometry,{still,reading,working,calm,phase,now:now/1000})
     if(returning&&s.state!=='return'&&s.state!=='carried')returning=false
     if(still||reading){trail.length=sparks.length=0;gift=glow=burst=0}
     if(s.air)phase+=dt*(s.state==='carried'?3:4.4+Math.sin(clock*6)*.95);else phase=0
@@ -396,10 +396,11 @@ function icarusSky(dock, bounds, frames, poses, patrol, play, activate, getSessi
     const spin=s.barrel!=null?'barrel'+String(s.barrel).padStart(2,'0'):null
     const beat=Math.floor(phase*12)%12
     const flight=s.aviator?poses['fly'+String(beat).padStart(2,'0')]:frames[beat]
-    const image=spin?poses[spin]:bank?poses[bank]:(s.air?flight:poses[s.pose]);
+    const landing=s.state==='return'?(s.pose.startsWith('bird')?frames[+s.pose.slice(4)]:poses[s.pose]):null
+    const image=landing||(spin?poses[spin]:bank?poses[bank]:(s.air?flight:poses[s.pose]));
     bird.style.transform=`translate3d(${s.x+left}px,${s.y+top}px,0) translate(-50%,-50%)`
     if(bird.dataset.action!==s.state)bird.dataset.action=s.state
-    const view=spin||bank|| (s.air?'wing':s.pose)
+    const view=landing?s.pose:spin||bank||(s.air?'wing':s.pose)
     if(bird.dataset.pose!==view)bird.dataset.pose=view
     if(bird.dataset.facing!==String(s.face))bird.dataset.facing=String(s.face)
     // A tall tool card can extend below the perch. Keep the body clickable

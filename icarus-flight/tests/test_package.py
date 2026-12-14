@@ -21,7 +21,8 @@ def test_package():
     assert 'name: icarus-flight' in (ROOT / 'plugin.yaml').read_text(encoding='utf-8').splitlines()
     assert len(bundle.encode()) < 16 * 1024 * 1024
     art = json.loads(bundle.rsplit(build['SEPARATOR'], 1)[1].rstrip()[:-1])
-    assert len(art) == 370
+    assert len(art) == 408
+    assert all(f'flare{i:02d}' in art for i in range(38))
     for key, value in art.items():
         image = base64.b64decode(value.split(',', 1)[1], validate=True)
         assert image[:4] == b'RIFF' and image[8:12] == b'WEBP', key
