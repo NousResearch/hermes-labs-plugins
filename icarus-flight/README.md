@@ -12,7 +12,7 @@ Choose **Icarus: Work mode**, **Playful mode** or **Pause companion** in the pal
 
 This is a Desktop-only candidate, not yet a catalog listing. Use an isolated Desktop profile for testing. Copy `desktop/plugin.js` to `$HERMES_HOME/desktop-plugins/icarus-flight/plugin.js` on the client, then run **Reload desktop plugins**. Remove the directory and reload to uninstall. Do not load a standalone prototype alongside this package.
 
-**Catalog blocker:** The prototype uses the public composer, busy state and palette APIs, but the SDK does not yet provide the pane-local overlay and layout information it needs. It currently finds the composer, job drawer and transcript in the app's markup, reserves space above the composer, and uses temporary CSS highlights on rendered character ranges during a crash. These integrations need a supported SDK alternative before listing. Layout changes may break them.
+**Before catalog submission:** This build uses the public composer, busy state and palette APIs, but also locates the composer, jobs drawer and transcript through app markup. Layout changes can break it. Migrate the adapter to the [chat overlay SDK](https://hermes-agent.nousresearch.com/docs/developer-guide/desktop-plugin-sdk/) for placement, clearance, activity and focus. The SDK's text effect accents nearby words. It does not reproduce the current crash animation, which scatters individual letters and rewinds them. Resolve that difference without inspecting transcript markup before listing.
 
 ## Data and permissions
 
