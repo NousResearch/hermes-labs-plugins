@@ -39,9 +39,23 @@ for(let seed=1;seed<61;seed++){
  b.pet(true);wait(.04);b.pet(false);b.point(610,259,true);wait(2);assert.notEqual(s.state,'ride');
  b.pet(true);wait(.25);b.pet(false);b.point(615,260,true);wait(2);assert.equal(s.state,'ride');
  for(let i=1;i<25;i++){b.point(615-i*2,260,true);wait(.033)}assert.equal(s.state,'ride');assert(s.x<590);
- b.point(182,130,true);wait(.12);assert.equal(s.state,'return');wait(1.3);assert(!s.air);
- b.carry(360,225);wait(.2);assert.equal(s.state,'carried');b.release();wait(1.4);assert(!s.air);
+ b.point(182,130,true);wait(.12);assert.equal(s.state,'return');wait(1.8);assert(!s.air);
+ b.carry(360,225);wait(.2);assert.equal(s.state,'carried');b.release();wait(1.8);assert(!s.air);
  b.pet(true);wait(.25);b.pet(false);b.point(600,220,false);wait(2);assert.notEqual(s.state,'ride');
+}
+// The braking stroke lowers the toes in one direction; no late mirror or free fall.
+for(const [hz,x,y] of [[30,190,108],[60,860,250],[120,500,530]]){
+ const b=create(()=>.5),rect={w:1060,h:670,left:99,right:967,rail:610,size:88,ceiling:499};
+ const tick=()=>b.tick(1/hz,rect,{working:true}),ground=rect.rail-rect.size*154/384;
+ b.carry(x,y);tick();b.release();const path=[];
+ for(let i=0;i<2*hz;i++){const s=tick();path.push(s);if(s.sparkle==='land')break}
+ const flare=path.filter(s=>s.pose?.startsWith('flare')&&s.air);
+ assert(flare.length>=.55*hz,'give the final wingbeat time to read');
+ assert(ground-flare[0].y<=rect.size*.55&&ground-flare[0].y>=10,'brake just above rim');
+ assert.equal(new Set([...flare,path.at(-1)].map(s=>s.face)).size,1,'hold heading through contact');
+ assert(flare.every((s,i)=>!i||s.y>=flare[i-1].y),'no upward twitch');
+ assert(ground-flare.at(-Math.round(hz*.2)).y<5,'float the last few pixels');
+ assert.equal(path.at(-1).y,ground);assert.equal(path.at(-1).sparkle,'land');
 }
 // Pointer capture can report coordinates outside the sky. Launch from the
 // displayed bird, not the raw pointer, even just after editing a busy chat.
@@ -52,7 +66,7 @@ for(const [x,y,typed] of [[360,225,false],[600,900,false],[1100,-100,true]]){
  const start=prev;let high=prev.y,air=0,landed=false;
  if(typed)b.carry(740,260); // last pointermove and release in the same frame
  b.release();b.pet(false);
- for(let i=0;i<90;i++){
+ for(let i=0;i<116;i++){
   const s=step(),travel=Math.hypot(s.x-prev.x,s.y-prev.y);
   assert(travel<=(i===0||s.sparkle==='land'?1:22),'jump on return');
   if(s.sparkle==='land'){assert.equal(s.y,ground);assert(s.x>=rect.left&&s.x<=rect.right);landed=true;break}

@@ -21,7 +21,7 @@ function messenger(random=Math.random,patrol={}){
  function quiet(){quietAt=t;scout=null;gearAt=null;if(state==='gear'||state==='unclip')go('rest',1.2)}
  function restTime(calm){return calm?pick(1.65,3.65):pick(.65,1.9)}
  let pointer=null,hover=false,offer=null,grab=null,drop=null,shortHop=0,sendPending=false,excited=0,prev=null;
- let sparkle=null,actions=0,approach=false,glance=0,land=0;
+ let sparkle=null,actions=0,approach=false,glance=0,land=0,fold=0;
  function go(s,end=1){if(s==='walk')walk=0;state=s;age=0;until=end}
  function turnTo(dir){if(dir!==face){turn=.145;face=dir}}
  function touch(){if(t-lastTouch>80)excited=.48;lastTouch=t}
@@ -58,14 +58,14 @@ function messenger(random=Math.random,patrol={}){
  }
  function send(nod=false){quiet();invited=-1;visiting=null;touch();sendPending=!nod;offer=null;grab=drop=null;shortHop=nod?.2:0;lastType=nod?t:-20;if(nod)go('rest',.42)}
  function response(){helloUntil=t+1.64;if(state!=='sleep'&&!flight&&!grab){excited=.8;shortHop=.34;glance=.62}}
- function carry(x,y){quiet();sendPending=false;invited=-1;visiting=drop=null;touch();grab={x,y};flight=offer=null;go('carried')}
+ function carry(x,y){fold=0;quiet();sendPending=false;invited=-1;visiting=drop=null;touch();grab={x,y};flight=offer=null;go('carried')}
  function release(){
   if(!grab)return;
   // A captured pointer can be well outside the window. Continue from the
   // rendered carry and let this explicit gesture supersede a prior keystroke.
   drop=prev?.state==='carried'?prev:grab;grab=null;hover=false;lastType=-20;touch()
  }
- function settle(keepTour=false){if(state==='sleep'||!keepTour)nextNap=t+pick(92,115);slide=null;quiet();yaw=face;attention=0;invited=-1;visiting=null;flight=grab=drop=offer=null;sendPending=false;shortHop=0;hover=false;pointer=null;u=bound(u,.07,.93);face=u>.5?-1:1;go('rest',1.8);if(!keepTour)nextTour=t+pick(6,12);lastTouch=t}
+ function settle(keepTour=false){fold=0;if(state==='sleep'||!keepTour)nextNap=t+pick(92,115);slide=null;quiet();yaw=face;attention=0;invited=-1;visiting=null;flight=grab=drop=offer=null;sendPending=false;shortHop=0;hover=false;pointer=null;u=bound(u,.07,.93);face=u>.5?-1:1;go('rest',1.8);if(!keepTour)nextTour=t+pick(6,12);lastTouch=t}
  function tick(dt,b,opts={}){
   t+=dt;age+=dt;const {w,h,left,right,size,rail}=b,span=max(1,right-left),safe=size*.49;
   // Only the hard floor spans mounts and paused animation clocks (seconds).
@@ -79,7 +79,7 @@ function messenger(random=Math.random,patrol={}){
    const steps=Math.round((goal-u)/halfStep);
    return u+bound(steps,-Math.floor(u/halfStep),Math.floor((1-u)/halfStep))*halfStep
   }
-  // The chat transcript is fly-through. Only a drag return respects its edge.
+  // Chat is fly-through; reserve the heading only on the welcome screen.
   const floorOfText=max(0,b.ceiling||0),skyTop=b.landing?floorOfText:0,moteTop=skyTop+size*.29;
   const free=rail-skyTop>size*(b.landing?2.4:1.13)&&w>size*2.25;
   if(!free&&scout)quiet();
@@ -130,12 +130,21 @@ function messenger(random=Math.random,patrol={}){
   if(sendPending){sendPending=false;takeoff('send',pick(.74,.94),2.58)}
   else if(drop){
    const x=bound(drop.x,safe,w-safe),y=bound(drop.y,safe,airY);drop=null;
-   takeoff('return',bound((x-left)/span,.05,.95),1.12,{x,y})
+   // Keep the last carried heading. A low drop gets a small catch of air,
+   // not a full-speed dive or a mirror flip on the last frame.
+   const height=max(0,base-y),approach=.44+min(.64,height/970);
+   takeoff('return',bound((x+face*size*.44-left)/span,.05,.95),approach+.72,{x,y});
+   flight.heading=face;flight.phase=opts.phase??0;
+   flight.gap=min(size*.45,max(size*.17,height*.57),max(0,base-safe));
   }
   if(grab){
    const x=bound(grab.x,safe,w-safe),y=bound(grab.y,safe,airY);
    if(prev&&abs(x-prev.x)>1)face=x>prev.x?1:-1;
    return prev={x,y,face,state:'carried',air:true,tilt:-.12,squeeze:1,squash:1,alt:1}
+  }
+  if(fold>0&&!flight){
+   fold=max(0,fold-dt);
+   return prev={state,x:px,y:base,face,pose:frame('flare',37-Math.round(9*fold/.24)),air:false,tilt:0,squash:1,squeeze:1,alt:0}
   }
   // Only tuck at a planted profile, never halfway through a turn, landing or trick.
   if(state==='rest'&&t>=nextNap&&!hover&&!offer&&!scout&&!flight&&t>invited&&
@@ -236,8 +245,27 @@ function messenger(random=Math.random,patrol={}){
   }
 
   if(flight){
-   const f=flight,send=state==='send',home=state==='return',q=bound(age/until,0,1),p=smooth(bound((q-(home?0:.043))/(home?1:.957),0,1));
+   const f=flight,q=bound(age/until,0,1),p=smooth(bound((q-.043)/.957,0,1));
    const end=left+span*f.end;
+   if(state==='return'){
+    // Match descent speed at the start of the brake, then bleed it off
+    // quadratically. The final stroke opens the wings and extends both feet.
+    const approach=until-.72,v=min(1,age/approach),k=bound((age-approach)/.72,0,1);
+    const entry=base-f.gap,rate=2*f.gap*approach/.72;
+    const y=k>0?base-f.gap*(1-k)**2:mix(f.sy,entry,smooth(v))-rate*v*v*(1-v);
+    const x=mix(f.sx,end,smooth(q)) + f.heading*size*.16*sin(PI*q)**2;
+    // Complete a whole number of strokes from the live carried phase, so
+    // the transition always matches the wings-up pose, even on a short drop.
+    const cycle=mix(f.phase,Math.round(f.phase+approach*3.1),v);
+    const pose=k>0?frame('flare',Math.floor(28*k)):frame('bird',Math.round(cycle*12)%12);
+    face=f.heading;
+    if(q>=1){
+     u=f.end;yaw=face;flight=null;fold=.24;helloUntil=t+1.4;go('rest',pick(1.1,2.5));
+     return prev={state,x:end,y:base,face,pose:'flare28',air:false,squeeze:1,squash:1,tilt:0,alt:0,sparkle:'land'}
+    }
+    const tilt=-.12*(1-smooth(v))+.27*sin(PI*v)**2*bound((base-f.sy)/size,0,1);
+    return prev={state,air:true,x:bound(x,safe,w-safe),y:bound(y,safe,base),face,pose,tilt,squeeze:1,squash:1,alt:1-k}
+   }
    if(q>=1&&state==='roam'){
     u=f.end;face=-f.side;yaw=face;flight=null;
     if(f.trick==='skid'&&span>size*.95){
@@ -287,12 +315,7 @@ function messenger(random=Math.random,patrol={}){
      depth:min(1+.22*sin(PI*v)**3,(pt.y-skyTop)/pad),flash:v>=catchAt&&v<catchAt+.19?{x:light.x+aheadSign*size*.30,y:light.y-size*.04,life:(v-catchAt)/.19}:null};
    }
    const up=sin(PI*p);let x,y;
-   if(home){
-    // Above the clear strip, glide down immediately instead of climbing into text.
-    const lift=bound(f.sy-floorOfText-size*.62,0,size*.74);
-    x=mix(f.sx,end,p)+f.side*size*.58*up;y=mix(f.sy,base,p)-lift*up
-   }
-   else{
+   {
     const far=f.far*w;
     // The fast send arc belongs to Playful mode.
     x=p<.5?mix(f.sx,far,smooth(2*p)):mix(far,end,smooth(2*p-1));
@@ -303,8 +326,8 @@ function messenger(random=Math.random,patrol={}){
    x=bound(x,safe,w-safe);y=bound(y,safe,base);
    let dx=x-(prev?.x??x),dy=y-(prev?.y??y);
    if(abs(dx)>dt*12)turnTo(dx<0?-1:1);
-   const air=(home||q>.045)&&q<.974,tilt=air?bound(Math.atan2(dy,Math.abs(dx)+dt*180)*.78,-.59,.55):0;
-   return prev={state,air,x,y,face,pose:'bow',tilt,squeeze:1-.26*sin(PI*turn/.145),squash:air?1:.87,alt:up,sparkle:!home&&p>.46&&p<.54?'arc':null}
+   const air=q>.045&&q<.974,tilt=air?bound(Math.atan2(dy,Math.abs(dx)+dt*180)*.78,-.59,.55):0;
+   return prev={state,air,x,y,face,pose:'bow',tilt,squeeze:1-.26*sin(PI*turn/.145),squash:air?1:.87,alt:up,sparkle:p>.46&&p<.54?'arc':null}
   }
   if(hover&&state==='walk')go('rest',1.05);
   if(!scout&&close&&!hover&&!offer&&(!opts.calm||t<invited)&&pointer&&t-pointer.t>.4&&t-pointer.t<2.6&&t-lastOffer>3.4&&t-lastType>.6&&!opts.working&&state!=='sleep'){
