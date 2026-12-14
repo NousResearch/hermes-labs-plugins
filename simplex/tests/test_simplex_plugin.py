@@ -31,6 +31,11 @@ _is_audio_ext = _simplex._is_audio_ext
 _CORR_PREFIX = _simplex._CORR_PREFIX
 
 
+@pytest.fixture(autouse=True)
+def _mocked_sockets_never_reply(monkeypatch):
+    monkeypatch.setattr(_simplex, "_SEND_REPLY_SECONDS", 0.01)
+
+
 # ---------------------------------------------------------------------------
 # 2. check_requirements / validate_config / is_connected
 # ---------------------------------------------------------------------------

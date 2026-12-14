@@ -46,6 +46,7 @@ MAX_MESSAGE_LENGTH = 8000  # SimpleX has no hard limit; chunk for sanity
 WS_RETRY_DELAY_INITIAL = 2.0
 WS_RETRY_DELAY_MAX = 60.0
 WS_READY_TIMEOUT = 10.0  # connect() waits this long for the listener's socket
+_SEND_REPLY_SECONDS = 10.0  # how long a text waits for the daemon to accept or refuse it
 HEALTH_CHECK_INTERVAL = 30.0
 HEALTH_CHECK_STALE_THRESHOLD = 300.0
 _CORR_PREFIX = "hermes-"  # marks requests we sent so our own echoes can be ignored
@@ -122,6 +123,17 @@ def _send_cmd(chat_id: str, items: list) -> str:
     syntax is a display-name lookup that silently drops unresolved names; json.dumps escapes text."""
     target = f"#{chat_id[6:]}" if chat_id.startswith("group:") else f"@{chat_id}"
     return f"/_send {target} json {json.dumps(items)}"
+
+
+def _send_result(resp: dict) -> SendResult:
+    """The daemon's reply to ``/_send``: accepted with the new item's ID, or refused with a reason."""
+    if resp.get("type") == "chatCmdError":
+        error = _as_dict(resp.get("chatError"))
+        detail = next((d for k in ("errorType", "storeError", "agentError") if (d := _as_dict(error.get(k)))), error)
+        return SendResult(success=False, error=f"SimpleX refused the message: {detail.get('type') or 'unknown error'}")
+    items = resp.get("chatItems")
+    meta = _as_dict(_as_dict(_as_dict(items[0]).get("chatItem")).get("meta")) if isinstance(items, list) and items else {}
+    return SendResult(success=True, message_id=str(meta["itemId"]) if meta.get("itemId") is not None else None)
 
 
 def _file_key(chat_item: dict, file_id: int) -> str:
@@ -696,24 +708,39 @@ class SimplexAdapter(BasePlatformAdapter):
             return False
         return True
 
-    async def _send_command(self, command: str, timeout: float = 30.0) -> Optional[dict]:
+    async def _start_command(self, command: str) -> asyncio.Future:
+        """Write a command; the future resolves to the daemon's reply, or None once the socket is gone.
+        Raises ConnectionError when the command was not written."""
         ws = self._ws
         if not ws:
-            logger.warning("SimpleX: command sent but WebSocket not connected")
-            return None
-
+            raise ConnectionError("SimpleX: not connected to the daemon")
         corr_id = self._make_corr_id()
-        fut: asyncio.Future = asyncio.get_event_loop().create_future()
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending_responses[corr_id] = fut
         try:
             await ws.send(json.dumps({"corrId": corr_id, "cmd": command}))
-            return await asyncio.wait_for(fut, timeout=timeout)
-        except TimeoutError:
-            logger.warning("SimpleX: command timed out: %s", command[:50])
         except Exception as e:
-            logger.warning("SimpleX: command failed: %s — %s", command[:50], e)
-        self._pending_responses.pop(corr_id, None)
-        return None
+            self._pending_responses.pop(corr_id, None)
+            raise ConnectionError(f"SimpleX: connection to the daemon lost: {e}") from e
+        fut.add_done_callback(lambda _fut: self._pending_responses.pop(corr_id, None))
+        return fut
+
+    @staticmethod
+    async def _reply(fut: asyncio.Future, timeout: float) -> Optional[dict]:
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        except TimeoutError:
+            return None
+
+    async def _send_command(self, command: str, timeout: float = 30.0) -> Optional[dict]:
+        try:
+            resp = await self._reply(await self._start_command(command), timeout)
+        except ConnectionError as e:
+            logger.warning("%s (%s)", e, command[:50])
+            return None
+        if resp is None:
+            logger.warning("SimpleX: no reply to command: %s", command[:50])
+        return resp
 
     async def _send_fire_and_forget(self, command: str) -> bool:
         """Send a command without waiting for a reply (all the socket reader itself may do);
@@ -722,16 +749,21 @@ class SimplexAdapter(BasePlatformAdapter):
 
     async def _send_items(self, chat_id: str, items: list, error: str) -> SendResult:
         """Send a structured ``/_send`` payload and await the reply."""
-        result = await self._send_command(_send_cmd(chat_id, items))
-        return SendResult(success=True) if result is not None else SendResult(success=False, error=error)
+        try:
+            resp = await self._reply(await self._start_command(_send_cmd(chat_id, items)), 30.0)
+        except ConnectionError as e:
+            return SendResult(success=False, error=str(e), retryable=True)
+        return _send_result(resp) if resp is not None else SendResult(success=False, error=error)
 
     async def send(
         self, chat_id: str, content: str, reply_to: Optional[str] = None, metadata: Optional[dict[str, Any]] = None,
     ) -> SendResult:
         """Send text; ``MEDIA:<path>`` tags (TTS / audio tools) are stripped and sent as native voice
-        notes or documents. The text send is fire-and-forget: the daemon doesn't always return a corrId
-        reply for chat commands, and waiting would serialise all outbound traffic behind a 30s timeout."""
+        notes or documents. A text the daemon neither accepted nor refused in time counts as sent, without a
+        message ID: sending it again could deliver it twice."""
         media_paths: list[str] = []
+        result = SendResult(success=True)
+        reply: Optional[asyncio.Future] = None
         # Texts leave in call order: one without a tag must not overtake one whose files are being checked.
         async with self._text_order.setdefault(chat_id, asyncio.Lock()):
             if "MEDIA:" in content:
@@ -746,16 +778,24 @@ class SimplexAdapter(BasePlatformAdapter):
                 except (Exception, SystemExit) as exc:  # health: allow BLE001 -- the text still goes out (a config backend outage is a SystemExit)
                     logger.warning("SimpleX: cannot apply a profile's delivery policy, sending the text without its files: %s", exc)
             if content:
-                cmd_str = _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": content}}])
-                await self._send_ws({"corrId": self._make_corr_id(), "cmd": cmd_str})
+                try:
+                    reply = await self._start_command(
+                        _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": content}}]))
+                except ConnectionError as e:
+                    return SendResult(success=False, error=str(e), retryable=True)
+        # Awaited outside the lock, so the next text is not held up behind this one's reply.
+        if reply is not None and (resp := await self._reply(reply, _SEND_REPLY_SECONDS)) is not None:
+            result = _send_result(resp)
+            if not result.success:
+                return result
         for path in media_paths:
             if os.path.splitext(path)[1].lower() in _VOICE_TAG_EXTS:
-                media_result = await self.send_voice(chat_id, path)
+                result = await self.send_voice(chat_id, path)
             else:
-                media_result = await self.send_document(chat_id, path)
-            if not media_result.success:
-                return media_result
-        return SendResult(success=True)
+                result = await self.send_document(chat_id, path)
+            if not result.success:
+                return result
+        return result
 
     async def list_channels(self) -> Optional[list[dict[str, Any]]]:
         """Enumerate contacts and allowed groups for the channel directory.
