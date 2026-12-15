@@ -9,10 +9,8 @@ Before each main-loop model call goes out, spend-reserve books the call's estima
 ## Requirements
 
 - Hermes 1.0.4 or later.
-- **`plugins.isolation: in_process`** (the default). Under `plugins.isolation: host`, a held reply and the booking cannot cross the plugin-host boundary, so spend-reserve **refuses to load** there and **no limit is enforced**. It never changes your isolation setting. What you see under `host`:
-  - `logs/agent.log` and `logs/errors.log`: `WARNING ... Failed to load plugin 'spend-reserve': spend-reserve needs plugins.isolation: in_process; under plugins.isolation: host it cannot book or hold model calls, so it did not load and NO spend limit is enforced.`
-  - `hermes spend-reserve status` does not exist (`'spend-reserve' is not a hermes command`).
-  - `hermes plugins list` still shows it as `enabled` (that column is the config setting, not whether it loaded), and `hermes plugins validate` reports it as able to run in the plugin host: Hermes has no manifest field for "in-process only", so neither can know. The refusal is the plugin checking `HERMES_PLUGIN_HOST_PROCESS`, which Hermes sets inside the host.
+- **`plugins.isolation: in_process`** (the default) for any enforcement. Under `plugins.isolation: host` a held reply and a booking cannot cross the plugin-host boundary, so spend-reserve **enforces nothing there and holds every turn instead**: a `pre_llm_call` hook blocks each turn before any model call with *Held by spend-reserve: this profile runs plugins with plugins.isolation: host, where spend-reserve cannot book or hold model calls, so NO spend limit is enforced and every turn is held instead. Set plugins.isolation: in_process to enforce the limits, or disable spend-reserve (hermes plugins disable spend-reserve) to run without them.* A top-level cron run gets `[CRON_FAILURE]` first, so cron records it as failed. Nothing is booked or counted in host mode, `hermes spend-reserve status` does not exist there, and the plugin never changes your isolation setting.
+  - Host mode is detected from `plugins.isolation` in Hermes' public read-only config (`hermes_cli.config.load_config_readonly`). The `HERMES_PLUGIN_HOST_PROCESS` marker Hermes sets inside the host is kept as a fallback only; it is not part of the published plugin API. Hermes has no manifest field for "in-process only", so `hermes plugins list` shows the plugin as `enabled` and `hermes plugins validate` accepts it for the host either way.
 
 ## What it covers, and what it does not
 
@@ -20,12 +18,14 @@ Before each main-loop model call goes out, spend-reserve books the call's estima
 |---|---|
 | Main-loop calls (chat, gateway, `hermes chat -q`, cron, subagents) | Booked before they are sent. **Held** when they would break a limit: the request is not sent, no retry, no fallback. |
 | Auxiliary calls (titles, compression, vision, cache keep-alives, MoA reference and aggregator calls) | **Counted after they run**, at their reported usage. **Never held**: current Hermes gives plugins no point to stop them before they are sent. Their spend counts toward every limit, so the next main-loop call is checked against it. |
-| A MoA turn | Its reference calls run **before** the turn's own request reaches spend-reserve, so they run even when the allowance is already used up. The turn's own request is admitted at zero cost and is held once nothing is left; the aggregator call then does not run. |
-| A call whose provider reports no usage, or usage that is not a token count (negative, infinite, not a number) | Main-loop: counts at its estimate (`basis=estimate`). Auxiliary: not counted; `status` shows how many. |
+| A MoA turn | Its reference calls run **before** the turn's own request reaches spend-reserve, so they run (and are counted) even when the allowance is already used up. The turn's own request is admitted at zero cost and is held once nothing is left; the aggregator call then does not run. A MoA turn can therefore overshoot a limit by its reference calls. |
+| A main-loop call whose provider reports no usage, or not both input and output as whole counts of 0 or more (`{}`, only `total_tokens`, a negative, fractional, infinite or non-numeric count) | Counts at its estimate (`basis=estimate`), never at $0. Reported `0`/`0` counts as $0. |
+| An auxiliary call with no usable usage (streamed or not), or whose model has no rate | Not counted; `status` shows how many. |
 | A main-loop call that fails or is stopped (Ctrl+C) after it was sent | Its booking is released and counts **$0**, even if the provider billed part of it. |
-| The ledger cannot be reached (another process holds its write lock for 15 s), or a setting cannot be read | The call is **held** with the reason; nothing is sent unbooked. An unreadable setting holds every main-loop call until it is fixed. |
+| Anything goes wrong before the call is sent (a setting cannot be read, the ledger is busy for 15 s or unreadable, any other error while booking) | The call is **held** with the reason; nothing is sent unbooked. An unreadable setting holds every main-loop call until it is fixed. |
+| Bookkeeping fails after the call was sent | The provider is still called exactly once and its reply or error is returned unchanged; the failure is logged and the booking stays held at its estimate until the process exits. |
 
-**Streaming.** A streamed main-loop call settles once the stream ends, at the usage the provider reported in it, else at its estimate. A streamed auxiliary call reports no usage to plugins and is not counted.
+**Streaming.** A streamed main-loop call settles once the stream ends, at the usage the provider reported in it if that is usable (above), else at its estimate. An auxiliary call is counted only when Hermes passes usable usage to `post_auxiliary_call`; whether a streamed one does depends on the path and the provider. In the live runs a streamed MoA reference call against a provider that reports usage in the stream was counted at that usage ($0.10). An auxiliary call that arrives with no usage is not counted (`status` shows how many).
 
 **At the limit.** A call may bring the total up to the limit exactly ($0.10 + $0.10 with `daily_usd: 0.20` both run). Once nothing is left, every call is held, zero-cost ones included (a MoA turn's own request, an unpriced call let through by `allow_unpriced`).
 
@@ -54,7 +54,7 @@ plugins:
         default_output_tokens: 4096  # output assumed when a request sets no max tokens
 ```
 
-- Amounts must be finite numbers of zero or more; `default_output_tokens` a positive whole number; `allow_unpriced` `true` or `false` (the quoted strings `"true"`/`"false"` read the same). Anything else is an unreadable setting (above).
+- The settings entry must be a mapping with only the keys above. Amounts must be finite numbers of zero or more; every entry under `prices` needs both `input` and `output` (finite, zero or more); `default_output_tokens` a whole number from 1 to 100,000,000; `allow_unpriced` `true` or `false` (the quoted strings `"true"`/`"false"` read the same). Anything else is an unreadable setting: every main-loop call is held with the reason, and `hermes spend-reserve status` names it and exits 1.
 - **Reserves.** Money set aside for a named cron job stays out of reach of ad hoc chats and other jobs. A call for that job, or from a subagent it started, draws on the job's reserve.
 - **Per-run limit.** Counts a whole delegation tree: the parent session, its subagents at any depth (recorded through the `subagent_start` hook), and every retry. A retry never resets the limit.
 - **Unpriced models.** While any limit is set, a main-loop call on a model with no rate under `prices` is held for review (`allow_unpriced: true` lets it through). A rate is looked up by the model name the request carries, then by the part after its last `/`.
