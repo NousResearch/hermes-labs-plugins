@@ -42,7 +42,20 @@ CREATE TABLE IF NOT EXISTS entries (
     basis TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS entries_period ON entries(period, state);
+CREATE TABLE IF NOT EXISTS lineage (
+    child TEXT PRIMARY KEY,
+    parent TEXT NOT NULL,
+    created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS runs (
+    session TEXT PRIMARY KEY,
+    tree TEXT NOT NULL,
+    job TEXT NOT NULL DEFAULT '',
+    created REAL NOT NULL
+);
 """
+# How far up a delegation chain a call is traced to its top-level session.
+_MAX_DEPTH = 32
 # Columns added after the first schema; an older ledger file gains them on open.
 _LATER_COLUMNS = {"owner": "TEXT NOT NULL DEFAULT ''", "basis": "TEXT NOT NULL DEFAULT ''"}
 
@@ -260,6 +273,47 @@ class Ledger:
         finally:
             conn.close()
 
+    def link(self, child: str, parent: str) -> None:
+        """Remember that session *child* is a subagent working for session *parent*."""
+        if child and parent and child != parent:
+            self._write("INSERT OR REPLACE INTO lineage (child, parent, created) VALUES (?, ?, ?)",
+                        (child, parent, self._clock()))
+
+    def bind_run(self, session: str, tree: str, job: str) -> None:
+        """Remember that top-level *session* is the cron run *tree* (reserve *job*)."""
+        if session:
+            self._write("INSERT OR IGNORE INTO runs (session, tree, job, created) VALUES (?, ?, ?, ?)",
+                        (session, tree, job, self._clock()))
+
+    def resolve(self, session: str) -> tuple[str, str]:
+        """``(tree, job)`` for a call from *session*: the cron run its top-level session belongs to,
+        else ``session:<top-level session id>``; job is ``""`` outside a reserved cron run."""
+        conn = self._open()
+        try:
+            current, seen = session, {session}
+            for _ in range(_MAX_DEPTH):
+                run = conn.execute("SELECT tree, job FROM runs WHERE session = ?", (current,)).fetchone()
+                if run is not None:
+                    return str(run[0]), str(run[1])
+                row = conn.execute("SELECT parent FROM lineage WHERE child = ?", (current,)).fetchone()
+                if row is None or row[0] in seen:
+                    break
+                current = str(row[0])
+                seen.add(current)
+            return f"session:{current}", ""
+        finally:
+            conn.close()
+
+    def record(self, *, policy: Policy, tree: str, job: str, model: str, kind: str, amount: float,
+               basis: str, period: Optional[str] = None) -> None:
+        """Count a call that already ran (one nothing could hold beforehand) at *amount*."""
+        job = job if job in policy.reserves else ""
+        now = self._clock()
+        self._write(
+            "INSERT INTO entries (id, period, tree, job, kind, model, estimate, amount, state, created, "
+            "updated, basis) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'settled', ?, ?, ?)",
+            (uuid.uuid4().hex, period or today(), tree, job, kind, model, max(0.0, amount), now, now, basis))
+
     def settle(self, entry_id: str, amount: float, basis: str = "usage") -> None:
         """Replace a held estimate with the call's cost: ``basis`` is ``usage`` (the provider
         reported tokens) or ``estimate`` (it did not, e.g. a stream that ended early). Only a held
@@ -301,6 +355,9 @@ class Ledger:
                 "settled_at_estimate": conn.execute(
                     "SELECT COUNT(*) FROM entries WHERE period = ? AND state = 'settled' AND basis = 'estimate'",
                     (period,)).fetchone()[0],
+                "aux_uncounted": conn.execute(
+                    "SELECT COUNT(*) FROM entries WHERE period = ? AND kind = 'aux' AND basis IN "
+                    "('no_usage', 'unpriced')", (period,)).fetchone()[0],
                 "jobs": jobs, "refusals": refusals,
             }
         finally:
