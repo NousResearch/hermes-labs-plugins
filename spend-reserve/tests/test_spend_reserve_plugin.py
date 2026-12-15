@@ -277,24 +277,111 @@ def test_a_held_top_level_cron_run_declares_failure_and_a_child_does_not(plugin)
     assert _cron_failure_marker_error(child) is None and child.startswith("Held by spend-reserve")
 
 
-def test_the_plugin_host_refuses_to_load_it_instead_of_losing_its_accounting(tmp_path, monkeypatch):
-    """Under ``plugins.isolation: host`` its middleware cannot return a held reply or keep the ledger
-    in step, so it must not load there (and say why) rather than look enabled."""
+
+
+@pytest.mark.parametrize("plugin", [
+    {"__raw__": [{"daily_usd": 0}]},                       # settings is a list, not a mapping
+    {"__raw__": "daily_usd: 0"},                           # settings is a string
+    {"daily_usd": 1.0, "reserves": False},
+    {"daily_usd": 1.0, "prices": False},
+    {"daily_usd": 0.0, "default_output_tokens": 10 ** 350},
+    {"daily_usd": 1.0, "default_output_tokens": 1.5},
+    {"daily_usd": 1.0, "allow_unpriced": True, "prices": {"test-model": {"input": 0, "output": -2}}},
+    {"daily_usd": 1.0, "prices": {"test-model": {"input": 0}}},
+], indirect=True)
+def test_malformed_settings_hold_the_call_before_dispatch(plugin):
+    provider = Provider()
+    assert call(provider) == "held" and provider.calls == 0
+
+
+@pytest.mark.parametrize("plugin", [{"daily_usd": 1.0}], indirect=True)
+@pytest.mark.parametrize("where", ["_policy", "_identity", "_estimate"])
+def test_any_admission_error_holds_the_call_before_dispatch(plugin, monkeypatch, where):
+    def boom(*_a, **_k):
+        raise OverflowError("int too large to convert to float")
+
+    monkeypatch.setattr(plugin, where, boom)
+    provider = Provider()
+    assert call(provider) == "held" and provider.calls == 0
+
+
+@pytest.mark.parametrize("plugin", [{"daily_usd": 1.0}], indirect=True)
+def test_a_bookkeeping_error_after_dispatch_never_reruns_the_provider(plugin, monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("ledger gone")
+
+    monkeypatch.setattr(plugin.LEDGER, "settle", broken)
+    provider = Provider()
+    assert call(provider) == "ran" and provider.calls == 1
+    monkeypatch.setattr(plugin.LEDGER, "release", broken)
+    failing = Provider(fail=_rate_limited())
+    with pytest.raises(openai.RateLimitError):
+        call(failing)
+    assert failing.calls == 1
+
+
+@pytest.mark.parametrize("plugin", [{"daily_usd": 1.0}], indirect=True)
+@pytest.mark.parametrize("usage, expected", [
+    ({}, (0.1, "estimate")),
+    (SimpleNamespace(), (0.1, "estimate")),
+    ({"total_tokens": 1000}, (0.1, "estimate")),
+    ({"prompt_tokens": 10}, (0.1, "estimate")),
+    ({"completion_tokens": 1000}, (0.1, "estimate")),
+    ({"prompt_tokens": 10, "completion_tokens": 2.5}, (0.1, "estimate")),
+    ({"prompt_tokens": 0, "completion_tokens": 0}, (0.0, "usage")),
+    ({"input_tokens": 0, "output_tokens": 500}, (0.05, "usage")),
+])
+def test_usage_without_whole_input_and_output_counts_settles_at_the_estimate(plugin, usage, expected):
+    from hermes_cli.middleware import run_llm_execution_middleware
+
+    def provider(_req):
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))], usage=usage)
+
+    run_llm_execution_middleware(dict(REQUEST), provider, session_id="chat", model="test-model",
+                                 provider="custom", api_mode="chat_completions")
+    assert [(amount, basis) for *_x, amount, basis in _rows()] == [expected]
+
+
+def _load_hosted_package(tmp_path, monkeypatch, isolation):
     import importlib
 
     home = tmp_path / "hermes-home"
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
-    monkeypatch.setenv("HERMES_PLUGIN_HOST_PROCESS", "1")  # what Hermes sets inside the plugin host
-    spec = importlib.util.spec_from_file_location("sr_hosted", PLUGIN_DIR / "__init__.py",
+    monkeypatch.delenv("HERMES_PLUGIN_HOST_PROCESS", raising=False)
+    (home / "config.yaml").write_text(f"plugins:\n  isolation: {isolation}\n  enabled: [spend-reserve]\n",
+                                      encoding="utf-8")
+    name = f"sr_hosted_{isolation}"
+    spec = importlib.util.spec_from_file_location(name, PLUGIN_DIR / "__init__.py",
                                                   submodule_search_locations=[str(PLUGIN_DIR)])
     package = importlib.util.module_from_spec(spec)
-    sys.modules["sr_hosted"] = package
+    sys.modules[name] = package
     spec.loader.exec_module(package)
-    registered = []
-    ctx = SimpleNamespace(register_middleware=lambda *a: registered.append(a),
-                          register_hook=lambda *a: registered.append(a),
-                          register_cli_command=lambda *a, **k: registered.append(a))
-    with pytest.raises(RuntimeError, match="plugins.isolation: in_process"):
-        package.register(ctx)
-    assert registered == []
+    hooks, middleware = {}, []
+    run = {"cron": None}
+    ctx = SimpleNamespace(register_middleware=lambda *a: middleware.append(a),
+                          register_hook=lambda name, cb: hooks.setdefault(name, cb),
+                          register_cli_command=lambda *a, **k: None,
+                          current_cron_execution=lambda: run["cron"])
+    package.register(ctx)
+    return hooks, middleware, run
+
+
+def test_under_host_isolation_every_turn_is_blocked_with_the_reason(tmp_path, monkeypatch):
+    """The host cannot carry the hold or the booking, so the plugin enforces nothing there: it
+    blocks each turn before any model call says why, and never changes the isolation setting."""
+    hooks, middleware, run = _load_hosted_package(tmp_path, monkeypatch, "host")
+    assert middleware == [] and set(hooks) == {"pre_llm_call"}
+    verdict = hooks["pre_llm_call"](session_id="s", user_message="hi")
+    assert verdict["action"] == "block"
+    assert "plugins.isolation: in_process" in verdict["message"]
+    assert "no spend" in verdict["message"].lower() and not verdict["message"].startswith("[CRON_FAILURE]")
+    run["cron"] = SimpleNamespace(job_name="brief", job_id="j1", execution_id="e1")
+    assert hooks["pre_llm_call"](session_id="s")["message"].splitlines()[0] == "[CRON_FAILURE]"
+    assert "isolation: host" in (Path(os.environ["HERMES_HOME"]) / "config.yaml").read_text()
+
+
+def test_in_process_isolation_registers_the_enforcement(tmp_path, monkeypatch):
+    hooks, middleware, _run = _load_hosted_package(tmp_path, monkeypatch, "in_process")
+    assert [m[0] for m in middleware] == ["llm_execution"]
+    assert "pre_llm_call" not in hooks

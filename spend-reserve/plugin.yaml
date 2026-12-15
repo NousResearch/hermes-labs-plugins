@@ -9,3 +9,4 @@ provides_middleware:
 provides_hooks:
   - subagent_start
   - post_auxiliary_call
+  - pre_llm_call  # only under plugins.isolation: host, to hold every turn (see README)
