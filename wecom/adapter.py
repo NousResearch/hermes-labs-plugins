@@ -302,6 +302,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                 raise RuntimeError("WeCom websocket closed")
             else:
                 logger.info("[%s] Inbound frame ignored: WSMsgType=%s", self.name, msg.type)
+        if self._running:  # socket closed locally (e.g. 846609 forced close): hand off to the reconnect path
+            raise RuntimeError("WeCom websocket closed")
 
     async def _handle_frame(self, data: Any, is_binary: bool) -> None:
         """Parse one TEXT/BINARY frame and dispatch it; every drop is logged at INFO."""

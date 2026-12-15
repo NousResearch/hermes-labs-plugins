@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+import pytest
+
 from wecom_plugin.adapter import WeComAdapter
 from wecom_plugin.streaming import STREAM_NOT_SUBSCRIBED_ERRCODE
 
@@ -117,3 +119,25 @@ def test_close_failure_is_swallowed():
     a = _adapter(ws)
     _run(a._force_reconnect_on_stale_subscription(STREAM_NOT_SUBSCRIBED_ERRCODE))
     assert ws.close_calls == 1  # exception swallowed, listen loop left to recover
+
+
+def test_read_events_raises_when_ws_closed_locally_mid_frame():
+    """A forced close landing while a frame is handled must surface as an error, else
+    _listen_loop re-enters _read_events with no await and spins the event loop."""
+    import aiohttp
+
+    class _Msg:
+        type, data = aiohttp.WSMsgType.TEXT, "{}"
+
+    ws = _FakeWS()
+    a = _adapter(ws)
+
+    async def receive():
+        return _Msg()
+
+    async def handle_frame(data, is_binary):
+        await ws.close()
+
+    ws.receive, a._handle_frame = receive, handle_frame
+    with pytest.raises(RuntimeError):
+        _run(asyncio.wait_for(a._read_events(), 1))
