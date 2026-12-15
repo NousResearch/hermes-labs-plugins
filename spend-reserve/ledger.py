@@ -149,6 +149,10 @@ class Policy:
         if not isinstance(raw, Mapping):
             raise InvalidSettings(f"settings must be a mapping of setting names to values, got a "
                                   f"{type(raw).__name__}")
+        nulls = sorted(str(k) for k, v in raw.items() if v is None)
+        if nulls:
+            raise InvalidSettings(f"{', '.join(nulls)} is set to null; remove the key for no limit, "
+                                  "or give a value")
         unknown = sorted(str(k) for k in raw if k not in SETTING_NAMES)
         if unknown:
             raise InvalidSettings(f"unknown setting(s) {', '.join(unknown)}; known: {', '.join(SETTING_NAMES)}")

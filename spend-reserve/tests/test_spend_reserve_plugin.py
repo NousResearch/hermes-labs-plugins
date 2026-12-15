@@ -348,7 +348,6 @@ def _load_hosted_package(tmp_path, monkeypatch, isolation):
     home = tmp_path / "hermes-home"
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
-    monkeypatch.delenv("HERMES_PLUGIN_HOST_PROCESS", raising=False)
     (home / "config.yaml").write_text(f"plugins:\n  isolation: {isolation}\n  enabled: [spend-reserve]\n",
                                       encoding="utf-8")
     name = f"sr_hosted_{isolation}"
@@ -367,15 +366,17 @@ def _load_hosted_package(tmp_path, monkeypatch, isolation):
     return hooks, middleware, run
 
 
-def test_under_host_isolation_every_turn_is_blocked_with_the_reason(tmp_path, monkeypatch):
-    """The host cannot carry the hold or the booking, so the plugin enforces nothing there: it
-    blocks each turn before any model call says why, and never changes the isolation setting."""
+def test_under_host_isolation_only_an_advisory_notice_is_registered(tmp_path, monkeypatch):
+    """The host cannot carry the hold or the booking, so nothing is enforced there: the plugin only
+    registers a pre_llm_call notice asking Hermes to stop the turn (skippable, fail-open hooks),
+    marks a top-level cron run failed, and never changes the isolation setting."""
     hooks, middleware, run = _load_hosted_package(tmp_path, monkeypatch, "host")
     assert middleware == [] and set(hooks) == {"pre_llm_call"}
     verdict = hooks["pre_llm_call"](session_id="s", user_message="hi")
     assert verdict["action"] == "block"
     assert "plugins.isolation: in_process" in verdict["message"]
-    assert "no spend" in verdict["message"].lower() and not verdict["message"].startswith("[CRON_FAILURE]")
+    assert "not enforced" in verdict["message"] and "advisory" in verdict["message"]
+    assert not verdict["message"].startswith("[CRON_FAILURE]")
     run["cron"] = SimpleNamespace(job_name="brief", job_id="j1", execution_id="e1")
     assert hooks["pre_llm_call"](session_id="s")["message"].splitlines()[0] == "[CRON_FAILURE]"
     assert "isolation: host" in (Path(os.environ["HERMES_HOME"]) / "config.yaml").read_text()
@@ -385,3 +386,106 @@ def test_in_process_isolation_registers_the_enforcement(tmp_path, monkeypatch):
     hooks, middleware, _run = _load_hosted_package(tmp_path, monkeypatch, "in_process")
     assert [m[0] for m in middleware] == ["llm_execution"]
     assert "pre_llm_call" not in hooks
+
+
+def test_the_host_notice_uses_only_published_config_not_the_host_env_marker(tmp_path, monkeypatch):
+    """With plugins.isolation unset (in_process), Hermes' unpublished host-process env marker alone
+    does not switch the plugin to the host notice: detection is public config only."""
+    monkeypatch.setenv("HERMES_PLUGIN_HOST_PROCESS", "1")
+    hooks, middleware, _run = _load_hosted_package(tmp_path, monkeypatch, "in_process")
+    assert [m[0] for m in middleware] == ["llm_execution"] and "pre_llm_call" not in hooks
+
+
+# --- settings vs the legacy ``config`` subtree: same per-key precedence as ctx.get_config ----------
+
+LEGACY_PRICES = {"test-model": {"input": 0.0, "output": 100.0}}
+
+
+@pytest.mark.parametrize("plugin", [
+    {"__entry__": {"config": {"daily_usd": 0}, "settings": {"prices": LEGACY_PRICES, "default_output_tokens": 1000}}},
+    {"__entry__": {"config": {"daily_usd": 0, "prices": LEGACY_PRICES}, "settings": {}}},
+    {"__entry__": {"config": {"daily_usd": 0, "prices": LEGACY_PRICES}}},
+    {"__entry__": {"config": {"daily_usd": 5}, "settings": {"daily_usd": 0, "prices": LEGACY_PRICES}}},
+], indirect=True)
+def test_a_limit_in_either_subtree_is_enforced_with_current_settings_winning(plugin):
+    provider = Provider()
+    assert call(provider) == "held" and provider.calls == 0
+
+
+@pytest.mark.parametrize("plugin", [
+    {"__entry__": {"config": {"daily_usd": 0}, "settings": {"daily_usd": 5, "prices": LEGACY_PRICES}}},
+], indirect=True)
+def test_current_settings_override_a_legacy_value(plugin):
+    provider = Provider()
+    assert call(provider) == "ran" and provider.calls == 1
+
+
+@pytest.mark.parametrize("plugin", [
+    {"__entry__": {"settings": None}},
+    {"__entry__": {"config": None}},
+    {"__entry__": {"settings": {"prices": LEGACY_PRICES}, "config": None}},
+    {"__entry__": {"settings": None, "config": {"daily_usd": 0}}},
+    {"__entry__": {"settings": {"prices": LEGACY_PRICES}, "config": [{"daily_usd": 0}]}},
+    {"__entry__": {"config": "daily_usd: 0"}},
+    {"__entry__": {"settings": {"daily_usd": None, "prices": LEGACY_PRICES}}},
+    {"__entry__": {"config": {"daily_usd": 0, "day_usd": 1}, "settings": {"prices": LEGACY_PRICES}}},
+    {"__entry__": {"config": {"daily_usd": "bad"}, "settings": {"prices": LEGACY_PRICES}}},
+], indirect=True)
+def test_a_present_subtree_that_is_not_a_mapping_or_an_unreadable_value_holds_the_call(plugin):
+    provider = Provider()
+    assert call(provider) == "held" and provider.calls == 0
+
+
+@pytest.mark.parametrize("plugin", [{"__entry__": {}}, {"__entry__": {"enabled": True}}], indirect=True)
+def test_no_settings_at_all_means_no_limits_and_the_call_runs(plugin):
+    provider = Provider()
+    assert call(provider) == "ran" and provider.calls == 1
+    assert plugin._handle_cli(SimpleNamespace(json=False)) == 0
+
+
+@pytest.mark.parametrize("plugin", [{"__entry__": {"config": {"daily_usd": 0}, "settings": {"prices": LEGACY_PRICES}}}],
+                         indirect=True)
+def test_status_and_admission_read_the_same_merged_settings(plugin, capsys):
+    assert plugin._handle_cli(SimpleNamespace(json=False)) == 0
+    assert "allowance $0.00" in capsys.readouterr().out
+
+
+def test_merged_settings_match_get_config_for_every_key_in_every_combination(tmp_path, monkeypatch):
+    """Property: for every setting, present in current settings / legacy config / both / neither,
+    the plugin reads exactly what Hermes' public ``ctx.get_config(key)`` returns."""
+    import json as _json
+
+    from hermes_cli.plugins import discover_plugins, get_plugin_manager
+
+    home = tmp_path / "hermes-home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    shutil = __import__("shutil")
+    shutil.copytree(PLUGIN_DIR, home / "plugins" / "spend-reserve",
+                    ignore=shutil.ignore_patterns("tests", "__pycache__", ".pytest_cache"))
+    values = {"daily_usd": (0, 2.5), "per_task_usd": (0, 1), "reserves": ({}, {"brief": 0.5}),
+              "prices": ({}, LEGACY_PRICES), "allow_unpriced": (False, True), "default_output_tokens": (1, 4096)}
+    names = list(values)
+    rng = __import__("random").Random(20261214)
+    placements = {tuple(rng.choice(("none", "settings", "config", "both")) for _ in names) for _ in range(400)}
+    placements |= {tuple(w for _ in names) for w in ("none", "settings", "config", "both")}
+    config_path = home / "config.yaml"
+    module = None
+    for n, placement in enumerate(sorted(placements)):
+        settings, legacy = {}, {}
+        for name, where in zip(names, placement):
+            if where in ("settings", "both"):
+                settings[name] = values[name][1]
+            if where in ("config", "both"):
+                legacy[name] = values[name][0]
+        config_path.write_text(_json.dumps({"plugins": {"enabled": ["spend-reserve"], "entries": {
+            "spend-reserve": {"settings": settings, "config": legacy}}}}), encoding="utf-8")
+        os.utime(config_path, (1_700_000_000 + n, 1_700_000_000 + n))  # a new mtime for the config cache
+        if module is None:
+            discover_plugins(force=True)
+            module = sys.modules[get_plugin_manager()._plugins["spend-reserve"].module.__name__ + ".reserve"]
+        merged = module._merged_settings()
+        expected = {name: module._CTX.get_config(name, "<missing>") for name in names}
+        assert {name: merged.get(name, "<missing>") for name in names} == expected, placement
+    discover_plugins(force=True)
+    assert len(placements) > 200
