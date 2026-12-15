@@ -192,3 +192,109 @@ def test_a_running_call_keeps_its_booking_until_its_process_dies(plugin):
         if holder.poll() is None:
             holder.kill()
             holder.wait()
+
+
+@pytest.mark.parametrize("plugin", [
+    {"daily_usd": 1.0, "reserves": {"brief": "bad"}},
+    {"daily_usd": -1},
+    {"daily_usd": "nan"},
+    {"per_task_usd": float("inf")},
+    {"daily_usd": 1.0, "default_output_tokens": -1000},
+    {"daily_usd": 1.0, "allow_unpriced": "maybe"},
+    {"daily_usd": 1.0, "allow_unpriced": "false", "prices": {}},  # quoted false is false: unpriced held
+], indirect=True)
+def test_unusable_settings_hold_the_call_locally(plugin):
+    provider = Provider()
+    assert call(provider) == "held" and provider.calls == 0
+
+
+@pytest.mark.parametrize("plugin", [{"daily_usd": 1.0}], indirect=True)
+def test_a_ledger_that_cannot_be_reached_holds_the_call_locally(plugin, monkeypatch):
+    import sqlite3
+
+    sr = plugin
+    sr.LEDGER.snapshot(sr._policy())  # create the file
+    monkeypatch.setattr(sr._ledger, "BUSY_TIMEOUT_MS", 200)
+    blocker = sqlite3.connect(Path(os.environ["HERMES_HOME"]) / "plugin-data" / "spend-reserve" / "ledger.db")
+    blocker.execute("BEGIN IMMEDIATE")
+    try:
+        provider = Provider()
+        assert call(provider) == "held" and provider.calls == 0
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+
+@pytest.mark.parametrize("plugin", [{"daily_usd": 1.0}], indirect=True)
+@pytest.mark.parametrize("bad", [-5000, float("inf"), float("nan"), True])
+def test_reported_usage_that_is_not_a_token_count_is_not_trusted(plugin, bad):
+    from hermes_cli.middleware import run_llm_execution_middleware
+
+    def provider(_req):
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))],
+                               usage=SimpleNamespace(prompt_tokens=0, completion_tokens=bad))
+
+    run_llm_execution_middleware(dict(REQUEST), provider, session_id="chat", model="test-model",
+                                 provider="custom", api_mode="chat_completions")
+    assert [(state, amount, basis) for _k, _t, state, _r, amount, basis in _rows()] == [("settled", 0.1, "estimate")]
+
+
+@pytest.mark.parametrize("plugin", [{"daily_usd": 0.2}], indirect=True)
+def test_a_call_may_fill_the_limit_exactly_and_nothing_runs_after_it(plugin):
+    from hermes_cli.middleware import run_llm_execution_middleware
+
+    provider = Provider()
+    assert [call(provider) for _ in range(2)] == ["ran", "ran"]  # $0.10 + $0.10 == $0.20
+    # A zero-cost admission (a MoA turn's own request) is held once nothing is left.
+    response = run_llm_execution_middleware(dict(REQUEST), provider, session_id="moa", model="preset",
+                                            provider="moa", api_mode="chat_completions")
+    assert "spend-reserve" in response.id and provider.calls == 2
+
+
+@pytest.mark.parametrize("plugin", [{"daily_usd": 0.0}], indirect=True)
+def test_a_held_top_level_cron_run_declares_failure_and_a_child_does_not(plugin):
+    from agent.delegation_context import delegated_child_context
+    from agent.transports import get_transport
+    from cron.execution_identity import enter_cron_execution, exit_cron_execution
+    from cron.scheduler_turn_verdict import _cron_failure_marker_error
+    from hermes_cli.middleware import run_llm_execution_middleware
+
+    def held_text(session):
+        response = run_llm_execution_middleware(dict(REQUEST), Provider(), session_id=session, model="test-model",
+                                                provider="custom", api_mode="chat_completions")
+        return get_transport("chat_completions").normalize_response(response).content
+
+    token = enter_cron_execution({"id": "j1", "name": "brief", "prompt": "x", "deliver": "local"},
+                                 "exec-1", {"source": "builtin"})
+    try:
+        top = held_text("cron-session")
+        with delegated_child_context("child"):
+            child = held_text("child")
+    finally:
+        exit_cron_execution(token)
+    assert top.splitlines()[0] == "[CRON_FAILURE]"
+    assert "Held by spend-reserve" in _cron_failure_marker_error(top)
+    assert _cron_failure_marker_error(child) is None and child.startswith("Held by spend-reserve")
+
+
+def test_the_plugin_host_refuses_to_load_it_instead_of_losing_its_accounting(tmp_path, monkeypatch):
+    """Under ``plugins.isolation: host`` its middleware cannot return a held reply or keep the ledger
+    in step, so it must not load there (and say why) rather than look enabled."""
+    import importlib
+
+    home = tmp_path / "hermes-home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("HERMES_PLUGIN_HOST_PROCESS", "1")  # what Hermes sets inside the plugin host
+    spec = importlib.util.spec_from_file_location("sr_hosted", PLUGIN_DIR / "__init__.py",
+                                                  submodule_search_locations=[str(PLUGIN_DIR)])
+    package = importlib.util.module_from_spec(spec)
+    sys.modules["sr_hosted"] = package
+    spec.loader.exec_module(package)
+    registered = []
+    ctx = SimpleNamespace(register_middleware=lambda *a: registered.append(a),
+                          register_hook=lambda *a: registered.append(a),
+                          register_cli_command=lambda *a, **k: registered.append(a))
+    with pytest.raises(RuntimeError, match="plugins.isolation: in_process"):
+        package.register(ctx)
+    assert registered == []

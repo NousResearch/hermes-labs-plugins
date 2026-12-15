@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS runs (
     created REAL NOT NULL
 );
 """
+# How long a call waits for another process's ledger write before it is held (a ledger this
+# process cannot reach never lets a call through unbooked).
+BUSY_TIMEOUT_MS = 15000
 # How far up a delegation chain a call is traced to its top-level session.
 _MAX_DEPTH = 32
 # Columns added after the first schema; an older ledger file gains them on open.
@@ -82,6 +85,36 @@ def _parse_rates(raw: Any) -> Optional[Mapping[str, float]]:
     return rates
 
 
+class InvalidSettings(ValueError):
+    """A setting spend-reserve cannot read as the limit the user meant."""
+
+
+def _amount(name: str, value: Any) -> float:
+    """A non-negative, finite dollar amount (a number, or a string holding one)."""
+    if isinstance(value, bool):
+        raise InvalidSettings(f"{name} must be an amount in USD, got {value!r}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise InvalidSettings(f"{name} must be an amount in USD, got {value!r}") from None
+    if not math.isfinite(number) or number < 0:
+        raise InvalidSettings(f"{name} must be a finite amount of zero or more, got {value!r}")
+    return number
+
+
+def _optional_amount(name: str, value: Any) -> Optional[float]:
+    return None if value is None else _amount(name, value)
+
+
+def _flag(name: str, value: Any) -> bool:
+    """YAML booleans, or the strings true/false (a quoted "false" is false)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in {"true", "false"}:
+        return value.strip().lower() == "true"
+    raise InvalidSettings(f"{name} must be true or false, got {value!r}")
+
+
 @dataclass(frozen=True)
 class Policy:
     """Parsed ``plugins.entries.spend-reserve.settings``; every limit is optional."""
@@ -99,20 +132,32 @@ class Policy:
 
     @classmethod
     def from_settings(cls, raw: Any) -> Policy:
-        raw = raw if isinstance(raw, Mapping) else {}
-
-        def money(key: str) -> Optional[float]:
-            value = raw.get(key)
-            return None if value is None else max(0.0, float(value))
-
-        reserves = {str(k): max(0.0, float(v)) for k, v in (raw.get("reserves") or {}).items()}
+        """Raises ``InvalidSettings`` naming the first unusable value; the caller holds every call
+        until it is fixed (a limit it cannot read is never treated as no limit)."""
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, Mapping):
+            raise InvalidSettings("settings must be a mapping")
+        reserves_raw = raw.get("reserves") or {}
+        if not isinstance(reserves_raw, Mapping):
+            raise InvalidSettings("reserves must map job names to amounts")
+        reserves = {str(k): _amount(f"reserves.{k}", v) for k, v in reserves_raw.items()}
         raw_prices = raw.get("prices")
-        prices = ({str(model): _parse_rates(rates) for model, rates in raw_prices.items()}
-                  if isinstance(raw_prices, Mapping) else {})
+        if raw_prices is not None and not isinstance(raw_prices, Mapping):
+            raise InvalidSettings("prices must map model names to {input, output}")
+        prices = {str(model): _parse_rates(rates) for model, rates in (raw_prices or {}).items()}
+        out = raw.get("default_output_tokens")
+        if out is None:
+            out = 4096
+        elif isinstance(out, bool) or not isinstance(out, (int, float)) or not math.isfinite(out) \
+                or out <= 0 or out != int(out):
+            raise InvalidSettings(f"default_output_tokens must be a positive whole number, got {out!r}")
         return cls(
-            daily_usd=money("daily_usd"), per_task_usd=money("per_task_usd"), reserves=reserves,
-            prices=prices, allow_unpriced=bool(raw.get("allow_unpriced", False)),
-            default_output_tokens=int(raw.get("default_output_tokens") or 4096),
+            daily_usd=_optional_amount("daily_usd", raw.get("daily_usd")),
+            per_task_usd=_optional_amount("per_task_usd", raw.get("per_task_usd")),
+            reserves=reserves, prices=prices,
+            allow_unpriced=_flag("allow_unpriced", raw.get("allow_unpriced", False)),
+            default_output_tokens=int(out),
         )
 
     def rates_for(self, model: str) -> Optional[Mapping[str, float]]:
@@ -141,6 +186,13 @@ class Decision:
     task_in_flight: float = 0.0
 
 
+def _over(used: float, estimate: float, limit: float) -> bool:
+    """A call may bring the total up to the limit exactly. Once nothing is left, every call is
+    held, a zero-cost one (an unpriced call let through, a MoA turn's own request) included."""
+    eps = 1e-12
+    return used + estimate > limit + eps or used >= limit - eps
+
+
 def today() -> str:
     return datetime.now().astimezone().date().isoformat()
 
@@ -159,7 +211,7 @@ class Ledger:
         conn = self._connect()
         try:
             conn.isolation_level = None  # explicit BEGIN IMMEDIATE below
-            conn.execute("PRAGMA busy_timeout = 15000")
+            conn.execute(f"PRAGMA busy_timeout = {int(BUSY_TIMEOUT_MS)}")
             # Create and upgrade under one write lock: two processes opening an older ledger
             # cannot both see a column missing and both add it.
             conn.execute("BEGIN IMMEDIATE")
@@ -229,14 +281,14 @@ class Ledger:
                     return replace(base, reason="unpriced")
                 estimate = 0.0
             reason = ""
-            if policy.per_task_usd is not None and task_used + estimate > policy.per_task_usd + 1e-12:
+            if policy.per_task_usd is not None and _over(task_used, estimate, policy.per_task_usd):
                 reason = "task"
             elif policy.daily_usd is not None:
-                after = spent + in_flight + estimate
+                used = spent + in_flight
                 protected = self._unspent_reserves(conn, period, policy, job, estimate)
-                if after > policy.daily_usd + 1e-12:
+                if _over(used, estimate, policy.daily_usd):
                     reason = "daily"
-                elif after + protected > policy.daily_usd + 1e-12:
+                elif _over(used + protected, estimate, policy.daily_usd):
                     reason = "reserve"
             if reason:
                 self._record_refusal(conn, period, tree, job, kind, model, estimate, reason)
