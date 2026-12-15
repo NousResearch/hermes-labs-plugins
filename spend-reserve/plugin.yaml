@@ -1,6 +1,6 @@
 name: spend-reserve
 version: "0.1.0"
-description: "Labs, opt-in: a local daily spend allowance. Books each main-loop model call's estimated cost before the provider is called and holds the call when it would break a limit, keeps money set aside for named scheduled jobs out of reach of ad hoc chats, can limit one run with all its subagents and retries, settles actual cost afterwards. Auxiliary calls (titles, compression, vision, MoA references) are counted after they run, never held, so it is not a hard cap. Needs plugins.isolation: in_process. Local estimates from rates you configure; it never reserves provider capacity or caps a provider bill."
+description: "Labs, opt-in: a local daily spend allowance. Books each main-loop model call's estimated cost before the provider is called and holds the call when it would break a limit, keeps money set aside for named scheduled jobs out of reach of ad hoc chats, can limit one run with all its subagents and retries, settles actual cost afterwards. Auxiliary calls (titles, compression, vision, MoA references) are counted after they run, never held, so it is not a hard cap. Enforces only with plugins.isolation: in_process; under host it holds every turn with the reason. Local estimates from rates you configure; it never reserves provider capacity or caps a provider bill."
 author: "Nous Research"
 homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/spend-reserve
 requires_hermes: ">=1.0.4"
