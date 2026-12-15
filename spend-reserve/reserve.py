@@ -21,6 +21,8 @@ reserves capacity at a provider or caps a provider bill.
 from __future__ import annotations
 
 import logging
+import math
+import os
 from typing import Any, Optional
 
 from . import ledger as _ledger
@@ -50,6 +52,7 @@ _SETTINGS = ("daily_usd", "per_task_usd", "reserves", "prices", "allow_unpriced"
 
 
 def _policy() -> _ledger.Policy:
+    """Raises ``ledger.InvalidSettings`` for a setting it cannot read."""
     raw = {}
     if _CTX is not None:
         raw = {key: value for key in _SETTINGS if (value := _CTX.get_config(key)) is not None}
@@ -88,21 +91,37 @@ def _chars(value: Any) -> int:
 def _estimate(policy: _ledger.Policy, request: dict, model: str) -> Optional[float]:
     """Request size at ~4 characters per token plus the output it may produce."""
     sent = sum(_chars(request.get(key)) for key in ("messages", "input", "system", "instructions", "tools"))
-    out = (request.get("max_tokens") or request.get("max_completion_tokens")
-           or request.get("max_output_tokens") or policy.default_output_tokens)
+    out = next((value for key in ("max_tokens", "max_completion_tokens", "max_output_tokens")
+                if not isinstance(value := request.get(key), bool) and isinstance(value, (int, float))
+                and math.isfinite(value) and value > 0), policy.default_output_tokens)
     return policy.cost(model, sent // 4, int(out))
 
 
+class _BadUsage(Exception):
+    pass
+
+
 def _usage_tokens(usage: Any) -> Optional[tuple[int, int]]:
+    """``(input, output)`` tokens the provider reported, or None when it reported none or anything
+    that is not a token count (negative, non-finite, a bool): such a call counts at its estimate."""
     def field(name: str) -> int:
         value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
-        return int(value or 0) if isinstance(value, (int, float)) else 0
+        if value is None:
+            return 0
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+                or value < 0:
+            raise _BadUsage(name)
+        return int(value)
 
     if not usage:
         return None
-    sent = field("prompt_tokens") or (field("input_tokens") + field("cache_read_input_tokens")
-                                      + field("cache_creation_input_tokens"))
-    return sent, field("completion_tokens") or field("output_tokens")
+    try:
+        sent = field("prompt_tokens") or (field("input_tokens") + field("cache_read_input_tokens")
+                                          + field("cache_creation_input_tokens"))
+        return sent, field("completion_tokens") or field("output_tokens")
+    except _BadUsage as exc:
+        logger.warning("spend-reserve: provider usage field %s is not a token count; counting the estimate", exc)
+        return None
 
 
 def _provider_exhausted(exc: BaseException) -> bool:
@@ -123,6 +142,16 @@ def _provider_exhausted(exc: BaseException) -> bool:
 
 def _money(value: float) -> str:
     return f"${value:,.2f}" if value >= 0.01 or value == 0 else f"${value:,.4f}"
+
+
+# Cron's own failure verdict: an exact, standalone first line (cron/scheduler_turn_verdict.py).
+CRON_FAILURE_MARKER = "[CRON_FAILURE]"
+
+
+def _for_this_turn(text: str) -> str:
+    """A held top-level cron run must be recorded as failed, not as a delivered result; a
+    delegated child (cron identity hidden) hands the reason to its parent unmarked."""
+    return f"{CRON_FAILURE_MARKER}\n{text}" if _cron_run() is not None else text
 
 
 def held_text(decision: _ledger.Decision, policy: _ledger.Policy, model: str) -> str:
@@ -162,15 +191,27 @@ def reserve_call(*, request: dict, next_call, session_id: str = "", model: str =
                  api_mode: str = "", **_: Any) -> Any:
     """``llm_execution`` middleware: book, call, settle; or replace the call with a held reply in
     the session's API shape without contacting the provider."""
-    policy = _policy()
     model = str(request.get("model") or model or "")
     virtual = str(provider or "") in _VIRTUAL_PROVIDERS
-    tree, job = _identity(str(session_id or ""), policy)
-    estimate = 0.0 if virtual else _estimate(policy, request, model)
-    decision = LEDGER.admit(policy=policy, tree=tree, job=job, model=model, kind="call", estimate=estimate)
+    try:
+        policy = _policy()
+    except _ledger.InvalidSettings as exc:
+        logger.warning("spend-reserve held a call: unusable setting (%s)", exc)
+        return _replies.held_response(api_mode, _for_this_turn(
+            f"Held by spend-reserve: a setting cannot be read ({exc}). Every model call is held until "
+            "plugins.entries.spend-reserve.settings is fixed or the plugin is disabled."), model)
+    try:
+        tree, job = _identity(str(session_id or ""), policy)
+        estimate = 0.0 if virtual else _estimate(policy, request, model)
+        decision = LEDGER.admit(policy=policy, tree=tree, job=job, model=model, kind="call", estimate=estimate)
+    except Exception as exc:  # the call cannot be booked: hold it rather than send it unbooked
+        logger.warning("spend-reserve held a call: ledger unavailable (%s: %s)", type(exc).__name__, exc)
+        return _replies.held_response(api_mode, _for_this_turn(
+            "Held by spend-reserve: the spend ledger could not be reached "
+            f"({type(exc).__name__}), so this call could not be booked. Try again shortly."), model)
     if not decision.granted:
         logger.info("spend-reserve held a call (%s) for %s", decision.reason, tree)
-        return _replies.held_response(api_mode, held_text(decision, policy, model), model)
+        return _replies.held_response(api_mode, _for_this_turn(held_text(decision, policy, model)), model)
     try:
         response = next_call(request)
     except BaseException as exc:
@@ -195,7 +236,10 @@ def count_aux_call(*, aux_task: str = "", session_id: str = "", model: str = "",
     limits the next main-loop call is checked against."""
     if aux_task in _ALREADY_BOOKED_AUX or error:
         return
-    policy = _policy()
+    try:
+        policy = _policy()
+    except _ledger.InvalidSettings:
+        return  # main-loop calls are all held until the settings are fixed
     tree, job = _identity(str(session_id or ""), policy)
     tokens = _usage_tokens(usage)
     amount = policy.cost(str(model or ""), *tokens) if tokens else None
@@ -266,14 +310,29 @@ def _setup_cli(parser) -> None:
 def _handle_cli(args) -> int:
     import json
 
-    policy = _policy()
+    try:
+        policy = _policy()
+    except _ledger.InvalidSettings as exc:
+        print(f"spend-reserve: a setting cannot be read ({exc}); every model call is held until it is fixed.")
+        return 1
     snap = LEDGER.snapshot(policy)
     print(json.dumps(snap, indent=2) if getattr(args, "json", False) else render_status(snap, policy))
     return 0
 
 
+# Set by Hermes in the plugin host process (``plugins.isolation: host``).
+_HOST_PROCESS_ENV = "HERMES_PLUGIN_HOST_PROCESS"
+
+
 def register(ctx) -> None:
     global _CTX
+    if os.environ.get(_HOST_PROCESS_ENV) == "1":
+        # Across the host boundary a held reply does not reach the agent loop as a response and the
+        # booking cannot follow the call, so calls would run unbooked while the plugin looked
+        # enabled. Refuse to load instead; the user's isolation choice is left as it is.
+        raise RuntimeError(
+            "spend-reserve needs plugins.isolation: in_process; under plugins.isolation: host it cannot "
+            "book or hold model calls, so it did not load and NO spend limit is enforced.")
     _CTX = ctx
     ctx.register_middleware("llm_execution", reserve_call)
     ctx.register_hook("subagent_start", link_subagent)
