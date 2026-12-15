@@ -273,7 +273,12 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         while self._running:
             try:
                 await self._read_events()
-                backoff_idx = 0
+                if not self._running:
+                    return
+                # Still running, so the socket closed under the read loop, or a failed reconnect left it closed.
+                # Reading it again returns without awaiting: that loop pins a core and blocks the event loop,
+                # SIGTERM included (hermes-agent#170468). Reconnect with backoff instead.
+                raise RuntimeError("WeCom read loop ended on a closed websocket")
             except asyncio.CancelledError:
                 return
             except Exception as exc:
