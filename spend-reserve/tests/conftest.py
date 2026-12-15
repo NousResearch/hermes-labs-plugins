@@ -26,7 +26,9 @@ def plugin(tmp_path, monkeypatch, request):
     monkeypatch.delenv("HERMES_DELEGATED_CHILD_CONTEXT", raising=False)
     shutil.copytree(PLUGIN_ROOT, home / "plugins" / "spend-reserve",
                     ignore=shutil.ignore_patterns("tests", "__pycache__", ".pytest_cache"))
-    settings = {"prices": PRICES, **getattr(request, "param", {})}
+    param = getattr(request, "param", {})
+    # ``{"__raw__": <anything>}`` writes that value as the settings entry as-is (malformed shapes).
+    settings = param["__raw__"] if "__raw__" in param else {"prices": PRICES, **param}
     config = {"plugins": {"enabled": ["spend-reserve"], "entries": {"spend-reserve": {"settings": settings}}}}
     (home / "config.yaml").write_text(json.dumps(config), encoding="utf-8")  # JSON is valid YAML
     from hermes_cli.plugins import discover_plugins, get_plugin_manager

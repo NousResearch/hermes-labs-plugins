@@ -66,23 +66,18 @@ _LATER_COLUMNS = {"owner": "TEXT NOT NULL DEFAULT ''", "basis": "TEXT NOT NULL D
 _COUNTED = "CASE state WHEN 'held' THEN estimate WHEN 'settled' THEN amount ELSE 0 END"
 
 
-def _parse_rates(raw: Any) -> Optional[Mapping[str, float]]:
-    """A missing price is not a declaration that the model is free."""
+def _parse_rates(model: str, raw: Any) -> Mapping[str, float]:
+    """Both rates, finite and >= 0. A priced entry that cannot be read is an unusable setting, not
+    an unpriced model (``allow_unpriced`` must never let a mistyped price through)."""
     if not isinstance(raw, Mapping):
-        return None
-    rates = {}
-    for name in ("input", "output"):
-        value = raw.get(name)
-        if isinstance(value, bool):
-            return None
-        try:
-            rate = float(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if not math.isfinite(rate) or rate < 0:
-            return None
-        rates[name] = rate
-    return rates
+        raise InvalidSettings(f"prices.{model} must be {{input, output}} in USD per million tokens")
+    return {name: _amount(f"prices.{model}.{name}", raw.get(name)) for name in ("input", "output")}
+
+
+SETTING_NAMES = ("daily_usd", "per_task_usd", "reserves", "prices", "allow_unpriced", "default_output_tokens")
+
+# Bigger than any real request; keeps the cost arithmetic finite.
+MAX_OUTPUT_TOKENS = 100_000_000
 
 
 class InvalidSettings(ValueError):
@@ -92,14 +87,29 @@ class InvalidSettings(ValueError):
 def _amount(name: str, value: Any) -> float:
     """A non-negative, finite dollar amount (a number, or a string holding one)."""
     if isinstance(value, bool):
-        raise InvalidSettings(f"{name} must be an amount in USD, got {value!r}")
+        raise InvalidSettings(f"{name} must be an amount in USD, got {_short(value)}")
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):
-        raise InvalidSettings(f"{name} must be an amount in USD, got {value!r}") from None
+        raise InvalidSettings(f"{name} must be an amount in USD, got {_short(value)}") from None
     if not math.isfinite(number) or number < 0:
-        raise InvalidSettings(f"{name} must be a finite amount of zero or more, got {value!r}")
+        raise InvalidSettings(f"{name} must be a finite amount of zero or more, got {_short(value)}")
     return number
+
+
+def _whole(value: Any) -> bool:
+    """An int, or a float holding a whole number (YAML may give ``1000.0``); never a bool. Safe
+    for ints too large for a float."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value) and value.is_integer()
+
+
+def _short(value: Any) -> str:
+    text = repr(value)
+    return text if len(text) <= 40 else text[:37] + "..."
 
 
 def _optional_amount(name: str, value: Any) -> Optional[float]:
@@ -137,21 +147,27 @@ class Policy:
         if raw is None:
             raw = {}
         if not isinstance(raw, Mapping):
-            raise InvalidSettings("settings must be a mapping")
-        reserves_raw = raw.get("reserves") or {}
+            raise InvalidSettings(f"settings must be a mapping of setting names to values, got a "
+                                  f"{type(raw).__name__}")
+        unknown = sorted(str(k) for k in raw if k not in SETTING_NAMES)
+        if unknown:
+            raise InvalidSettings(f"unknown setting(s) {', '.join(unknown)}; known: {', '.join(SETTING_NAMES)}")
+        reserves_raw = raw.get("reserves")
+        if reserves_raw is None:
+            reserves_raw = {}
         if not isinstance(reserves_raw, Mapping):
             raise InvalidSettings("reserves must map job names to amounts")
         reserves = {str(k): _amount(f"reserves.{k}", v) for k, v in reserves_raw.items()}
         raw_prices = raw.get("prices")
         if raw_prices is not None and not isinstance(raw_prices, Mapping):
             raise InvalidSettings("prices must map model names to {input, output}")
-        prices = {str(model): _parse_rates(rates) for model, rates in (raw_prices or {}).items()}
+        prices = {str(model): _parse_rates(str(model), rates) for model, rates in (raw_prices or {}).items()}
         out = raw.get("default_output_tokens")
         if out is None:
             out = 4096
-        elif isinstance(out, bool) or not isinstance(out, (int, float)) or not math.isfinite(out) \
-                or out <= 0 or out != int(out):
-            raise InvalidSettings(f"default_output_tokens must be a positive whole number, got {out!r}")
+        elif not _whole(out) or not 0 < out <= MAX_OUTPUT_TOKENS:
+            raise InvalidSettings("default_output_tokens must be a whole number from 1 to "
+                                  f"{MAX_OUTPUT_TOKENS:,}, got {_short(out)}")
         return cls(
             daily_usd=_optional_amount("daily_usd", raw.get("daily_usd")),
             per_task_usd=_optional_amount("per_task_usd", raw.get("per_task_usd")),
