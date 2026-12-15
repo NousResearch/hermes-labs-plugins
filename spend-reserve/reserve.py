@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 from typing import Any, Optional
 
 from . import ledger as _ledger
@@ -48,35 +47,51 @@ def _owners_dir():
 
 LEDGER = _ledger.Ledger(_connect, _owners_dir)
 
-def _raw_settings() -> Any:
-    """This plugin's settings entry exactly as configured (``plugins.entries.<id>.settings``, else the
-    legacy ``config`` subtree), read through Hermes' public read-only config. Per-key
-    ``ctx.get_config`` cannot see a malformed shape (a list reads as "no setting", i.e. no limit)."""
+_SUBTREES = ("settings", "config")  # current, then the legacy subtree ctx.get_config falls back to
+
+
+def _merged_settings() -> dict:
+    """This plugin's settings with the per-key precedence of Hermes' public ``ctx.get_config(key)``:
+    a key under ``plugins.entries.<id>.settings`` wins (an explicit 0 included); a key missing there
+    is read from the legacy ``config`` subtree. Read once through the public read-only config so the
+    shapes are checked too: a present subtree that is not a mapping (``null`` included) is an
+    unusable setting, never "no limit" (per-key ``get_config`` would read it as missing). An entry
+    with neither subtree is the legitimate no-settings case. Used by admission AND the CLI."""
     from hermes_cli.config import load_config_readonly
 
     plugins = (load_config_readonly() or {}).get("plugins")
     if plugins is None:
-        return None
+        return {}
     if not isinstance(plugins, dict):
         raise _ledger.InvalidSettings("plugins must be a mapping")
     entries = plugins.get("entries")
     if entries is None:
-        return None
+        return {}
     if not isinstance(entries, dict):
         raise _ledger.InvalidSettings("plugins.entries must be a mapping")
     plugin_id = str(getattr(_CTX, "plugin_id", "") or PLUGIN_NAME)
-    entry = entries.get(plugin_id, entries.get(PLUGIN_NAME))
-    if entry is None:
-        return None
+    if plugin_id not in entries:
+        return {}
+    entry = entries[plugin_id]
     if not isinstance(entry, dict):
         raise _ledger.InvalidSettings(f"plugins.entries.{plugin_id} must be a mapping")
-    return entry["settings"] if "settings" in entry else entry.get("config")
+    merged: dict = {}
+    for name in reversed(_SUBTREES):  # legacy first, current settings override key by key
+        if name not in entry:
+            continue
+        subtree = entry[name]
+        if not isinstance(subtree, dict):
+            raise _ledger.InvalidSettings(
+                f"plugins.entries.{plugin_id}.{name} must be a mapping of setting names to values, "
+                f"got {'null' if subtree is None else type(subtree).__name__}")
+        merged.update(subtree)
+    return merged
 
 
 def _policy() -> _ledger.Policy:
-    """Raises ``ledger.InvalidSettings`` for a setting it cannot read. The settings are never
-    mutated (the read-only config is Hermes' shared cache)."""
-    return _ledger.Policy.from_settings(_raw_settings())
+    """Raises ``ledger.InvalidSettings`` for a setting it cannot read. The config is never mutated
+    (the read-only config is Hermes' shared cache; ``_merged_settings`` builds a new dict)."""
+    return _ledger.Policy.from_settings(_merged_settings())
 
 
 def _cron_run() -> Any:
@@ -378,54 +393,46 @@ def _handle_cli(args) -> int:
     return 0
 
 
-# Hermes sets this in the plugin host process. Not part of the published plugin API: used only
-# as a fallback when the public config read cannot say (see ``_in_plugin_host``).
-_HOST_PROCESS_ENV = "HERMES_PLUGIN_HOST_PROCESS"
-
-HOST_BLOCK_TEXT = (
-    "Held by spend-reserve: this profile runs plugins with plugins.isolation: host, where spend-reserve "
-    "cannot book or hold model calls, so NO spend limit is enforced and every turn is held instead. "
-    "Set plugins.isolation: in_process to enforce the limits, or disable spend-reserve "
-    "(hermes plugins disable spend-reserve) to run without them.")
+HOST_NOTICE_TEXT = (
+    "spend-reserve: spend limits are not enforced under plugins.isolation: host (the plugin host cannot "
+    "book or hold model calls). This advisory notice stopped this turn; it is not enforcement and can "
+    "be skipped (for example when the hook times out). Set plugins.isolation: in_process to enforce "
+    "the limits, or disable spend-reserve (hermes plugins disable spend-reserve).")
 
 
 def _in_plugin_host() -> bool:
-    """True when this copy runs in the plugin host. Public signal first: ``plugins.isolation`` from
-    Hermes' read-only config (user-installed plugins load ONLY in the host when it is ``host``).
-    Residual: Hermes' host-process environment marker, for a host whose config read differs."""
+    """``plugins.isolation: host`` read from Hermes' public read-only config: user-installed plugins
+    are imported only in the plugin host then. No unpublished environment marker is consulted."""
     try:
         from hermes_cli.config import load_config_readonly
 
         plugins = (load_config_readonly() or {}).get("plugins")
         mode = plugins.get("isolation") if isinstance(plugins, dict) else None
-        if str(mode or "").strip().lower().replace("-", "_") == "host":
-            return True
     except Exception:
-        pass
-    return os.environ.get(_HOST_PROCESS_ENV) == "1"
+        return False
+    return str(mode or "").strip().lower().replace("-", "_") == "host"
 
 
 def block_turn_in_host(**_: Any) -> dict:
-    """``pre_llm_call`` under ``plugins.isolation: host``: stop the turn before any model call.
-    A top-level cron run is recorded as failed. Nothing is booked or counted here."""
+    """``pre_llm_call`` under ``plugins.isolation: host``: an advisory incompatibility notice that
+    asks Hermes to stop the turn. Best effort only: a hook can time out (``plugins.hook_callback_
+    timeout``) or fail and be skipped, and the call is then sent. Nothing is booked or counted."""
     try:
         in_cron = _CTX is not None and _CTX.current_cron_execution() is not None
     except Exception:
         in_cron = False
     return {"action": "block",
-            "message": f"{CRON_FAILURE_MARKER}\n{HOST_BLOCK_TEXT}" if in_cron else HOST_BLOCK_TEXT}
+            "message": f"{CRON_FAILURE_MARKER}\n{HOST_NOTICE_TEXT}" if in_cron else HOST_NOTICE_TEXT}
 
 
 def register(ctx) -> None:
     global _CTX
     _CTX = ctx
     if _in_plugin_host():
-        # Across the host boundary a held reply does not reach the agent loop as a response and a
-        # booking cannot follow its call, so this plugin cannot enforce anything here. It blocks
-        # every turn with the reason instead of looking enabled while enforcing nothing; the
-        # user's isolation choice is left as it is.
-        logger.warning("spend-reserve: plugins.isolation is host; every turn is held (no spend limit "
-                       "can be enforced there). Set plugins.isolation: in_process or disable the plugin.")
+        # A held reply cannot cross the host boundary and a booking cannot follow its call, so
+        # nothing is enforced here. Register only the advisory notice; never change the isolation.
+        logger.warning("spend-reserve: plugins.isolation is host; spend limits are NOT enforced. An advisory "
+                       "pre_llm_call notice will try to stop each turn. Set plugins.isolation: in_process.")
         ctx.register_hook("pre_llm_call", block_turn_in_host)
         return
     ctx.register_middleware("llm_execution", reserve_call)
