@@ -1,0 +1,40 @@
+name: output-ceiling
+version: 0.1.0
+description: "Per-call output-token ceiling and optional per-turn output budget for Hermes main-loop model calls. Adds a max_tokens/max_completion_tokens/max_output_tokens bound to requests that carry none (or lowers an existing bound above the ceiling) so a runaway stream stops at a configured number of output tokens instead of the provider limit, and tightens/halts later calls in one turn once the turn's output-token budget is used. Local only: no network, credentials, or files."
+author: "Nikhi"
+homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/output-ceiling
+license: MIT
+manifest_version: 2
+api_version: 1
+requires_hermes: ">=1.0.4"
+tags: [security, cost, streaming, middleware]
+provides_middleware:
+  - llm_request
+  - llm_execution
+provides_hooks: []
+config_schema:
+  max_output_tokens:
+    type: int
+    default: 16384
+    label: "Output token ceiling"
+    description: "Maximum output tokens allowed per main-loop model call. 0 disables the per-call ceiling."
+  provider_limits:
+    type: dict
+    default: {}
+    label: "Per-provider limits"
+    description: "Provider id -> output-token ceiling, e.g. {\"openrouter\": 8192}. 0 disables the ceiling for that provider."
+  model_limits:
+    type: dict
+    default: {}
+    label: "Per-model limits"
+    description: "Model name or \"provider:model\" -> output-token ceiling, e.g. {\"moonshotai/kimi-k3.1-pro\": 4096}. 0 disables the ceiling for that model."
+  turn_output_budget:
+    type: int
+    default: 0
+    label: "Per-turn output budget"
+    description: "Total output tokens allowed across all main-loop calls in one turn. 0 disables. Calls after it is used are held; each call's cap is tightened to what remains."
+  clamp_existing:
+    type: bool
+    default: false
+    label: "Lower existing caps"
+    description: "Lower an output cap already set by Hermes or the provider when it exceeds the ceiling. Off only adds a cap to requests that carry none, so Hermes' truncation-retry boosts are left alone. Turning it on clamps those boosted retries back to the ceiling too."
