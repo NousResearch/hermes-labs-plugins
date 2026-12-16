@@ -37,7 +37,7 @@ from gateway.platforms._shared import (
 from gateway.config import Platform, PlatformConfig
 from hermes_constants import hermes_home_key
 from gateway.platforms.base import BasePlatformAdapter, SendResult, cache_image_from_url, describe_proxy_error, env_proxy_for_redaction
-from gateway.platforms.helpers import cancel_task
+from gateway.platforms.helpers import cancel_task, send_chunks
 from gateway.platforms.event import MessageEvent, MessageType, shared_sender_suffix
 
 logger = logging.getLogger(__name__)
@@ -763,7 +763,6 @@ class SimplexAdapter(BasePlatformAdapter):
         notes or documents. A text the daemon neither accepted nor refused in time counts as sent, without a
         message ID: sending it again could deliver it twice."""
         media_paths: list[str] = []
-        result = SendResult(success=True)
         reply: Optional[asyncio.Future] = None
         # Texts leave in call order: one without a tag must not overtake one whose files are being checked.
         async with self._text_order.setdefault(chat_id, asyncio.Lock()):
@@ -784,19 +783,18 @@ class SimplexAdapter(BasePlatformAdapter):
                         _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": content}}]))
                 except ConnectionError as e:
                     return SendResult(success=False, error=str(e), retryable=True)
-        # Awaited outside the lock, so the next text is not held up behind this one's reply.
-        if reply is not None and (resp := await self._reply(reply, _SEND_REPLY_SECONDS)) is not None:
-            result = _send_result(resp)
-            if not result.success:
-                return result
-        for path in media_paths:
-            if os.path.splitext(path)[1].lower() in _VOICE_TAG_EXTS:
-                result = await self.send_voice(chat_id, path)
-            else:
-                result = await self.send_document(chat_id, path)
-            if not result.success:
-                return result
-        return result
+
+        async def deliver(part) -> SendResult:
+            if isinstance(part, asyncio.Future):
+                resp = await self._reply(part, _SEND_REPLY_SECONDS)
+                return SendResult(success=True) if resp is None else _send_result(resp)
+            is_voice = os.path.splitext(part)[1].lower() in _VOICE_TAG_EXTS
+            return await (self.send_voice if is_voice else self.send_document)(chat_id, part)
+
+        # Outside the lock, so the next text is not held up behind this one's reply. send_chunks marks a failure
+        # after the text arrived as partial: the caller then does not send the text again.
+        parts = [*([reply] if reply is not None else []), *media_paths]
+        return await send_chunks(parts, deliver) if parts else SendResult(success=True)
 
     async def list_channels(self) -> Optional[list[dict[str, Any]]]:
         """Enumerate contacts and allowed groups for the channel directory.

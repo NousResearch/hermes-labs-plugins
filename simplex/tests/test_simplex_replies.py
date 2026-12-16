@@ -90,3 +90,18 @@ async def test_answering_a_file_sent_during_a_turn_does_not_stall_reading(tmp_pa
                                                     "fileSource": {"filePath": str(photo)}}))
         await wait_for(lambda: len(seen) == 2, timeout=5)
         assert texts(daemon) == ["still busy", "still busy"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_file_does_not_send_the_text_again(tmp_path):
+    (tmp_path / "report.pdf").write_text("x")
+
+    def refuse_files(cmd):
+        if "filePath" in cmd:
+            return {"type": "chatCmdError", "chatError": {"type": "error", "errorType": {"type": "fileNotFound"}}}
+        return daemon.accept(cmd)
+
+    async with FakeDaemon(reply=refuse_files) as daemon, connected(daemon) as adapter:
+        result = await adapter._send_with_retry("4", f"here it is MEDIA:{tmp_path}/report.pdf")
+        assert not result.success and "fileNotFound" in result.error
+        assert [text for text in texts(daemon) if text] == ["here it is"]
