@@ -30,3 +30,13 @@ async def test_preparing_a_photo_does_not_block_the_gateway(tmp_path, monkeypatc
 
     await adapter.send_image_file("4", str(photo))
     adapter._send_items.assert_awaited_once()
+
+
+def test_the_preview_of_a_rotated_phone_photo_is_upright(tmp_path):
+    exif = Image.Exif()
+    exif[0x0112] = 6  # Orientation: turn 90 degrees to view
+    for name in ("photo.jpg", "photo.webp"):
+        Image.new("RGB", (80, 40), "red").save(tmp_path / name, exif=exif)
+        path, preview = SimplexAdapter._prepare_image(str(tmp_path / name))
+        assert Image.open(io.BytesIO(base64.b64decode(preview.partition(",")[2]))).size == (40, 80)
+    assert Image.open(path).size == (40, 80)  # the PNG made from the .webp
