@@ -12,7 +12,7 @@ Recording JSON (``RECORDING_VERSION``)::
       "steps": [
         {"t": 0.0, "type": "click", "selector": "#login > button", "text": "Sign in"},
         {"t": 1.2, "type": "input", "selector": "input[name=\\"user\\"]", "value": "alice"},
-        {"t": 2.0, "type": "input", "selector": "input[name=\\"pw\\"]", "value": "{SECRET:pw}"},
+        {"t": 2.0, "type": "input", "selector": "input[name=\\"pw\\"]", "value": "{SECRET:password-1}"},
         {"t": 2.5, "type": "enter", "selector": "input[name=\\"pw\\"]"},
         {"t": 3.1, "type": "navigate", "url": "https://example.com/home"}
       ]
@@ -23,10 +23,17 @@ Recording JSON (``RECORDING_VERSION``)::
 (``hermes record --manual`` narration).
 
 Secrets are masked twice. The recorder JS never reads the value of a password or
-secret-autocomplete field: it ships a ``{SECRET:<field name>}`` placeholder, so the value
-never crosses the CDP socket. ``normalize_event`` masks again from the field type and
-autocomplete hint the recorder reports, so a page that swaps an input's type mid-flight, or
-a hand-made event, still cannot put a raw password on disk.
+secret-autocomplete field: it ships a ``{SECRET:<kind>}`` placeholder (``password`` or the
+secret ``autocomplete`` token), so the value never crosses the CDP socket. ``normalize_event``
+masks again from the field type and autocomplete hint the recorder reports, so a page that swaps
+an input's type mid-flight, or a hand-made event, still cannot put a raw password on disk.
+
+Placeholders are opaque: ``build_recording`` relabels every masked value as
+``{SECRET:<kind>-<n>}``, numbered per distinct field (selector), so the same field typed twice
+keeps one label and replay binds it through the step's ``selector``. Labels never come from the
+page's ids, names or labels, which can carry the user's email or account (``id="pin-ann@x"``),
+and placeholders are never scrubbed by the Teach preview's "hide". A placeholder sent by an older
+recorder still installed in a tab (``{SECRET:<id>}``) is relabelled the same way.
 """
 
 from __future__ import annotations
@@ -139,8 +146,13 @@ RECORDER_JS = r"""
   const autocompleteOf = (el) => lower(el.getAttribute && el.getAttribute("autocomplete"));
   const isSecretField = (el) =>
     SECRET_TYPES.includes(lower(el.type)) || SECRET_AUTOCOMPLETE.test(autocompleteOf(el));
-  const fieldName = (el) =>
-    el.name || el.id || el.getAttribute("aria-label") || el.placeholder || el.type || "secret";
+  // Opaque: what KIND of secret, never which element. An id, label or placeholder can carry
+  // the user's email or account number, and the placeholder is never scrubbed later.
+  const secretKind = (el) => {
+    if (SECRET_TYPES.includes(lower(el.type))) return lower(el.type);
+    const tokens = autocompleteOf(el).split(/\s+/);
+    return tokens.find((t) => SECRET_AUTOCOMPLETE.test(t)) || "secret";
+  };
 
   // Visible label of a clicked element. Field values are never read here: a click on a
   // filled text or password field would otherwise copy what was typed into the step.
@@ -181,8 +193,9 @@ RECORDER_JS = r"""
       tag: lower(el.nodeName),
       inputType: lower(el.type),
       autocomplete: autocompleteOf(el),
-      name: fieldName(el),
-      value: secret ? "{SECRET:" + fieldName(el) + "}" : String(el.value).slice(0, 500),
+      // The form-submission name only: what a GET form puts in the next URL (see mask_url).
+      name: String(el.name || ""),
+      value: secret ? "{SECRET:" + secretKind(el) + "}" : String(el.value).slice(0, 500),
     });
   }, true);
 
@@ -214,13 +227,27 @@ def is_secret_field(input_type: str = "", autocomplete: str = "") -> bool:
         _SECRET_AUTOCOMPLETE_RE.search(autocomplete or ""))
 
 
+def secret_kind(input_type: str = "", autocomplete: str = "") -> str:
+    """What kind of secret a field holds: ``password``, its secret ``autocomplete`` token, else ``secret``."""
+    kind = (input_type or "").strip().lower()
+    if kind in SECRET_INPUT_TYPES:
+        return kind
+    for token in (autocomplete or "").lower().split():
+        if token in SECRET_AUTOCOMPLETE:
+            return token
+    return "secret"
+
+
 def mask_value(value: Any, input_type: str = "", autocomplete: str = "", name: str = "") -> str:
-    """Storable form of an input value: a secret field's value becomes ``{SECRET:<name>}``."""
+    """Storable form of an input value: a secret field's value (or any placeholder) becomes
+    ``{SECRET:<kind>}``. ``name`` is accepted for older callers and ignored: a label taken from
+    the page can name the user (an id carrying their email), so it never goes into a placeholder.
+    """
+    del name
     text = "" if value is None else str(value)
-    if is_secret_placeholder(text) or not is_secret_field(input_type, autocomplete):
-        return text
-    label = (name or "").strip() or (input_type or "").strip().lower() or "secret"
-    return "{SECRET:" + label + "}"
+    if is_secret_placeholder(text) or is_secret_field(input_type, autocomplete):
+        return "{SECRET:" + secret_kind(input_type, autocomplete) + "}"
+    return text
 
 
 def selector_for(event: Dict[str, Any]) -> str:
@@ -292,6 +319,7 @@ def build_recording(url: str, started_at: str, events: List[Dict[str, Any]]) -> 
     """
     steps = [s for s in (normalize_event(e) for e in events) if s is not None]
     steps.sort(key=lambda s: s["t"])
+    _number_placeholders(steps)
     if steps:
         base = steps[0]["t"]
         for s in steps:
@@ -306,6 +334,24 @@ def build_recording(url: str, started_at: str, events: List[Dict[str, Any]]) -> 
             s["url"] = mask_url(s["url"], secret_names)
     return {"version": RECORDING_VERSION, "started_at": started_at, "url": mask_url(url, secret_names),
             "steps": steps}
+
+
+def _number_placeholders(steps: List[Dict[str, Any]]) -> None:
+    """Give each masked field its own opaque label: ``{SECRET:<kind>-<n>}``, one ``n`` per distinct
+    selector within that kind, in recording order (the same field typed twice keeps its label)."""
+    labels: Dict[tuple, str] = {}
+    counts: Dict[str, int] = {}
+    for step in steps:
+        value = step.get("value")
+        if step.get("type") != "input" or not is_secret_placeholder(value):
+            continue
+        kind = value[len("{SECRET:"):-1]
+        kind = kind if kind in SECRET_INPUT_TYPES + SECRET_AUTOCOMPLETE else "secret"
+        key = (kind, step.get("selector"))
+        if key not in labels:
+            counts[kind] = counts.get(kind, 0) + 1
+            labels[key] = "{SECRET:%s-%d}" % (kind, counts[kind])
+        step["value"] = labels[key]
 
 
 def _mask_params(text: str, secret_names: set) -> str:

@@ -84,10 +84,13 @@ def preview_steps(recording: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _occurrences(secret: str) -> "re.Pattern[str]":
-    """``secret`` as typed, or with any characters percent-encoded (``+`` for a space), any case."""
+    """``secret`` as typed, or with any characters percent-encoded (``+`` for a space) or
+    CSS-escaped (``\\@``, ``\\.``, ``\\31 ``: how the recorder writes an id or attribute value
+    into a selector, so ``button#ann\\@x\\.com`` hides with ``ann@x.com``), any case."""
     parts = []
     for ch in secret:
-        alts = [re.escape(ch), "".join(f"%{b:02x}" for b in ch.encode("utf-8"))]
+        alts = [re.escape(ch), "".join(f"%{b:02x}" for b in ch.encode("utf-8")),
+                r"\\" + re.escape(ch), r"\\0*%x ?" % ord(ch)]
         if ch == " ":
             alts.append(r"\+")
         parts.append("(?:" + "|".join(alts) + ")")
@@ -128,6 +131,7 @@ def redact_recording(recording: Dict[str, Any], indices: Iterable[int] = (),
         if 0 <= index < len(steps) and steps[index].get("type") == "input":
             # Never name the field after its selector: placeholders are not scrubbed, so a selector
             # the user also hid (an id carrying their email) would survive inside the placeholder.
+            # The recorder's own placeholders are opaque for the same reason (recording.py).
             take(steps[index], "value", "{SECRET:" + f"hidden-{index + 1}:value" + "}")
     for key in hide:
         if key == "url":

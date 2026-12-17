@@ -95,3 +95,23 @@ def test_contenteditable_click_keeps_no_typed_text():
     step = normalize_event({"t": 1, "type": "click", "selector": "div.editor", "tag": "div",
                             "editable": True, "text": "Dear Dr. Ortiz, my diagnosis is"})
     assert "text" not in step
+
+
+def test_hiding_an_email_also_clears_its_css_escaped_copies_in_selectors(hermes_home):
+    """The recorder writes ids through ``CSS.escape`` and attribute values through ``cssAttr``,
+    so an email in a button id is saved as ``alice\\.w\\@example\\.com``; hiding the typed
+    email must clear those spellings too (a leading digit becomes ``\\31 ``)."""
+    email = "alice.w@example.com"
+    events = [
+        {"t": 1000.0, "type": "input", "selector": "input#email", "value": email},
+        {"t": 2000.0, "type": "click", "selector": "button#send-alice\\.w\\@example\\.com", "text": "Go"},
+        {"t": 3000.0, "type": "click", "selector": 'a[data-testid="to:alice.w\\@example.com"]', "text": "Go"},
+        {"t": 4000.0, "type": "input", "selector": "input#\\31 23-acct", "value": "123-acct"},
+    ]
+    s = _session(hermes_home)
+    s.preview = build_recording("https://x.test/", s.started_at, events)
+    text = Path(s.save("R1", "x", redact=[0, 3])["path"]).read_text(encoding="utf-8")
+    assert "alice" not in text and "example" not in text, text
+    assert "23-acct" not in text, text
+    doc = json.loads(text)
+    assert doc["steps"][1]["selector"] == "button#send-{SECRET:hidden-1:value}"

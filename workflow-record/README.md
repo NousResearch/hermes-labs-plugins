@@ -123,7 +123,7 @@ hermes record --cdp http://127.0.0.1:9333 --slug checkout
   "steps": [
     {"t": 0.0, "type": "click", "selector": "input#user"},
     {"t": 1.2, "type": "input", "selector": "input#user", "value": "alice"},
-    {"t": 2.0, "type": "input", "selector": "html > body > form > input[name=\"pw\"]", "value": "{SECRET:pw}"},
+    {"t": 2.0, "type": "input", "selector": "html > body > form > input[name=\"pw\"]", "value": "{SECRET:password-1}"},
     {"t": 2.4, "type": "click", "selector": "button#go", "text": "Sign in"},
     {"t": 2.6, "type": "navigate", "url": "https://shop.example.com/home"}
   ]
@@ -136,8 +136,11 @@ hermes record --cdp http://127.0.0.1:9333 --slug checkout
 
 1. **In the page.** The recorder script never reads the value of a `type=password` field or a field
    whose `autocomplete` is `current-password`, `new-password`, `one-time-code`, `cc-number` or
-   `cc-csc`. It sends `{SECRET:<field name>}` instead, so the value never crosses the DevTools
-   socket. Clicks never copy a field's value either (only button labels and element text).
+   `cc-csc`. It sends `{SECRET:<kind>}` instead, so the value never crosses the DevTools
+   socket. The saved label is opaque, `{SECRET:<kind>-<n>}` (`password-1`, `one-time-code-1`),
+   one per field; the step's `selector` says which field it fills. Labels never come from the
+   page's ids, names or labels, which can carry your email or account number. Recordings saved
+   before this change keep their old `{SECRET:<field name>}` labels and still replay. Clicks never copy a field's value either (only button labels and element text).
 2. **In Hermes.** Before anything is saved, the normalizer masks again from the field type and
    autocomplete hint the page reported, and drops any "text" on a click that landed on a form
    field or a rich-text editor. A page that changes an input's type mid-flight, or a hand-made
