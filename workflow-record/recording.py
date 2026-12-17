@@ -355,11 +355,17 @@ def _number_placeholders(steps: List[Dict[str, Any]]) -> None:
 
 
 def _mask_params(text: str, secret_names: set) -> str:
-    """``a=1&password=x`` with credential-named values replaced; non key=value text kept. A
-    fragment route (``#/reset?token=x``) has its parameters after the ``?``."""
-    head, qmark, tail = text.rpartition("?")
-    if qmark:
-        return head + qmark + _mask_params(tail, secret_names)
+    """``a=1&password=x`` with credential-named values replaced; non key=value text kept.
+
+    A fragment route (``#/reset?token=x``) has its parameters after its FIRST ``?``, and only
+    when the text before it is a route rather than parameters: a value may itself hold a ``?``
+    (``code=x&next=/docs?q=help``), so splitting at the last ``?`` left ``code=x`` unmasked.
+    A value that carries a nested query (``next=/docs?token=x``, percent-encoded or not) is
+    masked the same way, so the redirect target cannot smuggle a credential through.
+    """
+    route, qmark, params = text.partition("?")
+    if qmark and "=" not in route and "&" not in route:
+        return route + qmark + _mask_params(params, secret_names)
     if "=" not in text:
         return text
     out = []
@@ -369,8 +375,24 @@ def _mask_params(text: str, secret_names: set) -> str:
         if eq and value and not is_secret_placeholder(value) and (
                 name.lower() in secret_names or _SECRET_PARAM_RE.search(name)):
             value = "{SECRET:" + re.sub(r"[{}]", "", name) + "}"
+        elif eq and value:
+            value = _mask_nested(value, secret_names)
         out.append(key + eq + value)
     return "&".join(out)
+
+
+def _mask_nested(value: str, secret_names: set) -> str:
+    """A parameter value with any credential in a query it carries masked (``/docs?token=x``,
+    or the percent-encoded ``%2Fdocs%3Ftoken%3Dx`` of a redirect target); else ``value``."""
+    if "?" in value:
+        return _mask_params(value, secret_names)
+    decoded = urllib.parse.unquote(value)
+    if decoded == value or not ("?" in decoded or "=" in decoded):
+        return value
+    masked = _mask_params(decoded, secret_names)
+    if masked == decoded:
+        return value  # nothing secret inside: keep the original encoding byte-for-byte
+    return urllib.parse.quote(masked, safe="/:{}")
 
 
 def mask_url(url: Any, secret_names: Any = ()) -> str:
