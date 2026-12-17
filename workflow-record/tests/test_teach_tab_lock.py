@@ -201,8 +201,9 @@ def test_an_unusable_stop_returns_to_idle_without_echoing_events_and_frees_the_t
     locks = tmp_path / "locks"
     s = _session(locks)
     rid = s.start(WS, "T1", _recorder)["id"]
-    # A navigate URL the normalizer recurses on (seen in review: RecursionError in mask_url).
-    s.events.append({"type": "navigate", "url": "https://b.test/#" + "?" * 1200 + "code=Canary", "t": 2000.0})
+    # Deep redirects now normalize safely. Use a timestamp too large to convert to float
+    # to exercise the recorder's actual failure/cleanup path.
+    s.events.append({"type": "navigate", "url": "https://b.test/#code=Canary", "t": 10**400})
     with pytest.raises(SessionError) as err:
         s.stop(rid)
     assert err.value.code == "stop_failed" and "Canary" not in str(err.value)

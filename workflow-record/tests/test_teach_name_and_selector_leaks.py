@@ -37,6 +37,8 @@ LEAKY_TITLES = [
     "app.example.test%2F%3Fcode%3DcodeCanary",
     "Login code= codeCanary",
     "Login code=  codeCanary",
+    "Login code = codeCanary",
+    "Login access_token = codeCanary",
     "Login code =codeCanary",
     "Login code%3D codeCanary",
 ]

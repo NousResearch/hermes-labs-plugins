@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from . import target_lock
-from .recording import build_recording, is_secret_placeholder, recordings_dir, safe_slug, save_recording
+from .recording import _SECRET_PARAM_RE, build_recording, is_secret_placeholder, recordings_dir, safe_slug, save_recording
 
 SKILL_REF = "workflow-record:replay-recording"
 
@@ -90,7 +90,10 @@ def _decoded(text: str) -> str:
         if not _PERCENT.search(text):
             break
         text = urllib.parse.unquote(text)
-    return text
+    # A spaced assignment can be prose ("Q&A = help"). Only fold the space
+    # before '=' for a recognized credential key, then use the normal URL rule.
+    return re.sub(r"(?<!\S)([\w.-]+)\s+(?==)",
+                  lambda m: m[1] if _SECRET_PARAM_RE.search(m[1]) else m[0], text)
 
 
 def _host(url: str) -> str:

@@ -25,6 +25,10 @@ only dependency is `websockets`, which Hermes already ships.
 
 ## Teach a task from Desktop
 
+Only one Desktop profile at a time can record a given browser tab. Stop or discard the
+first recording before starting another on that tab. Different tabs can record independently.
+Switching profiles hides the previous profile's preview and saved recording.
+
 The Desktop page does the same recording with a picker, a visible indicator and a review step:
 
 1. Enable the plugin's Desktop half in **Capabilities → Plugins** (it ships off, like every
