@@ -354,20 +354,41 @@ def _number_placeholders(steps: List[Dict[str, Any]]) -> None:
         step["value"] = labels[key]
 
 
-def _mask_params(text: str, secret_names: set) -> str:
+# Nesting budget for one URL: each route ``?``, nested value, decoding round and nested URL costs
+# one level. Real redirect chains use a handful; a URL past the budget (``#`` followed by 1200
+# ``?``, a value encoded dozens of times) is malformed or hostile, and recursing through it raised
+# RecursionError out of ``build_recording``. Past the budget the URL fails CLOSED: its query and
+# fragment are replaced whole rather than stored unchecked.
+_MAX_URL_DEPTH = 48
+
+# A nested value that is an absolute or scheme-relative URL (``https://u:pw@b.test/x``).
+_ABS_URL_RE = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//")
+
+
+class _Unmaskable(Exception):
+    """The URL is too deeply nested (or malformed) to mask part by part: fail closed."""
+
+
+def _mask_params(text: str, secret_names: set, depth: int = 0) -> str:
     """``a=1&password=x`` with credential-named values replaced; non key=value text kept.
 
     A fragment route (``#/reset?token=x``) has its parameters after its FIRST ``?``, and only
     when the text before it is a route rather than parameters: a value may itself hold a ``?``
     (``code=x&next=/docs?q=help``), so splitting at the last ``?`` left ``code=x`` unmasked.
-    A value that carries a nested query (``next=/docs?token=x``, percent-encoded or not) is
-    masked the same way, so the redirect target cannot smuggle a credential through.
+    A value that carries a nested URL (``next=/docs?token=x``, ``next=/x#code=x``,
+    ``next=https://u:pw@b.test``, percent-encoded or not) is masked the same way, so the redirect
+    target cannot smuggle a credential through. Raises ``_Unmaskable`` past ``_MAX_URL_DEPTH``.
     """
-    route, qmark, params = text.partition("?")
-    if qmark and "=" not in route and "&" not in route:
-        return route + qmark + _mask_params(params, secret_names)
+    prefix = ""
+    while True:  # iterative, so a run of "?" costs budget rather than stack
+        if depth > _MAX_URL_DEPTH:
+            raise _Unmaskable
+        route, qmark, params = text.partition("?")
+        if not (qmark and "=" not in route and "&" not in route):
+            break
+        prefix, text, depth = prefix + route + qmark, params, depth + 1
     if "=" not in text:
-        return text
+        return prefix + text
     out = []
     for part in text.split("&"):
         key, eq, value = part.partition("=")
@@ -376,46 +397,92 @@ def _mask_params(text: str, secret_names: set) -> str:
                 name.lower() in secret_names or _SECRET_PARAM_RE.search(name)):
             value = "{SECRET:" + re.sub(r"[{}]", "", name) + "}"
         elif eq and value:
-            value = _mask_nested(value, secret_names)
+            value = _mask_nested(value, secret_names, depth + 1)
         out.append(key + eq + value)
-    return "&".join(out)
+    return prefix + "&".join(out)
 
 
-def _mask_nested(value: str, secret_names: set) -> str:
-    """A parameter value with any credential in a query it carries masked (``/docs?token=x``,
-    or the percent-encoded ``%2Fdocs%3Ftoken%3Dx`` of a redirect target); else ``value``."""
-    if "?" in value:
-        return _mask_params(value, secret_names)
+def _mask_ref(text: str, secret_names: set, depth: int) -> str:
+    """A URL or URL-like reference carried inside a parameter, credentials masked: an absolute
+    URL goes through the full URL pass (userinfo, query, fragment); a path or route has its
+    query and its fragment masked separately (``/x?foo=1#access_token=x``)."""
+    if depth > _MAX_URL_DEPTH:
+        raise _Unmaskable
+    if _ABS_URL_RE.match(text):
+        return _mask_url(text, secret_names, depth + 1)
+    base, hash_, frag = text.partition("#")
+    if hash_:
+        return (_mask_params(base, secret_names, depth + 1) + hash_
+                + _mask_params(frag, secret_names, depth + 1))
+    return _mask_params(text, secret_names, depth + 1)
+
+
+def _mask_nested(value: str, secret_names: set, depth: int = 0) -> str:
+    """A parameter value with any credential in a URL it carries masked (``/docs?token=x``,
+    ``/x#code=x``, ``https://u:pw@b.test``, or the percent-encoded form of any of them, one
+    encoding layer per budget level); else ``value`` byte-for-byte."""
+    if depth > _MAX_URL_DEPTH:
+        raise _Unmaskable
+    if any(c in value for c in "?#=@"):
+        masked = _mask_ref(value, secret_names, depth + 1)
+        if masked != value:
+            return masked
     decoded = urllib.parse.unquote(value)
-    if decoded == value or not ("?" in decoded or "=" in decoded):
+    if decoded == value:
         return value
-    masked = _mask_params(decoded, secret_names)
-    if masked == decoded:
+    inner = _mask_nested(decoded, secret_names, depth + 1)
+    if inner == decoded:
         return value  # nothing secret inside: keep the original encoding byte-for-byte
-    return urllib.parse.quote(masked, safe="/:{}")
+    return urllib.parse.quote(inner, safe="/:{}")
 
 
-def mask_url(url: Any, secret_names: Any = ()) -> str:
-    """``url`` with credentials removed: a ``user:password@`` password, and the value of every
-    query or fragment parameter named like a credential (``password``, ``token``, ``code``,
-    ``access_token``...) or named after a secret field this recording masked."""
-    text = "" if url is None else str(url)
-    if not text or is_secret_placeholder(text):
-        return text
-    names = {str(n).strip().lower() for n in secret_names if str(n).strip()}
+def _mask_url(text: str, names: set, depth: int) -> str:
+    """``mask_url`` body; raises ``_Unmaskable`` instead of returning anything unchecked."""
+    if depth > _MAX_URL_DEPTH:
+        raise _Unmaskable
     try:
         parts = urllib.parse.urlsplit(text)
-    except ValueError:
-        return text
+    except ValueError as exc:
+        raise _Unmaskable from exc
     netloc = parts.netloc
     if "@" in netloc:
         userinfo, _, host = netloc.rpartition("@")
         user, colon, _pw = userinfo.partition(":")
         netloc = f"{user}:{{SECRET:url-password}}@{host}" if colon else netloc
-    query, fragment = _mask_params(parts.query, names), _mask_params(parts.fragment, names)
+    query = _mask_params(parts.query, names, depth + 1)
+    fragment = _mask_params(parts.fragment, names, depth + 1)
     if (netloc, query, fragment) == (parts.netloc, parts.query, parts.fragment):
         return text  # untouched byte-for-byte (urlunsplit would normalize a bare "?" or "#")
     return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
+
+
+def _fail_closed_url(text: str) -> str:
+    """``text`` up to its first ``?`` or ``#``, userinfo replaced, every query and fragment
+    replaced whole: what an unmaskable URL is stored as."""
+    match = re.search(r"[?#]", text)
+    base, rest = (text[:match.start()], text[match.start():]) if match else (text, "")
+    base = re.sub(r"^((?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//)[^/?#]*@", r"\1{SECRET:url-userinfo}@", base)
+    if "?" in rest.split("#", 1)[0]:
+        base += "?{SECRET:url-query}"
+    if "#" in rest:
+        base += "#{SECRET:url-fragment}"
+    return base
+
+
+def mask_url(url: Any, secret_names: Any = ()) -> str:
+    """``url`` with credentials removed: a ``user:password@`` password, and the value of every
+    query or fragment parameter named like a credential (``password``, ``token``, ``code``,
+    ``access_token``...) or named after a secret field this recording masked, including inside
+    nested redirect targets. A URL too malformed or too deeply nested to check part by part
+    fails closed (query and fragment replaced whole) rather than being stored as it came."""
+    text = "" if url is None else str(url)
+    if not text or is_secret_placeholder(text):
+        return text
+    names = {str(n).strip().lower() for n in secret_names if str(n).strip()}
+    try:
+        return _mask_url(text, names, 0)
+    except (_Unmaskable, RecursionError):
+        return _fail_closed_url(text)
 
 
 def _buffer_event(events: List[Dict[str, Any]], event: Dict[str, Any]) -> None:
