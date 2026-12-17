@@ -229,7 +229,25 @@ def copilot_picker_catalog(force_refresh: bool = False) -> Optional[list[str]]:
                 return live
     except Exception:  # the picker degrades to the curated list on any catalog failure
         logger.debug("copilot live catalog fetch failed", exc_info=True)
+    if github_calls_allowed() and (cli := _copilot_cli_catalog(force_refresh)):
+        return cli
     return None
+
+
+def _copilot_cli_catalog(force_refresh: bool) -> Optional[list[str]]:
+    """Same-account fallback when REST ``/models`` is unreachable (timeout, every credential
+    rejected): the signed-in Copilot CLI's ACP session catalog. The curated ``STATIC_MODELS``
+    cannot track new releases, so without this a transient catalog failure hides every model
+    released since the list was last edited. Memoized by the ACP module; None when the CLI is
+    missing or signed out."""
+    try:
+        from ..copilot_acp.catalog import session_models
+
+        models = [m for m in (session_models(force_refresh) or []) if m and m != "auto"]
+    except Exception:
+        logger.debug("copilot CLI catalog fallback failed", exc_info=True)
+        return None
+    return models or None
 
 
 def _is_github_models_base_url(base_url: Optional[str]) -> bool:
