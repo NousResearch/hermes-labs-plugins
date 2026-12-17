@@ -4,10 +4,11 @@ Routes (all JSON):
 
 * ``GET  /tabs``    the connected browser's open tabs, or ``{"error": ...}`` when no browser answers
 * ``POST /start``   ``{"tab": "<id>"}`` attach the recorder to that one tab
-* ``GET  /status``  ``idle`` / ``recording`` (tab + live step count) / ``preview`` (masked steps)
+* ``GET  /status``  ``idle`` / ``recording`` (tab + live step count) / ``preview`` (every field the file will hold)
 * ``POST /stop``    stop recording; the masked recording is held in memory as a preview
 * ``POST /discard`` drop the recording or preview: nothing is written and nothing is sent
-* ``POST /save``    ``{"slug"?, "redact"?: [step index...]}`` write it; returns the path and the
+* ``POST /save``    ``{"slug"?, "redact"?: [step index...], "hide"?: ["url" | "name" | "<i>.url|selector|text"...]}``
+  write it with those values hidden (and scrubbed from every other saved field); returns the path and the
   ``/learn`` line the Desktop page offers to send
 
 Imported by core as a standalone module, so the plugin's own modules are loaded from the
@@ -50,6 +51,7 @@ class StartBody(BaseModel):
 class SaveBody(BaseModel):
     slug: str = Field(default="", max_length=80)
     redact: List[int] = Field(default_factory=list, max_length=10_000)
+    hide: List[str] = Field(default_factory=list, max_length=30_000)
 
 
 def _refuse(exc: Exception) -> HTTPException:
@@ -106,6 +108,6 @@ async def discard() -> Dict[str, Any]:
 async def save(body: SaveBody) -> Dict[str, Any]:
     _, session = _plugin()
     try:
-        return await asyncio.to_thread(session.SESSION.save, body.slug, body.redact)
+        return await asyncio.to_thread(session.SESSION.save, body.slug, body.redact, body.hide)
     except session.SessionError as exc:
         raise _refuse(exc) from exc

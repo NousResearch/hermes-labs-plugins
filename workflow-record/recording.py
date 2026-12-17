@@ -332,6 +332,11 @@ def _restrict_to_owner(path: Path) -> None:
         pass
 
 
+def safe_slug(slug: str) -> str:
+    """The file-name stem ``save_recording`` uses for ``slug`` (lowercase, ``a-z0-9-`` only)."""
+    return re.sub(r"[^a-z0-9]+", "-", (slug or "recording").strip().lower()).strip("-") or "recording"
+
+
 def save_recording(recording: Dict[str, Any], slug: str, directory: Optional[Path] = None) -> Path:
     """Write ``<dir>/<slug>-<UTC timestamp>.json`` and return its path.
 
@@ -342,7 +347,7 @@ def save_recording(recording: Dict[str, Any], slug: str, directory: Optional[Pat
     rec_dir = directory or recordings_dir()
     rec_dir.mkdir(parents=True, exist_ok=True)
     _restrict_to_owner(rec_dir)
-    safe = re.sub(r"[^a-z0-9-]+", "-", (slug or "recording").strip().lower()).strip("-") or "recording"
+    safe = safe_slug(slug)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     path = rec_dir / f"{safe}-{stamp}.json"
     n = 2

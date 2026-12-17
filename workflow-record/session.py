@@ -16,13 +16,14 @@ browser would interleave their steps.
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from .recording import build_recording, is_secret_placeholder, recordings_dir, save_recording
+from .recording import build_recording, is_secret_placeholder, recordings_dir, safe_slug, save_recording
 
 SKILL_REF = "workflow-record:replay-recording"
 
@@ -40,32 +41,88 @@ def learn_line(path: Path) -> str:
     return f"/learn the browser workflow recorded in {path} (follow the {SKILL_REF} skill)"
 
 
+#: Step fields besides an input's value that the preview lets the user hide.
+HIDEABLE_FIELDS = ("url", "selector", "text")
+#: Hidden text shorter than this is replaced only in its own field: scrubbing one or two
+#: characters out of every URL and selector would wreck the recording without hiding anything.
+MIN_SCRUB_LEN = 3
+
+
 def preview_steps(recording: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Recording steps for the preview, each with its index and whether its value is masked."""
+    """Every saved step field for the preview, plus its index and whether its value is masked."""
     out = []
     for index, step in enumerate(recording.get("steps") or []):
-        row = {k: v for k, v in step.items() if k != "t"}
+        row = dict(step)
         row["index"] = index
         row["masked"] = step.get("type") == "input" and is_secret_placeholder(step.get("value"))
         out.append(row)
     return out
 
 
-def redact_steps(recording: Dict[str, Any], indices: Iterable[int]) -> Dict[str, Any]:
-    """Copy of ``recording`` with the values of the chosen input steps replaced by placeholders.
+def _occurrences(secret: str) -> "re.Pattern[str]":
+    """``secret`` as typed, or with any characters percent-encoded (``+`` for a space), any case."""
+    parts = []
+    for ch in secret:
+        alts = [re.escape(ch), "".join(f"%{b:02x}" for b in ch.encode("utf-8"))]
+        if ch == " ":
+            alts.append(r"\+")
+        parts.append("(?:" + "|".join(alts) + ")")
+    return re.compile("".join(parts), re.IGNORECASE)
 
-    The user hides values the automatic masking could not know were private (an account
-    number in a plain text field). Only ``input`` steps carry a value; other indices are ignored.
+
+def _scrub(value: Any, patterns: List[Any]) -> Any:
+    if not isinstance(value, str) or is_secret_placeholder(value):
+        return value
+    for pattern, placeholder in patterns:
+        value = pattern.sub(lambda _m, p=placeholder: p, value)
+    return value
+
+
+def redact_recording(recording: Dict[str, Any], indices: Iterable[int] = (),
+                     hide: Iterable[str] = ()) -> Tuple[Dict[str, Any], List[str]]:
+    """Copy of ``recording`` with what the user hid replaced by ``{SECRET:hidden-...}`` placeholders,
+    plus the hidden texts themselves (so the caller can keep them out of the file name too).
+
+    ``indices`` picks input steps whose typed value is hidden (an account number in a plain
+    field). ``hide`` names other fields: ``"url"`` (the starting URL) or ``"<index>.<field>"``
+    for a step's ``url``/``selector``/``text``. Every hidden text is then scrubbed from EVERY
+    saved string as well, percent-encoded forms included, because the same account usually
+    comes back later in the task (the next page's URL, a link selector, a button label).
+    Unknown ``hide`` keys refuse rather than leave the user believing something was hidden.
     """
-    chosen = {int(i) for i in indices}
-    steps = []
-    for index, step in enumerate(recording.get("steps") or []):
-        step = dict(step)
-        if index in chosen and step.get("type") == "input" and not is_secret_placeholder(step.get("value")):
-            name = step.get("selector", "").rsplit(" > ", 1)[-1] or "field"
-            step["value"] = "{SECRET:" + f"hidden-{index + 1}:{name}" + "}"
-        steps.append(step)
-    return {**recording, "steps": steps}
+    steps = [dict(step) for step in recording.get("steps") or []]
+    rec = {**recording, "steps": steps}
+    hidden: List[tuple] = []
+
+    def take(holder: Dict[str, Any], key: str, placeholder: str) -> None:
+        old = holder.get(key)
+        if isinstance(old, str) and old and not is_secret_placeholder(old):
+            holder[key] = placeholder
+            hidden.append((old, placeholder))
+
+    for index in sorted({int(i) for i in indices}):
+        if 0 <= index < len(steps) and steps[index].get("type") == "input":
+            name = str(steps[index].get("selector", "")).rsplit(" > ", 1)[-1] or "field"
+            take(steps[index], "value", "{SECRET:" + f"hidden-{index + 1}:{name}" + "}")
+    for key in hide:
+        if key == "url":
+            take(rec, "url", "{SECRET:hidden-start-url}")
+            continue
+        index_text, _, field = str(key).partition(".")
+        if not index_text.isdigit() or field not in HIDEABLE_FIELDS or int(index_text) >= len(steps):
+            raise SessionError("bad_hide", f"cannot hide {key!r}: not a field of this recording")
+        index = int(index_text)
+        take(steps[index], field, "{SECRET:" + f"hidden-{index + 1}:{field}" + "}")
+
+    patterns = [(_occurrences(old), placeholder) for old, placeholder in
+                sorted(hidden, key=lambda pair: -len(pair[0])) if len(old) >= MIN_SCRUB_LEN]
+    if patterns:
+        rec["url"] = _scrub(rec.get("url"), patterns)
+        for step in steps:
+            for field in ("url", "selector", "text", "value"):
+                if field in step:
+                    step[field] = _scrub(step[field], patterns)
+    return rec, [old for old, _ in hidden]
 
 
 class TeachSession:
@@ -94,7 +151,10 @@ class TeachSession:
             if self.state == "recording" and self._thread is not None and not self._thread.is_alive():
                 out["error"] = self.error or "the recorder stopped (the tab or browser closed)"
             if self.preview is not None:
-                out["preview"] = {"url": self.preview["url"], "steps": preview_steps(self.preview)}
+                # Everything the saved file holds, plus the file name the save will use.
+                out["preview"] = {**{k: v for k, v in self.preview.items() if k != "steps"},
+                                  "name": safe_slug(self.tab.get("title", "")),
+                                  "steps": preview_steps(self.preview)}
             return out
 
     def start(self, ws_url: str, target_id: str, record: Any, timeout: float = 20.0) -> Dict[str, Any]:
@@ -159,15 +219,22 @@ class TeachSession:
             self._reset()
         return self.status()
 
-    def save(self, slug: str = "", redact: Iterable[int] = ()) -> Dict[str, Any]:
-        """Write the previewed recording (with ``redact`` applied) and return its path + /learn line."""
+    def save(self, slug: str = "", redact: Iterable[int] = (), hide: Iterable[str] = ()) -> Dict[str, Any]:
+        """Write the previewed recording with ``redact``/``hide`` applied (``redact_recording``;
+        ``hide`` may also name ``"name"``: the file is then called ``recording-<time>``) and
+        return its path + /learn line."""
+        hide = list(hide)
         with self._lock:
             if self.state != "preview" or self.preview is None:
                 raise SessionError("no_preview", "stop a recording before saving it")
             if not self.preview.get("steps"):
                 raise SessionError("empty", "the recording has no steps; nothing to save")
-            recording = redact_steps(self.preview, redact)
-            path = save_recording(recording, slug or "recording", self._target_dir)
+            recording, hidden = redact_recording(self.preview, redact, [k for k in hide if k != "name"])
+            stem = safe_slug(slug)
+            # The file name lands in the /learn line too, so a hidden text never names the file.
+            if "name" in hide or any(safe_slug(text) in stem for text in hidden if len(text) >= MIN_SCRUB_LEN):
+                stem = "recording"
+            path = save_recording(recording, stem, self._target_dir)
             self._reset()
         return {"path": str(path), "steps": len(recording["steps"]), "learn": learn_line(path)}
 

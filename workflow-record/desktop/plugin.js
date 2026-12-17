@@ -1,8 +1,8 @@
 // workflow-record Desktop half: "Teach a task".
 //
 // Start recording one browser tab you pick, see that it is recording (and which tab) while
-// you work, stop into a preview of every captured step with passwords already hidden, hide
-// any other value yourself, then save. Handing the recording to your model is a separate,
+// you work, stop into a preview of everything the file will hold (passwords and site-marked
+// code/card fields already hidden), hide any other value, URL or name yourself, then save. Handing the recording to your model is a separate,
 // explained step: nothing is sent while you record, preview or discard.
 //
 // Talks only to this plugin's own backend (dashboard/plugin_api.py) through ctx.rest.
@@ -32,7 +32,7 @@ const en = {
   paletteOpen: 'Teach Hermes a browser task',
   title: 'Teach Hermes a browser task',
   intro:
-    'Do the task once in your browser while Hermes watches one tab. Passwords, one-time codes and card numbers are hidden inside the page before Hermes sees them.',
+    'Do the task once in your browser while Hermes watches one tab. Password fields, and one-time-code or card-number fields the site marks as such, are hidden inside the page before Hermes sees them. Everything else you type is recorded as typed; you review it and can hide more before anything is saved.',
   pickTab: 'Choose the tab to record',
   pickTabHint: 'Only this tab is recorded. Anything you do in other tabs or windows is not.',
   refresh: 'Refresh tabs',
@@ -54,7 +54,7 @@ const en = {
   recorderStopped: x => `The recorder stopped: ${x}`,
   previewTitle: 'Review what was recorded',
   previewHint:
-    'Nothing has been saved or sent yet. Values marked Hidden never left the page. Tick "Hide" on anything else you do not want kept.',
+    'Nothing has been saved or sent yet. Below is everything the saved file will hold. Values marked Hidden never left the page. Tick "Hide" on anything else you do not want kept: a hidden text is also removed everywhere else it appears, such as a later page address.',
   noSteps: 'No actions were captured in that tab.',
   stepClick: 'Click',
   stepInput: 'Type',
@@ -63,6 +63,14 @@ const en = {
   stepManual: 'Step',
   hidden: 'Hidden',
   hide: 'Hide',
+  startUrl: 'Starting page',
+  startedAt: 'Recorded at',
+  fileName: 'File name',
+  fieldUrl: 'Page address',
+  fieldSelector: 'Element',
+  fieldText: 'Label',
+  fieldValue: 'Typed',
+  atSeconds: s => `at ${s} s`,
   save: 'Save recording',
   saving: 'Saving…',
   savedTitle: n => (n === 1 ? 'Saved 1 step' : `Saved ${n} steps`),
@@ -89,7 +97,7 @@ const LOCALES = {
     paletteOpen: 'Hermes eine Browser-Aufgabe beibringen',
     title: 'Hermes eine Browser-Aufgabe beibringen',
     intro:
-      'Erledige die Aufgabe einmal im Browser, während Hermes einen Tab beobachtet. Passwörter, Einmalcodes und Kartennummern werden schon in der Seite verborgen, bevor Hermes sie sieht.',
+      'Erledige die Aufgabe einmal im Browser, während Hermes einen Tab beobachtet. Passwortfelder sowie Einmalcode- und Kartennummernfelder, die die Seite als solche kennzeichnet, werden schon in der Seite verborgen, bevor Hermes sie sieht. Alles andere wird so aufgezeichnet, wie du es tippst; du prüfst es und kannst vor dem Speichern weiteres verbergen.',
     pickTab: 'Tab zum Aufzeichnen wählen',
     pickTabHint: 'Nur dieser Tab wird aufgezeichnet. Was du in anderen Tabs oder Fenstern tust, nicht.',
     refresh: 'Tabs aktualisieren',
@@ -111,7 +119,7 @@ const LOCALES = {
     recorderStopped: x => `Die Aufzeichnung wurde beendet: ${x}`,
     previewTitle: 'Aufgezeichnetes prüfen',
     previewHint:
-      'Noch ist nichts gespeichert oder gesendet. Als Verborgen markierte Werte haben die Seite nie verlassen. Hake „Verbergen“ bei allem an, was nicht behalten werden soll.',
+      'Noch ist nichts gespeichert oder gesendet. Unten steht alles, was die gespeicherte Datei enthalten wird. Als Verborgen markierte Werte haben die Seite nie verlassen. Hake „Verbergen“ bei allem an, was nicht behalten werden soll: Ein verborgener Text wird auch überall sonst entfernt, etwa aus einer späteren Seitenadresse.',
     noSteps: 'In diesem Tab wurden keine Aktionen erfasst.',
     stepClick: 'Klick',
     stepInput: 'Eingabe',
@@ -120,6 +128,14 @@ const LOCALES = {
     stepManual: 'Schritt',
     hidden: 'Verborgen',
     hide: 'Verbergen',
+    startUrl: 'Startseite',
+    startedAt: 'Aufgezeichnet am',
+    fileName: 'Dateiname',
+    fieldUrl: 'Seitenadresse',
+    fieldSelector: 'Element',
+    fieldText: 'Beschriftung',
+    fieldValue: 'Getippt',
+    atSeconds: s => `bei ${s} s`,
     save: 'Aufzeichnung speichern',
     saving: 'Wird gespeichert…',
     savedTitle: n => (n === 1 ? '1 Schritt gespeichert' : `${n} Schritte gespeichert`),
@@ -143,7 +159,7 @@ const LOCALES = {
     paletteOpen: 'Enseñar a Hermes una tarea del navegador',
     title: 'Enseñar a Hermes una tarea del navegador',
     intro:
-      'Haz la tarea una vez en tu navegador mientras Hermes observa una pestaña. Las contraseñas, los códigos de un solo uso y los números de tarjeta se ocultan dentro de la página antes de que Hermes los vea.',
+      'Haz la tarea una vez en tu navegador mientras Hermes observa una pestaña. Los campos de contraseña, y los de código de un solo uso o número de tarjeta que el sitio marca como tales, se ocultan dentro de la página antes de que Hermes los vea. Todo lo demás se graba tal como lo escribes; lo revisas y puedes ocultar más antes de guardar.',
     pickTab: 'Elige la pestaña que se grabará',
     pickTabHint: 'Solo se graba esta pestaña. Lo que hagas en otras pestañas o ventanas, no.',
     refresh: 'Actualizar pestañas',
@@ -165,7 +181,7 @@ const LOCALES = {
     recorderStopped: x => `La grabación se detuvo: ${x}`,
     previewTitle: 'Revisa lo que se grabó',
     previewHint:
-      'Todavía no se ha guardado ni enviado nada. Los valores marcados como Oculto nunca salieron de la página. Marca «Ocultar» en cualquier otro que no quieras conservar.',
+      'Todavía no se ha guardado ni enviado nada. Abajo está todo lo que contendrá el archivo guardado. Los valores marcados como Oculto nunca salieron de la página. Marca «Ocultar» en cualquier otro que no quieras conservar: un texto oculto también se elimina en cualquier otro lugar donde aparezca, como una dirección de página posterior.',
     noSteps: 'No se capturó ninguna acción en esa pestaña.',
     stepClick: 'Clic',
     stepInput: 'Escribir',
@@ -174,6 +190,14 @@ const LOCALES = {
     stepManual: 'Paso',
     hidden: 'Oculto',
     hide: 'Ocultar',
+    startUrl: 'Página inicial',
+    startedAt: 'Grabado el',
+    fileName: 'Nombre del archivo',
+    fieldUrl: 'Dirección de la página',
+    fieldSelector: 'Elemento',
+    fieldText: 'Etiqueta',
+    fieldValue: 'Escrito',
+    atSeconds: s => `a los ${s} s`,
     save: 'Guardar grabación',
     saving: 'Guardando…',
     savedTitle: n => (n === 1 ? '1 paso guardado' : `${n} pasos guardados`),
@@ -197,7 +221,7 @@ const LOCALES = {
     paletteOpen: 'Apprendre à Hermes une tâche du navigateur',
     title: 'Apprendre à Hermes une tâche du navigateur',
     intro:
-      'Faites la tâche une fois dans votre navigateur pendant que Hermes observe un onglet. Les mots de passe, codes à usage unique et numéros de carte sont masqués dans la page avant que Hermes ne les voie.',
+      "Faites la tâche une fois dans votre navigateur pendant que Hermes observe un onglet. Les champs de mot de passe, ainsi que les champs de code à usage unique ou de numéro de carte que le site signale comme tels, sont masqués dans la page avant que Hermes ne les voie. Tout le reste est enregistré tel que saisi ; vous le vérifiez et pouvez masquer davantage avant l'enregistrement.",
     pickTab: "Choisissez l'onglet à enregistrer",
     pickTabHint: "Seul cet onglet est enregistré. Ce que vous faites dans d'autres onglets ou fenêtres ne l'est pas.",
     refresh: 'Actualiser les onglets',
@@ -219,7 +243,7 @@ const LOCALES = {
     recorderStopped: x => `L'enregistrement s'est arrêté : ${x}`,
     previewTitle: 'Vérifiez ce qui a été enregistré',
     previewHint:
-      "Rien n'a encore été sauvegardé ni envoyé. Les valeurs marquées Masqué n'ont jamais quitté la page. Cochez « Masquer » pour tout ce que vous ne voulez pas garder.",
+      "Rien n'a encore été sauvegardé ni envoyé. Ci-dessous figure tout ce que contiendra le fichier sauvegardé. Les valeurs marquées Masqué n'ont jamais quitté la page. Cochez « Masquer » pour tout ce que vous ne voulez pas garder : un texte masqué est aussi retiré partout ailleurs où il apparaît, par exemple dans une adresse de page ultérieure.",
     noSteps: "Aucune action n'a été capturée dans cet onglet.",
     stepClick: 'Clic',
     stepInput: 'Saisie',
@@ -228,6 +252,14 @@ const LOCALES = {
     stepManual: 'Étape',
     hidden: 'Masqué',
     hide: 'Masquer',
+    startUrl: 'Page de départ',
+    startedAt: 'Enregistré le',
+    fileName: 'Nom du fichier',
+    fieldUrl: 'Adresse de la page',
+    fieldSelector: 'Élément',
+    fieldText: 'Libellé',
+    fieldValue: 'Saisi',
+    atSeconds: s => `à ${s} s`,
     save: "Sauvegarder l'enregistrement",
     saving: 'Sauvegarde…',
     savedTitle: n => (n === 1 ? '1 étape sauvegardée' : `${n} étapes sauvegardées`),
@@ -251,7 +283,7 @@ const LOCALES = {
     paletteOpen: 'Hermes にブラウザー作業を教える',
     title: 'Hermes にブラウザー作業を教える',
     intro:
-      'Hermes が 1 つのタブを見ている間に、ブラウザーで作業を一度だけ行ってください。パスワード、ワンタイムコード、カード番号は Hermes に届く前にページ内で隠されます。',
+      'Hermes が 1 つのタブを見ている間に、ブラウザーで作業を一度だけ行ってください。パスワード欄と、サイトがワンタイムコード欄・カード番号欄として示している欄は、Hermes に届く前にページ内で隠されます。それ以外の入力は入力どおりに記録されます。保存前に確認して、さらに隠すことができます。',
     pickTab: '記録するタブを選択',
     pickTabHint: '記録されるのはこのタブだけです。ほかのタブやウィンドウでの操作は記録されません。',
     refresh: 'タブを更新',
@@ -273,7 +305,7 @@ const LOCALES = {
     recorderStopped: x => `記録が停止しました: ${x}`,
     previewTitle: '記録内容を確認',
     previewHint:
-      'まだ何も保存も送信もされていません。「非表示」と表示された値はページから出ていません。残したくない値には「隠す」にチェックを入れてください。',
+      'まだ何も保存も送信もされていません。保存されるファイルの内容はすべて下に表示されています。「非表示」と表示された値はページから出ていません。残したくないものには「隠す」にチェックを入れてください。隠したテキストは、後のページアドレスなど、ほかに現れる場所からも削除されます。',
     noSteps: 'そのタブでは操作が記録されませんでした。',
     stepClick: 'クリック',
     stepInput: '入力',
@@ -282,6 +314,14 @@ const LOCALES = {
     stepManual: '手順',
     hidden: '非表示',
     hide: '隠す',
+    startUrl: '開始ページ',
+    startedAt: '記録日時',
+    fileName: 'ファイル名',
+    fieldUrl: 'ページアドレス',
+    fieldSelector: '要素',
+    fieldText: 'ラベル',
+    fieldValue: '入力',
+    atSeconds: s => `${s} 秒`,
     save: '記録を保存',
     saving: '保存しています…',
     savedTitle: n => `${n} 件の手順を保存しました`,
@@ -304,7 +344,7 @@ const LOCALES = {
     nav: '教一个任务',
     paletteOpen: '教 Hermes 一个浏览器任务',
     title: '教 Hermes 一个浏览器任务',
-    intro: '在 Hermes 观察一个标签页时,在浏览器中完成一次任务。密码、一次性验证码和卡号会在 Hermes 看到之前就在页面内隐藏。',
+    intro: '在 Hermes 观察一个标签页时,在浏览器中完成一次任务。密码字段,以及网站标明为一次性验证码或卡号的字段,会在 Hermes 看到之前就在页面内隐藏。其他输入会按原样录制;保存前你可以检查并隐藏更多内容。',
     pickTab: '选择要录制的标签页',
     pickTabHint: '只录制这个标签页。你在其他标签页或窗口中的操作不会被录制。',
     refresh: '刷新标签页',
@@ -325,7 +365,7 @@ const LOCALES = {
     discarded: '已丢弃录制。没有保存或发送任何内容。',
     recorderStopped: x => `录制已停止:${x}`,
     previewTitle: '检查录制的内容',
-    previewHint: '目前还没有保存或发送任何内容。标为“已隐藏”的值从未离开页面。不想保留的其他值,请勾选“隐藏”。',
+    previewHint: '目前还没有保存或发送任何内容。下面是保存的文件将包含的全部内容。标为“已隐藏”的值从未离开页面。不想保留的其他内容,请勾选“隐藏”:隐藏的文字也会从它出现的其他位置(例如之后的页面地址)中移除。',
     noSteps: '那个标签页中没有捕获到操作。',
     stepClick: '点击',
     stepInput: '输入',
@@ -334,6 +374,14 @@ const LOCALES = {
     stepManual: '步骤',
     hidden: '已隐藏',
     hide: '隐藏',
+    startUrl: '起始页面',
+    startedAt: '录制时间',
+    fileName: '文件名',
+    fieldUrl: '页面地址',
+    fieldSelector: '元素',
+    fieldText: '标签',
+    fieldValue: '输入内容',
+    atSeconds: s => `第 ${s} 秒`,
     save: '保存录制',
     saving: '正在保存…',
     savedTitle: n => `已保存 ${n} 个步骤`,
@@ -355,7 +403,7 @@ const LOCALES = {
     nav: '教一個任務',
     paletteOpen: '教 Hermes 一個瀏覽器任務',
     title: '教 Hermes 一個瀏覽器任務',
-    intro: '在 Hermes 觀察一個分頁時,在瀏覽器中完成一次任務。密碼、一次性驗證碼和卡號會在 Hermes 看到之前就在頁面內隱藏。',
+    intro: '在 Hermes 觀察一個分頁時,在瀏覽器中完成一次任務。密碼欄位,以及網站標明為一次性驗證碼或卡號的欄位,會在 Hermes 看到之前就在頁面內隱藏。其他輸入會照原樣錄製;儲存前你可以檢查並隱藏更多內容。',
     pickTab: '選擇要錄製的分頁',
     pickTabHint: '只錄製這個分頁。你在其他分頁或視窗中的操作不會被錄製。',
     refresh: '重新整理分頁',
@@ -376,7 +424,7 @@ const LOCALES = {
     discarded: '已捨棄錄製。沒有儲存或傳送任何內容。',
     recorderStopped: x => `錄製已停止:${x}`,
     previewTitle: '檢查錄製的內容',
-    previewHint: '目前還沒有儲存或傳送任何內容。標為「已隱藏」的值從未離開頁面。不想保留的其他值,請勾選「隱藏」。',
+    previewHint: '目前還沒有儲存或傳送任何內容。下面是儲存的檔案將包含的全部內容。標為「已隱藏」的值從未離開頁面。不想保留的其他內容,請勾選「隱藏」:隱藏的文字也會從它出現的其他位置(例如之後的頁面網址)中移除。',
     noSteps: '那個分頁中沒有擷取到操作。',
     stepClick: '點擊',
     stepInput: '輸入',
@@ -385,6 +433,14 @@ const LOCALES = {
     stepManual: '步驟',
     hidden: '已隱藏',
     hide: '隱藏',
+    startUrl: '起始頁面',
+    startedAt: '錄製時間',
+    fileName: '檔案名稱',
+    fieldUrl: '頁面網址',
+    fieldSelector: '元素',
+    fieldText: '標籤',
+    fieldValue: '輸入內容',
+    atSeconds: s => `第 ${s} 秒`,
     save: '儲存錄製',
     saving: '正在儲存…',
     savedTitle: n => `已儲存 ${n} 個步驟`,
@@ -407,7 +463,7 @@ const LOCALES = {
     paletteOpen: 'Научить Hermes задаче в браузере',
     title: 'Научить Hermes задаче в браузере',
     intro:
-      'Выполните задачу один раз в браузере, пока Hermes наблюдает за одной вкладкой. Пароли, одноразовые коды и номера карт скрываются прямо на странице, до того как их увидит Hermes.',
+      'Выполните задачу один раз в браузере, пока Hermes наблюдает за одной вкладкой. Поля паролей, а также поля одноразовых кодов и номеров карт, которые сайт так помечает, скрываются прямо на странице, до того как их увидит Hermes. Всё остальное записывается как введено; вы проверите запись и сможете скрыть больше перед сохранением.',
     pickTab: 'Выберите вкладку для записи',
     pickTabHint: 'Записывается только эта вкладка. Действия в других вкладках и окнах не записываются.',
     refresh: 'Обновить вкладки',
@@ -429,7 +485,7 @@ const LOCALES = {
     recorderStopped: x => `Запись остановилась: ${x}`,
     previewTitle: 'Проверьте, что записано',
     previewHint:
-      'Пока ничего не сохранено и не отправлено. Значения с пометкой «Скрыто» не покидали страницу. Отметьте «Скрыть» для всего, что не хотите сохранять.',
+      'Пока ничего не сохранено и не отправлено. Ниже всё, что будет в сохранённом файле. Значения с пометкой «Скрыто» не покидали страницу. Отметьте «Скрыть» для всего, что не хотите сохранять: скрытый текст удаляется и везде, где он встречается ещё, например в адресе следующей страницы.',
     noSteps: 'В этой вкладке не записано ни одного действия.',
     stepClick: 'Нажатие',
     stepInput: 'Ввод',
@@ -438,6 +494,14 @@ const LOCALES = {
     stepManual: 'Шаг',
     hidden: 'Скрыто',
     hide: 'Скрыть',
+    startUrl: 'Начальная страница',
+    startedAt: 'Записано',
+    fileName: 'Имя файла',
+    fieldUrl: 'Адрес страницы',
+    fieldSelector: 'Элемент',
+    fieldText: 'Надпись',
+    fieldValue: 'Введено',
+    atSeconds: s => `на ${s} с`,
     save: 'Сохранить запись',
     saving: 'Сохранение…',
     savedTitle: n => `Сохранено шагов: ${n}`,
@@ -461,7 +525,7 @@ const LOCALES = {
     paletteOpen: 'علّم Hermes مهمة في المتصفح',
     title: 'علّم Hermes مهمة في المتصفح',
     intro:
-      'نفّذ المهمة مرة واحدة في متصفحك بينما يراقب Hermes علامة تبويب واحدة. تُخفى كلمات المرور والرموز لمرة واحدة وأرقام البطاقات داخل الصفحة قبل أن يراها Hermes.',
+      'نفّذ المهمة مرة واحدة في متصفحك بينما يراقب Hermes علامة تبويب واحدة. تُخفى حقول كلمات المرور، وحقول الرموز لمرة واحدة وأرقام البطاقات التي يعلّمها الموقع بذلك، داخل الصفحة قبل أن يراها Hermes. يُسجَّل كل ما عدا ذلك كما كتبته؛ تراجعه ويمكنك إخفاء المزيد قبل الحفظ.',
     pickTab: 'اختر علامة التبويب التي ستُسجَّل',
     pickTabHint: 'تُسجَّل علامة التبويب هذه فقط. لا يُسجَّل ما تفعله في علامات تبويب أو نوافذ أخرى.',
     refresh: 'تحديث علامات التبويب',
@@ -483,7 +547,7 @@ const LOCALES = {
     recorderStopped: x => `توقف التسجيل: ${x}`,
     previewTitle: 'راجع ما تم تسجيله',
     previewHint:
-      'لم يُحفظ أو يُرسل أي شيء بعد. القيم المعلَّمة بـ«مخفي» لم تغادر الصفحة أبدًا. حدّد «إخفاء» لأي قيمة أخرى لا تريد الاحتفاظ بها.',
+      'لم يُحفظ أو يُرسل أي شيء بعد. في الأسفل كل ما سيحتويه الملف المحفوظ. القيم المعلَّمة بـ«مخفي» لم تغادر الصفحة أبدًا. حدّد «إخفاء» لأي شيء آخر لا تريد الاحتفاظ به: يُزال النص المخفي أيضًا من كل مكان آخر يظهر فيه، مثل عنوان صفحة لاحقة.',
     noSteps: 'لم تُسجَّل أي إجراءات في علامة التبويب تلك.',
     stepClick: 'نقر',
     stepInput: 'كتابة',
@@ -492,6 +556,14 @@ const LOCALES = {
     stepManual: 'خطوة',
     hidden: 'مخفي',
     hide: 'إخفاء',
+    startUrl: 'صفحة البداية',
+    startedAt: 'وقت التسجيل',
+    fileName: 'اسم الملف',
+    fieldUrl: 'عنوان الصفحة',
+    fieldSelector: 'العنصر',
+    fieldText: 'التسمية',
+    fieldValue: 'المكتوب',
+    atSeconds: s => `عند ${s} ث`,
     save: 'حفظ التسجيل',
     saving: 'جارٍ الحفظ…',
     savedTitle: n => `تم حفظ ${n} من الخطوات`,
@@ -529,13 +601,6 @@ const stepLabel = (t, step) =>
     navigate: t('stepNavigate'),
     manual: t('stepManual')
   })[step.type] || step.type
-
-const stepTarget = step => {
-  if (step.type === 'navigate') return step.url
-  if (step.type === 'manual') return step.text
-  const tail = String(step.selector || '').split(' > ').pop()
-  return step.text ? `${step.text} (${tail})` : tail
-}
 
 const card = { border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8, padding: 12 }
 const row = { display: 'flex', alignItems: 'center', gap: 8 }
@@ -700,14 +765,41 @@ function Recording({ t, ctx, status, onChange }) {
   })
 }
 
+// One saved field in the preview, shown in full, with a Hide box unless it is already masked.
+function FieldRow({ label, value, hidden, masked, t, onToggle, attr }) {
+  return jsxs('div', {
+    style: { ...row, flexWrap: 'wrap', alignItems: 'baseline' },
+    children: [
+      jsx('span', { className: 'text-xs', style: { ...muted, minWidth: 96 }, children: label }),
+      masked
+        ? jsx(Badge, { variant: 'muted', children: t('hidden') })
+        : jsx('code', { [attr]: true, style: { wordBreak: 'break-all', flex: '1 1 240px' }, children: hidden ? '••••' : value }),
+      masked || !onToggle
+        ? null
+        : jsxs('label', {
+            style: { ...row, gap: 4, cursor: 'pointer' },
+            children: [jsx('input', { type: 'checkbox', checked: hidden, onChange: onToggle }), t('hide')]
+          })
+    ]
+  })
+}
+
+const STEP_FIELDS = [
+  ['url', 'fieldUrl'],
+  ['selector', 'fieldSelector'],
+  ['text', 'fieldText']
+]
+
 function Preview({ t, ctx, status, onChange, onSaved }) {
+  // Hide keys: "url" (starting page), "name" (file name), "<index>.<url|selector|text|value>".
   const [hide, setHide] = useState(() => new Set())
   const [busy, setBusy] = useState(false)
-  const steps = status.preview?.steps || []
-  const toggle = index =>
+  const preview = status.preview || {}
+  const steps = preview.steps || []
+  const toggle = key =>
     setHide(prev => {
       const next = new Set(prev)
-      next.has(index) ? next.delete(index) : next.add(index)
+      next.has(key) ? next.delete(key) : next.add(key)
       return next
     })
   const discard = () => {
@@ -723,23 +815,36 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
   }
   const save = () => {
     setBusy(true)
-    const slug = (status.tab.title || 'recording').toLowerCase().slice(0, 40)
+    const keys = [...hide]
+    const redact = keys.filter(k => k.endsWith('.value')).map(k => Number(k.split('.')[0]))
+    const rest = keys.filter(k => !k.endsWith('.value'))
     ctx
-      .rest('/save', { method: 'POST', body: { slug, redact: [...hide] } })
+      .rest('/save', { method: 'POST', body: { slug: preview.name || 'recording', redact, hide: rest } })
       .then(onSaved)
       .catch(err => host.notifyError(err, t('failed', errorText(err))))
       .finally(() => setBusy(false))
   }
+  const field = (key, label, value, attr, masked = false) =>
+    jsx(FieldRow, { label, value, hidden: hide.has(key), masked, t, attr, onToggle: () => toggle(key) }, key)
   return jsxs('div', {
     'data-teach-state': 'preview',
     style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
     children: [
       jsx('div', { className: 'font-medium', children: t('previewTitle') }),
       jsx('p', { className: 'text-sm', style: muted, children: t('previewHint') }),
+      jsxs('div', {
+        'data-teach-meta': true,
+        style: { display: 'flex', flexDirection: 'column', gap: 4 },
+        children: [
+          field('url', t('startUrl'), preview.url || '', 'data-teach-start-url'),
+          field('name', t('fileName'), `${preview.name || 'recording'}-…json`, 'data-teach-file-name'),
+          jsx(FieldRow, { label: t('startedAt'), value: preview.started_at || '', t, attr: 'data-teach-started-at' })
+        ]
+      }),
       steps.length === 0
         ? jsx('p', { className: 'text-sm', children: t('noSteps') })
         : jsx('ol', {
-            style: { display: 'flex', flexDirection: 'column', gap: 4, margin: 0, paddingLeft: 18 },
+            style: { display: 'flex', flexDirection: 'column', gap: 8, margin: 0, paddingLeft: 18 },
             children: steps.map(step =>
               jsx(
                 'li',
@@ -748,30 +853,20 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
                   'data-teach-masked': step.masked ? 'true' : 'false',
                   className: 'text-sm',
                   children: jsxs('div', {
-                    style: { ...row, flexWrap: 'wrap' },
+                    style: { display: 'flex', flexDirection: 'column', gap: 2 },
                     children: [
-                      jsx('span', { className: 'font-medium', children: stepLabel(t, step) }),
-                      jsx('span', { style: { ...muted, wordBreak: 'break-all' }, children: stepTarget(step) }),
+                      jsxs('div', {
+                        style: row,
+                        children: [
+                          jsx('span', { className: 'font-medium', children: stepLabel(t, step) }),
+                          typeof step.t === 'number' ? jsx('span', { className: 'text-xs', style: muted, children: t('atSeconds', step.t) }) : null
+                        ]
+                      }),
+                      ...STEP_FIELDS.filter(([k]) => typeof step[k] === 'string' && step[k]).map(([k, label]) =>
+                        field(`${step.index}.${k}`, t(label), step[k], `data-teach-${k}`)
+                      ),
                       step.type === 'input'
-                        ? step.masked
-                          ? jsx(Badge, { variant: 'muted', children: t('hidden') })
-                          : jsxs('span', {
-                              style: row,
-                              children: [
-                                jsx('code', { 'data-teach-value': true, children: hide.has(step.index) ? '••••' : step.value }),
-                                jsxs('label', {
-                                  style: { ...row, gap: 4, cursor: 'pointer' },
-                                  children: [
-                                    jsx('input', {
-                                      type: 'checkbox',
-                                      checked: hide.has(step.index),
-                                      onChange: () => toggle(step.index)
-                                    }),
-                                    t('hide')
-                                  ]
-                                })
-                              ]
-                            })
+                        ? field(`${step.index}.value`, t('fieldValue'), step.value, 'data-teach-value', step.masked)
                         : null
                     ]
                   })

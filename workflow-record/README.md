@@ -36,10 +36,16 @@ The Desktop page does the same recording with a picker, a visible indicator and 
 3. While it records, a red **Recording: <tab title>** indicator sits under every chat's composer
    (and in the title bar of the classic shell), so you see it from any chat, and the Teach page
    counts the captured actions. Clicking the indicator opens the Teach page.
-4. **Stop and review** shows every step before anything is kept. Password, one-time-code and card
-   fields read **Hidden** (they were masked inside the page and never crossed to Hermes). Tick
-   **Hide** on any other value you do not want kept, such as an account number in a plain field.
-   **Discard** deletes the recording: nothing is written and nothing is sent.
+4. **Stop and review** shows everything the file will hold before anything is kept: the starting
+   page, the file name, the time, and every step's page address, element selector, label and
+   typed value. Password fields, and one-time-code or card fields the site marks with
+   `autocomplete`, read **Hidden** (they were masked inside the page and never crossed to
+   Hermes); a code or card typed into an unmarked plain field is recorded as typed, so check it.
+   Tick **Hide** on anything else you do not want kept, such as an account number or a URL with a
+   token in it. A hidden text is also removed wherever else it appears in the recording (the next
+   page's address, a link selector, a button label, percent-encoded forms included), and a hidden
+   file name saves as `recording-<time>.json`. **Discard** deletes the recording: nothing is
+   written and nothing is sent.
 5. **Save recording** writes the file (owner-only, same place as `hermes record`). Sending it to
    your model is a separate button: the page first says that the recording goes, as a chat
    message, to the model the chat uses (it names it), which then writes the replay skill.
