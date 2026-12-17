@@ -56,6 +56,7 @@ def site(tmp_path):
     root.mkdir()
     for name, body in (("login.html", LOGIN_PAGE), ("home.html", HOME_PAGE), ("orders.html", ORDERS_PAGE)):
         (root / name).write_text(body, encoding="utf-8")
+    (root / "account.html").write_text(ACCOUNT_PAGE, encoding="utf-8")
     return root.as_uri()
 
 
@@ -226,7 +227,6 @@ def test_live_secret_placeholder_is_opaque_and_hidden_email_leaves_escaped_selec
     from workflow_record_plugin.recording import build_recording
     from workflow_record_plugin.session import TeachSession
 
-    (Path(site.removeprefix("file://")) / "account.html").write_text(ACCOUNT_PAGE, encoding="utf-8")
     events, state, stop, errors = [], {"url": "", "ready": False}, threading.Event(), []
 
     def run():
