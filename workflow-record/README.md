@@ -49,8 +49,9 @@ The Desktop page does the same recording with a picker, a visible indicator and 
 5. **Save recording** writes the file (owner-only, same place as `hermes record`). Sending it to
    your model is a separate button: the page first says that the recording goes, as a chat
    message, to the model the chat uses (it names it), which then writes the replay skill.
-   **Send to /learn** sends the `/learn` line in the chat you were typing in (or a new chat when
-   none is open); **Not now** keeps the file and sends nothing.
+   **Send to /learn** opens a fresh chat for the agent that saved the file. If the agent or
+   model does not match, the plugin does not submit the line. If it cannot confirm that the
+   chat started, check the chat before trying again. **Not now** keeps the file and sends nothing.
 
 The page talks to the plugin's own backend (`dashboard/plugin_api.py`, mounted under
 `/api/plugins/workflow-record/`). That backend runs inside the gateway and is imported only when
