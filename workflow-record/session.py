@@ -11,8 +11,12 @@ Nothing leaves the process while recording or previewing: the preview lives in m
 only ``save`` writes the recording file. Sending it to a model is a separate, later step the
 user takes in a chat (``/learn``), so discarding the preview sends nothing anywhere.
 
-One session per process: a gateway serves one person's browser, and two recorders on one
-browser would interleave their steps.
+One session per process, and one recorder per tab across processes: each profile's plugin host
+is its own process with its own session, so ``start`` also takes an OS lock on the tab
+(``target_lock``) that every process of the account sees. Two recorders on one tab would each
+record the other's steps; recorders on different tabs never meet. The claim is released only
+once the recorder thread has actually exited (stop, discard, save, a failed attach or the tab
+closing), and dies with the process if it crashes.
 
 A recording belongs to the profile that started it. One gateway can serve several profiles (a
 request scoped to another profile's home), so every later request checks the profile it runs as:
@@ -33,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from . import target_lock
 from .recording import build_recording, is_secret_placeholder, recordings_dir, safe_slug, save_recording
 
 SKILL_REF = "workflow-record:replay-recording"
@@ -228,9 +233,11 @@ class TeachSession:
     still showing an older recording cannot stop, drop or save the one that replaced it.
     """
 
-    def __init__(self, profile: Any = None) -> None:
+    def __init__(self, profile: Any = None, lock_dir: Optional[Path] = None) -> None:
         #: Who is asking (``current_profile``); injectable for tests.
         self._profile = profile or current_profile
+        #: Where tab claims live (``target_lock.default_lock_dir`` when None, read at each start).
+        self._lock_dir = lock_dir
         self._lock = threading.Lock()
         #: Per-process token: a client that sees it change knows ``rev`` restarted from zero.
         self.instance = secrets.token_hex(8)
@@ -303,6 +310,15 @@ class TeachSession:
             self._refuse_foreign()
             if self.state != "idle":
                 raise SessionError("busy", f"a recording is already {self.state}; stop or discard it first")
+            try:
+                claim = target_lock.TargetLock.acquire(ws_url, target_id, self._lock_dir)
+            except target_lock.TargetBusy:
+                # Names nothing of the holder's: not its profile, process or recording.
+                raise SessionError("tab_busy", "that tab is already being recorded (another profile or "
+                                   "window); stop it there or pick another tab") from None
+            except OSError as exc:
+                raise SessionError("lock_failed", "could not claim the tab for recording "
+                                   f"({exc.__class__.__name__})") from None
             self._reset()
             mine = self.id = secrets.token_hex(8)
             self._owner = self._profile()  # bound for the recording's whole life
@@ -323,9 +339,17 @@ class TeachSession:
                         if self.id == mine:  # never blame a later recording for this one's end
                             self.error = str(exc) or exc.__class__.__name__
                             self.rev += 1
+                finally:
+                    # The recorder has really let go of the tab: only now may another one attach.
+                    claim.release()
 
             self._thread = threading.Thread(target=runner, name="workflow-record-teach", daemon=True)
-            self._thread.start()
+            try:
+                self._thread.start()
+            except BaseException:
+                claim.release()
+                self._reset()
+                raise
         deadline = time.monotonic() + timeout
         while not (live["ready"] or errors or stop.is_set()) and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -352,10 +376,20 @@ class TeachSession:
             self._stop.set()
         if thread is not None:
             thread.join(timeout=5)
-        preview = build_recording(url, started_at, list(events))
+        try:
+            preview: Optional[Dict[str, Any]] = build_recording(url, started_at, list(events))
+            failure = ""
+        except Exception as exc:  # noqa: BLE001 - any captured event the normalizer chokes on
+            # Never leave the recording stuck in "stopping", and never echo the exception: its text
+            # can quote a captured URL or value. The recorder is already ended; drop what it held.
+            preview, failure = None, exc.__class__.__name__
         with self._lock:
             if self.id != recording or self.state != "stopping":
                 raise SessionError("discarded", "the recording was discarded while it was stopping")
+            if preview is None:
+                self._reset()
+                self.error = f"the recording could not be prepared ({failure}); nothing was saved"
+                raise SessionError("stop_failed", self.error)
             self.preview = preview
             self._set_state("preview")
         return self.status()
