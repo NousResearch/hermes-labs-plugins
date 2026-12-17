@@ -149,7 +149,13 @@ hermes record --cdp http://127.0.0.1:9333 --slug checkout
    address, which the field masking never sees. Every saved address masks a `user:password@`
    part and the value of any query or `#` parameter named like a credential (`password`,
    `token`, `access_token`, `code`, `api_key`, `secret`...) or named after a password field the
-   recording masked, as `{SECRET:<parameter>}`.
+   recording masked, as `{SECRET:<parameter>}`. That includes a parameter inside a fragment
+   route (`#/reset?token=…`) and one inside a redirect target carried by another parameter
+   (`?next=/docs?token=…`, percent-encoded or not).
+4. **In the file name.** The file is named after the tab title. A title that is an address (a
+   page with no title shows its URL) names the file after the site's host only, and a title
+   word shaped like `key=value` or `user:password@` is dropped, so a token there never reaches
+   the file name or the `/learn` line. Hiding the starting address also drops such a host name.
 
 Placeholders are resolved only at replay time: the replay skill fills logins, one-time codes and
 cards through `browser_vault` (saved logins or a masked prompt, so the value never enters the
