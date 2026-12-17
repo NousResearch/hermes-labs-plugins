@@ -1116,18 +1116,27 @@ export async function sendLearnToChat(h, line, owner, shownModel, opts = {}) {
   if (!sameOwner(landed, owner)) return { result: 'wrong-agent', agent: landed?.profile || '' }
   const model = String(s.model.get() || '')
   if (!model || model !== shownModel) return { result: 'model-changed', model }
-  const accepted = watchAcceptance(h, owner)
+  const draft = s.activeSessionId.get()
   for (let i = 0; i < 20; i++) {
     if (!sameOwner(recordingOwner(h), owner)) {
-      accepted.stop()
       return { result: 'wrong-agent', agent: recordingOwner(h)?.profile || '' }
     }
-    if (h.composer.submit('new', line) === true) {
-      return (await accepted.settle(acceptMs, timer)) ? { result: 'sent', model } : { result: 'unconfirmed' }
+    const current = String(s.model.get() || '')
+    if (current !== shownModel) return { result: 'model-changed', model: current }
+    if (s.activeSessionId.get() !== draft) return { result: 'failed' }
+    // Nothing between mount attempts is evidence that this particular submit was taken.
+    const accepted = watchAcceptance(h, owner)
+    try {
+      if (h.composer.submit('new', line) === true) {
+        return (await accepted.settle(acceptMs, timer)) ? { result: 'sent', model } : { result: 'unconfirmed' }
+      }
+    } catch {
+      return { result: 'unconfirmed' }
+    } finally {
+      accepted.stop()
     }
     await wait(150)
   }
-  accepted.stop()
   return { result: 'failed' }
 }
 

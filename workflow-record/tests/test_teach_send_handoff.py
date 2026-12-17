@@ -99,7 +99,14 @@ const timers = []
 const timer = (fn, ms) => { timers.push(fn); return () => {} }
 const run = async (opts, line = LINE, owner = OWNER, shown = MODEL) => {
   const { h, log } = fakeHost(opts)
-  const p = sendLearnToChat(h, line, owner, shown, { wait: noWait, timer, acceptMs: 1 })
+  const wait = opts.drift ? async () => {
+    if (opts.drift === 'model') h.state.model.set('model-b')
+    if (opts.drift === 'chat') {
+      h.state.activeSessionId.set('another-chat')
+      h.state.busy.set(true)
+    }
+  } : noWait
+  const p = sendLearnToChat(h, line, owner, shown, { wait, timer, acceptMs: 1 })
   await Promise.resolve()
   setTimeout(() => timers.splice(0).forEach(f => f()), 0) // let the acceptance window lapse
   return { ...(await p), log }
@@ -108,6 +115,8 @@ const run = async (opts, line = LINE, owner = OWNER, shown = MODEL) => {
 const out = {
   sent: await run({}),
   rejected: await run({ accepts: false }),
+  changed_during_mount: await run({ drift: 'model' }),
+  other_chat_busy: await run({ drift: 'chat', accepts: false }),
   pre_busy_not_taken: await run({ accepts: false, preBusy: true }),
   wrong_agent: await run({ opensAs: 'default' }),
   model_changed: await run({ modelAfter: 'model-b' }),
@@ -170,6 +179,13 @@ def test_wrong_agent_model_change_or_missing_api_submits_nothing(runs):
     assert runs["model_changed"]["result"] == "model-changed" and runs["model_changed"]["model"] == "model-b"
     for name in ("wrong_agent", "model_changed"):
         assert _submits(runs[name]) == [], name
+
+    # A draft may take time to mount. Neither a new model nor another busy chat
+    # on the same connection authorizes a second attempt at that address.
+    assert runs["changed_during_mount"]["result"] == "model-changed"
+    assert runs["other_chat_busy"]["result"] == "failed"
+    for name in ("changed_during_mount", "other_chat_busy"):
+        assert len(_submits(runs[name])) == 1
 
     never = runs["never_claimed"]
     assert never["result"] == "failed" and all(e[1] == "new" for e in _submits(never))
