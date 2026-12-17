@@ -1035,11 +1035,62 @@ const STEP_FIELDS = [
   ['text', 'fieldText']
 ]
 
+// The body /review and /save both take for these Hide ticks: typed values by step index, the rest by key.
+export function saveChoices(preview, hide) {
+  const keys = [...hide]
+  return {
+    slug: preview?.name || 'recording',
+    redact: keys.filter(k => k.endsWith('.value')).map(k => Number(k.split('.')[0])),
+    hide: keys.filter(k => !k.endsWith('.value'))
+  }
+}
+export const reviewKey = hide => JSON.stringify([...hide].sort())
+
+// What the review screen shows. With nothing ticked, the preview is the file as it stands. Once
+// something is ticked, every other field (the next page's URL, a link selector, a button label,
+// the file name) is shown as the backend's /review returned it: the saver's own scrubber, so a
+// value hidden in one field is masked wherever the file would mask it. `ready` is false until the
+// review for exactly these ticks has arrived (Save waits for it).
+export function reviewedView(preview, hide, review) {
+  preview = preview || {}
+  if (!hide.size) return { preview, ready: true }
+  const ready = review?.key === reviewKey(hide)
+  const scrubbed = review?.preview
+  if (!scrubbed) return { preview, ready }
+  const byIndex = new Map((scrubbed.steps || []).map(step => [step.index, step]))
+  const steps = (preview.steps || []).map(step => {
+    const out = byIndex.get(step.index)
+    if (!out) return step
+    // Index, type and the recorder's own masking stay the preview's: a value the user ticked is
+    // still theirs to untick, not a recorder-masked field.
+    const merged = { ...step }
+    for (const k of ['url', 'selector', 'text', 'value']) if (k in out) merged[k] = out[k]
+    return merged
+  })
+  return { preview: { ...preview, url: scrubbed.url ?? preview.url, name: scrubbed.name || preview.name, steps }, ready }
+}
+
 function Preview({ t, ctx, status, onChange, onSaved }) {
   // Hide keys: "url" (starting page), "name" (file name), "<index>.<url|selector|text|value>".
   const [hide, setHide] = useState(() => new Set())
   const [busy, setBusy] = useState(false)
-  const preview = status.preview || {}
+  const [review, setReview] = useState(null)
+  const base = status.preview || {}
+  const hideKey = reviewKey(hide)
+  useEffect(() => {
+    if (!hide.size) return
+    const gen = routeGen
+    let live = true
+    teachRequest(ctx, '/review', status, saveChoices(base, hide))
+      .then(res => {
+        if (live && gen === routeGen && res?.id === status.id) setReview({ key: hideKey, preview: res.preview })
+      })
+      .catch(err => live && refusal(ctx, t, gen)(err))
+    return () => {
+      live = false
+    }
+  }, [hideKey])
+  const { preview, ready } = reviewedView(base, hide, review)
   const steps = preview.steps || []
   const toggle = key =>
     setHide(prev => {
@@ -1061,15 +1112,12 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
   }
   const save = () => {
     setBusy(true)
-    const keys = [...hide]
-    const redact = keys.filter(k => k.endsWith('.value')).map(k => Number(k.split('.')[0]))
-    const rest = keys.filter(k => !k.endsWith('.value'))
     // Capture the agent the save rides (its Desktop identity: a backend may know it by another
     // name) and the route generation. The saved card is only ever shown, copied or sent while that
     // same agent is in front; a switch before the answer leaves it waiting for that agent.
     const gen = routeGen
     const focused = recordingOwner(host)
-    teachRequest(ctx, '/save', status, { slug: preview.name || 'recording', redact, hide: rest })
+    teachRequest(ctx, '/save', status, saveChoices(base, hide))
       .then(res => onSaved({ ...res, owner: savedOwner(focused, res), shownFor: focused, gen }))
       .catch(refusal(ctx, t, gen))
       .finally(() => setBusy(false))
@@ -1078,6 +1126,7 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
     jsx(FieldRow, { label, value, hidden: hide.has(key), masked, t, attr, onToggle: () => toggle(key) }, key)
   return jsxs('div', {
     'data-teach-state': 'preview',
+    'data-teach-reviewed': ready ? 'true' : 'false',
     style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
     children: [
       jsx('div', { className: 'font-medium', children: t('previewTitle') }),
@@ -1128,7 +1177,7 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
       jsxs('div', {
         style: row,
         children: [
-          jsx(Button, { disabled: busy || steps.length === 0, onClick: save, children: busy ? t('saving') : t('save') }),
+          jsx(Button, { disabled: busy || !ready || steps.length === 0, onClick: save, children: busy ? t('saving') : t('save') }),
           jsx(Button, { variant: 'ghost', disabled: busy, onClick: discard, children: t('discard') })
         ]
       }),

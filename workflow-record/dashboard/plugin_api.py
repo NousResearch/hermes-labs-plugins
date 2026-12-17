@@ -9,6 +9,8 @@ Routes (all JSON):
   inside one backend ``instance``, so a client can drop a response older than one it already applied
 * ``POST /stop``    ``{"recording": id}`` stop recording; the masked recording is held in memory as a preview
 * ``POST /discard`` ``{"recording": id}`` drop the recording or preview: nothing is written and nothing is sent
+* ``POST /review`` same body as ``/save``: the preview exactly as ``/save`` would write it with those
+  choices (every URL, selector, label and the file name through the saver's scrubber); writes nothing
 * ``POST /save``    ``{"recording": id, "slug"?, "redact"?: [step index...], "hide"?: ["url" | "name" |
   "<i>.url|selector|text"...]}`` write it with those values hidden (and scrubbed from every other saved field);
   returns the path and the ``/learn`` line the Desktop page offers to send
@@ -118,6 +120,15 @@ async def discard(body: RecordingBody) -> Dict[str, Any]:
     _, session = _plugin()
     try:
         return await asyncio.to_thread(session.SESSION.discard, body.recording)
+    except session.SessionError as exc:
+        raise _refuse(exc) from exc
+
+
+@router.post("/review")
+async def review(body: SaveBody) -> Dict[str, Any]:
+    _, session = _plugin()
+    try:
+        return await asyncio.to_thread(session.SESSION.review, body.recording, body.slug, body.redact, body.hide)
     except session.SessionError as exc:
         raise _refuse(exc) from exc
 

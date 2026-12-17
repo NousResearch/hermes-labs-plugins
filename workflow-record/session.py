@@ -411,29 +411,47 @@ class TeachSession:
             thread.join(timeout=5)
         return self.status()
 
+    def _redacted_locked(self, slug: str, redact: Iterable[int], hide: Iterable[str]) -> Tuple[Dict[str, Any], str]:
+        """The document and file-name stem ``save`` writes for these choices. ``review`` returns the
+        very same pair, so the review screen shows exactly what the file will hold."""
+        hide = list(hide)
+        recording_doc, hidden = redact_recording(self.preview or {}, redact, [k for k in hide if k != "name"])
+        # Never trust the slug as sent: an older client may send the raw (URL-shaped) tab title.
+        stem = recording_name(slug)
+        # The file name lands in the /learn line too, so a hidden text never names the file:
+        # neither the text itself nor, for a hidden URL, its host (a URL-shaped title's name).
+        hid_url = any(k == "url" or str(k).endswith(".url") for k in hide)
+        if "name" in hide or any(
+                safe_slug(text) in stem or (is_url_shaped(text) and _host(text)
+                                            and safe_slug(_host(text)) in stem)
+                for text in hidden if len(text) >= MIN_SCRUB_LEN) or (
+                hid_url and (is_url_shaped(self.tab.get("title", "")) or is_url_shaped(slug))):
+            stem = "recording"
+        return recording_doc, stem
+
+    def review(self, recording: str, slug: str = "", redact: Iterable[int] = (),
+               hide: Iterable[str] = ()) -> Dict[str, Any]:
+        """The preview as ``save`` would write it with these Hide choices: every URL, selector, label
+        and the file name passed through the saver's own scrubber. Changes and writes nothing."""
+        with self._lock:
+            self._refuse_foreign()
+            self._claim(recording, ("preview",), "no_preview", "stop a recording before reviewing it")
+            doc, stem = self._redacted_locked(slug, redact, hide)
+            return {"id": self.id, "rev": self.rev,
+                    "preview": {**{k: v for k, v in doc.items() if k != "steps"}, "name": stem,
+                                "steps": preview_steps(doc)}}
+
     def save(self, recording: str, slug: str = "", redact: Iterable[int] = (),
              hide: Iterable[str] = ()) -> Dict[str, Any]:
         """Write previewed ``recording`` with ``redact``/``hide`` applied (``redact_recording``;
         ``hide`` may also name ``"name"``: the file is then called ``recording-<time>``) and
         return its path + /learn line."""
-        hide = list(hide)
         with self._lock:
             self._refuse_foreign()
             self._claim(recording, ("preview",), "no_preview", "stop a recording before saving it")
             if not self.preview or not self.preview.get("steps"):
                 raise SessionError("empty", "the recording has no steps; nothing to save")
-            recording_doc, hidden = redact_recording(self.preview, redact, [k for k in hide if k != "name"])
-            # Never trust the slug as sent: an older client may send the raw (URL-shaped) tab title.
-            stem = recording_name(slug)
-            # The file name lands in the /learn line too, so a hidden text never names the file:
-            # neither the text itself nor, for a hidden URL, its host (a URL-shaped title's name).
-            hid_url = any(k == "url" or str(k).endswith(".url") for k in hide)
-            if "name" in hide or any(
-                    safe_slug(text) in stem or (is_url_shaped(text) and _host(text)
-                                                and safe_slug(_host(text)) in stem)
-                    for text in hidden if len(text) >= MIN_SCRUB_LEN) or (
-                    hid_url and (is_url_shaped(self.tab.get("title", "")) or is_url_shaped(slug))):
-                stem = "recording"
+            recording_doc, stem = self._redacted_locked(slug, redact, hide)
             path = save_recording(recording_doc, stem, self._target_dir)
             owner = self._owner[1]
             self._reset()
