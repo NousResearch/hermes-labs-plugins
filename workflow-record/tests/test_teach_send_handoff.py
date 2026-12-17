@@ -3,8 +3,8 @@
 The saved /learn line names a file in one agent's home, and the consent text names the model
 that will read it. The handoff must open a fresh chat for THAT agent (never the hidden "active"
 composer behind the Teach page), check the chat on screen really is that agent's and runs the
-model the user was shown before submitting, and say "sent" only once the chat is seen taking the
-turn. A composer submit that returns true is not acceptance, and is never retried.
+model the user was shown before submitting, and say "sent" only with its own admission
+receipt. A composer submit that returns true is not acceptance, and is never retried.
 
 Runs plugin.js under Node with the Desktop SDK and React stubbed. Skipped without Node.
 """
@@ -66,7 +66,19 @@ function fakeHost({ newChat = true, newChatThrows = false, claimsAfter = 2, open
   }
   const h = {
     state: legacy ? { model: state.model } : state,
+    profileRoutes: async id => [{ ...OWNER, connectionId: id, mode: 'remote', targetProfile: 'backend' }],
     composer: {
+      submitConfirmed: async (address, text, expected) => {
+        if (JSON.stringify(expected) !== JSON.stringify({ profile: 'work', connectionId: 'local', model: MODEL })) throw Error('route')
+        const taken = h.composer.submit(address, text)
+        if (!taken) return { status: 'unavailable', reason: 'no-composer' }
+        if (!accepts) {
+          state.activeSessionId.set('unrelated')
+          state.busy.set(true)
+          return { status: 'unconfirmed', reason: 'not-admitted' }
+        }
+        return { status: 'accepted', runtimeSessionId: 'rt', storedSessionId: 'st' }
+      },
       submit: (address, text) => {
         log.push(['submit', address, text, opened, state.focusedSessionOwner.get()?.profile])
         if (address === null) return true // the hidden chat behind the Teach page
@@ -85,6 +97,7 @@ function fakeHost({ newChat = true, newChatThrows = false, claimsAfter = 2, open
   if (newChat)
     h.newChat = async profile => {
       log.push(['newChat', profile ?? null])
+      profile = profile?.profile ?? profile
       if (newChatThrows) throw new Error('profile failed to open')
       state.activeSessionId.set(null)
       state.focusedSessionOwner.set({ profile: opensAs ?? profile ?? 'default', connectionId: 'local' })
@@ -99,6 +112,9 @@ const timers = []
 const timer = (fn, ms) => { timers.push(fn); return () => {} }
 const run = async (opts, line = LINE, owner = OWNER, shown = MODEL) => {
   const { h, log } = fakeHost(opts)
+  if (opts.oldSubmit) delete h.composer.submitConfirmed
+  if (opts.noRoute) h.profileRoutes = async () => [{ ...OWNER, connectionId: 'wrong' }]
+  if (opts.savedPick) h.composer.submitConfirmed = async () => ({ status: 'mismatch', reason: 'model', actual: { model: 'saved-pick' } })
   const wait = opts.drift ? async () => {
     if (opts.drift === 'model') h.state.model.set('model-b')
     if (opts.drift === 'chat') {
@@ -114,6 +130,9 @@ const run = async (opts, line = LINE, owner = OWNER, shown = MODEL) => {
 
 const out = {
   sent: await run({}),
+  no_route: await run({ noRoute: true }),
+  different_pick: await run({ savedPick: true }),
+  old_submit: await run({ oldSubmit: true }),
   rejected: await run({ accepts: false }),
   changed_during_mount: await run({ drift: 'model' }),
   other_chat_busy: await run({ drift: 'chat', accepts: false }),
@@ -160,7 +179,7 @@ def _submits(run):
 def test_sent_only_to_the_owning_agent_on_the_shown_model_and_only_once_accepted(runs):
     sent = runs["sent"]
     assert sent["result"] == "sent" and sent["model"] == "model-a"
-    assert sent["log"][0] == ["newChat", "work"]
+    assert sent["log"][0] == ["newChat", {"profile": "work", "connectionId": "local", "mode": "remote", "targetProfile": "backend"}]
     submits = _submits(sent)
     # Exactly one claimed submit, into the fresh chat of the owning agent, text verbatim.
     assert submits and all(addr == "new" and opened and agent == "work" for _, addr, _t, opened, agent in submits)
@@ -191,7 +210,10 @@ def test_wrong_agent_model_change_or_missing_api_submits_nothing(runs):
     assert never["result"] == "failed" and all(e[1] == "new" for e in _submits(never))
 
     assert runs["no_api"] == {"result": "unavailable", "log": []}
+    assert runs["no_route"] == {"result": "wrong-agent", "log": []}
+    assert runs["different_pick"]["result"] == "model-changed" and runs["different_pick"]["model"] == "saved-pick"
+    assert runs["old_submit"] == {"result": "unavailable", "log": []}
     assert runs["legacy_state"] == {"result": "unavailable", "log": []}
-    assert runs["newchat_throws"] == {"result": "failed", "log": [["newChat", "work"]]}
+    assert runs["newchat_throws"] == {"result": "failed", "log": [["newChat", {"profile": "work", "connectionId": "local", "mode": "remote", "targetProfile": "backend"}]]}
     assert runs["no_owner"] == {"result": "no-owner", "log": []}
     assert runs["empty"] == {"result": "empty", "log": []}

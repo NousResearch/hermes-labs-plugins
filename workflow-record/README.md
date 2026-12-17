@@ -52,7 +52,10 @@ The Desktop page does the same recording with a picker, a visible indicator and 
    message, to the model the chat uses (it names it), which then writes the replay skill.
    **Send to /learn** opens a fresh chat for the agent that saved the file. If the agent or
    model does not match, the plugin does not submit the line. If it cannot confirm that the
-   chat started, check the chat before trying again. **Not now** keeps the file and sends nothing.
+   chat started, check the chat before trying again. Only a receipt for that submission counts;
+   a busy chat is not confirmation. On older Desktop builds, use **Copy the /learn line** instead.
+   **Not now** keeps the file and sends nothing. If the recording backend cannot identify individual
+   recordings, update workflow-record on that agent before starting.
 
 The page talks to the plugin's own backend (`dashboard/plugin_api.py`, mounted under
 `/api/plugins/workflow-record/`). That backend runs inside the gateway and is imported only when

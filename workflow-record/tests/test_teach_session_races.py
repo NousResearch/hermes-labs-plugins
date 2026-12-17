@@ -160,6 +160,8 @@ const ctx = { rest: (path, opts) => { calls.push([path, opts]); return Promise.r
 await teachRequest(ctx, '/save', shown, { slug: 's', recording: 'forged', redact: [1] })
 await teachRequest(ctx, '/discard', { ...shown, id: 'r2' })
 console.log(JSON.stringify({
+  legacy: isNewerStatus(null, { state: 'idle' }),
+  missingId: isNewerStatus(null, { instance: 'B', rev: 2, state: 'recording' }),
   olderPoll: isNewerStatus(shown, { ...shown, rev: 5, state: 'recording' }),
   sameRev: isNewerStatus(shown, { ...shown }),
   newer: isNewerStatus(shown, { ...shown, rev: 9, state: 'idle' }),
@@ -180,6 +182,7 @@ def test_desktop_drops_out_of_order_status_and_names_the_shown_recording(tmp_pat
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     # A poll answered before a Stop/Save must not flip the page back to the older state.
+    assert out["legacy"] is False and out["missingId"] is False
     assert out["olderPoll"] is False and out["junk"] is False
     assert out["sameRev"] is True and out["newer"] is True and out["restarted"] is True
     # Every mutation carries the id of the recording on screen, and a caller cannot override it.

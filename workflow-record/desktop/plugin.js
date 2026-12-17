@@ -96,6 +96,7 @@ const en = {
   sendModelChanged:
     x => `The new chat runs ${x}, not the model named above, so nothing was sent. Check the model above, then press Send again.`,
   failed: x => `Something went wrong: ${x}`,
+  updateRecorder: 'Update workflow-record on this agent before starting a recording.',
   replaced: 'That recording was discarded or replaced in another window, so nothing was done to it. This page now shows the current one.',
   backendOff:
     'The workflow-record plugin is not enabled for this agent. Enable it in Capabilities → Plugins (its agent half), then reopen this page.'
@@ -172,6 +173,7 @@ const LOCALES = {
     sendModelChanged:
       x => `Der neue Chat nutzt ${x}, nicht das oben genannte Modell, daher wurde nichts gesendet. Prüfe das Modell oben und sende dann erneut.`,
     failed: x => `Etwas ist schiefgelaufen: ${x}`,
+    updateRecorder: 'Aktualisiere workflow-record auf diesem Agenten vor der Aufnahme.',
     replaced: 'Diese Aufzeichnung wurde in einem anderen Fenster verworfen oder ersetzt, daher wurde nichts damit gemacht. Diese Seite zeigt jetzt die aktuelle.',
     backendOff:
       'Das Plugin workflow-record ist für diesen Agenten nicht aktiviert. Aktiviere es unter Fähigkeiten → Plugins (Agententeil) und öffne diese Seite erneut.'
@@ -245,6 +247,7 @@ const LOCALES = {
     sendModelChanged:
       x => `El chat nuevo usa ${x}, no el modelo indicado arriba, así que no se envió nada. Revisa el modelo de arriba y vuelve a pulsar Enviar.`,
     failed: x => `Algo salió mal: ${x}`,
+    updateRecorder: 'Actualiza workflow-record en este agente antes de grabar.',
     replaced: 'Esa grabación se descartó o se reemplazó en otra ventana, así que no se hizo nada con ella. Esta página muestra ahora la actual.',
     backendOff:
       'El plugin workflow-record no está activado para este agente. Actívalo en Capacidades → Plugins (su parte de agente) y vuelve a abrir esta página.'
@@ -318,6 +321,7 @@ const LOCALES = {
     sendModelChanged:
       x => `La nouvelle conversation utilise ${x}, pas le modèle indiqué ci-dessus, donc rien n’a été envoyé. Vérifiez le modèle ci-dessus, puis renvoyez.`,
     failed: x => `Une erreur s'est produite : ${x}`,
+    updateRecorder: 'Mettez à jour workflow-record sur cet agent avant de commencer un enregistrement.',
     replaced: "Cet enregistrement a été abandonné ou remplacé dans une autre fenêtre, donc rien n'a été fait. Cette page affiche maintenant l'enregistrement actuel.",
     backendOff:
       "Le plugin workflow-record n'est pas activé pour cet agent. Activez-le dans Capacités → Plugins (sa partie agent), puis rouvrez cette page."
@@ -391,6 +395,7 @@ const LOCALES = {
     sendModelChanged:
       x => `新しいチャットは上に表示したモデルではなく ${x} を使っているため、何も送信していません。上のモデルを確認してから、もう一度送信してください。`,
     failed: x => `問題が発生しました: ${x}`,
+    updateRecorder: '録画を開始する前に、このエージェントの workflow-record を更新してください。',
     replaced: 'その記録は別のウィンドウで破棄または置き換えられたため、何も行われませんでした。このページには現在の記録が表示されています。',
     backendOff:
       'このエージェントでは workflow-record プラグインが有効になっていません。機能 → プラグイン(エージェント側)で有効にしてから、このページを開き直してください。'
@@ -462,6 +467,7 @@ const LOCALES = {
     sendModelChanged:
       x => `新对话使用的是 ${x}，不是上面写明的模型，因此没有发送任何内容。请确认上面的模型后再次发送。`,
     failed: x => `出了点问题:${x}`,
+    updateRecorder: '请先更新此智能体上的 workflow-record，再开始录制。',
     replaced: '该录制已在另一个窗口中被丢弃或替换,因此没有对它执行任何操作。此页面现在显示当前的录制。',
     backendOff: '此智能体未启用 workflow-record 插件。请在“能力 → 插件”中启用它(智能体部分),然后重新打开此页面。'
   },
@@ -532,6 +538,7 @@ const LOCALES = {
     sendModelChanged:
       x => `新對話使用的是 ${x}，不是上面寫明的模型，因此沒有傳送任何內容。請確認上面的模型後再次傳送。`,
     failed: x => `出了點問題:${x}`,
+    updateRecorder: '請先更新此代理程式上的 workflow-record，再開始錄製。',
     replaced: '該錄製已在另一個視窗中被捨棄或取代,因此沒有對它執行任何操作。此頁面現在顯示目前的錄製。',
     backendOff: '此代理程式未啟用 workflow-record 外掛。請在「功能 → 外掛」中啟用它(代理程式部分),然後重新開啟此頁面。'
   },
@@ -604,6 +611,7 @@ const LOCALES = {
     sendModelChanged:
       x => `Новый чат использует ${x}, а не модель, указанную выше, поэтому ничего не отправлено. Проверьте модель выше и отправьте снова.`,
     failed: x => `Что-то пошло не так: ${x}`,
+    updateRecorder: 'Перед записью обновите workflow-record у этого агента.',
     replaced: 'Эта запись была удалена или заменена в другом окне, поэтому с ней ничего не сделано. Теперь на странице показана текущая.',
     backendOff:
       'Плагин workflow-record не включён для этого агента. Включите его в «Возможности → Плагины» (часть агента) и откройте эту страницу снова.'
@@ -677,6 +685,7 @@ const LOCALES = {
     sendModelChanged:
       x => `تستخدم المحادثة الجديدة ${x} وليس النموذج المذكور أعلاه، لذلك لم يُرسل شيء. تحقّق من النموذج أعلاه ثم أرسل مرة أخرى.`,
     failed: x => `حدث خطأ: ${x}`,
+    updateRecorder: 'حدّث workflow-record على هذا الوكيل قبل بدء التسجيل.',
     replaced: 'تم تجاهل هذا التسجيل أو استبداله في نافذة أخرى، لذلك لم يُنفَّذ عليه شيء. تعرض هذه الصفحة الآن التسجيل الحالي.',
     backendOff:
       'المكوّن الإضافي workflow-record غير مفعّل لهذا الوكيل. فعّله من القدرات ← المكونات الإضافية (جزء الوكيل)، ثم أعد فتح هذه الصفحة.'
@@ -692,7 +701,8 @@ const ACTIVE = new Set(['starting', 'recording', 'stopping', 'preview'])
 // answer sent before a Stop can land after it and would flip the page back to "recording".
 // `rev` only grows within one backend `instance`; a new instance (backend restarted) always wins.
 export function isNewerStatus(prev, next) {
-  if (!next || typeof next !== 'object' || typeof next.state !== 'string') return false
+  if (!next || typeof next.instance !== 'string' || !next.instance || !Number.isSafeInteger(next.rev) || next.rev < 0) return false
+  if (next.state !== 'idle' && (!ACTIVE.has(next.state) || typeof next.id !== 'string' || !next.id)) return false
   if (!prev || prev.instance !== next.instance) return true
   return Number(next.rev) >= Number(prev.rev)
 }
@@ -779,9 +789,17 @@ function TabPicker({ t, ctx, onStarted }) {
 
   const start = () => {
     setBusy(true)
+    // A connection switch can leave a tab picker from a newer backend on screen.
     ctx
-      .rest('/start', { method: 'POST', body: { tab: chosen } })
-      .then(onStarted)
+      .rest('/status')
+      .then(status => {
+        if (!isNewerStatus(null, status)) {
+          host.notify({ kind: 'warning', message: t('updateRecorder') })
+          return
+        }
+        if (status.state !== 'idle' || status.instance !== $teach.get().instance) return onStarted(status)
+        return ctx.rest('/start', { method: 'POST', body: { tab: chosen } }).then(onStarted)
+      })
       .catch(refusal(ctx, t))
       .finally(() => setBusy(false))
   }
@@ -1056,85 +1074,46 @@ export function recordingOwner(h) {
 
 const sameOwner = (a, b) => Boolean(a && b && a.profile === b.profile && a.connectionId === b.connectionId)
 
-// Armed BEFORE the submit (a fast reply can raise and drop the turn flags inside the submit call):
-// latches once the focused chat, still `owner`'s, has a session it did not have when armed and is
-// seen working on a turn. A fresh draft reads the window-wide busy flag, so busy alone never counts.
-function watchAcceptance(h, owner) {
-  const s = h.state
-  const before = s.activeSessionId.get()
-  let seen = false
-  let wake = () => {}
-  const check = () => {
-    const id = s.activeSessionId.get()
-    if (!seen && id && id !== before && sameOwner(recordingOwner(h), owner) &&
-        (s.awaitingResponse.get() || s.busy.get())) {
-      seen = true
-      wake()
-    }
-  }
-  const unsubs = [s.awaitingResponse, s.busy, s.activeSessionId, s.focusedSessionOwner].map(a => a.listen(check))
-  const stop = () => unsubs.splice(0).forEach(u => u())
-  // Resolves whether acceptance was seen within `ms`.
-  const settle = (ms, timer) =>
-    new Promise(resolve => {
-      let cancel = () => {}
-      wake = () => {
-        cancel()
-        resolve(true)
-      }
-      if (seen) return resolve(true)
-      cancel = timer(() => resolve(seen), ms)
-    }).finally(stop)
-  return { settle, stop }
-}
-
-// Hands the saved /learn line to a chat, only ever from the user's click on Send, and only to the
-// agent that saved the recording (`owner`, stamped at save) on the model the user was shown
-// (`shownModel`). Opens a fresh chat for that agent, checks the chat on screen really is that
-// agent's and runs that model BEFORE submitting into its composer ('new' — never the hidden
-// "active" one behind the Teach page), then waits to see the chat take the turn. A submit that
-// returns true only means a visible composer got the text; it is not acceptance, so it is never
-// retried. Results: { result: 'sent', model } | 'unconfirmed' (submitted once, acceptance not
-// observed) | 'wrong-agent' | 'model-changed' (nothing submitted) | 'failed' (no composer took it)
-// | 'unavailable' (this Desktop lacks a needed API) | 'no-owner' | 'empty'.
+// Only the submission's own acceptance receipt proves it started. A busy chat may be unrelated.
 export async function sendLearnToChat(h, line, owner, shownModel, opts = {}) {
   const wait = opts.wait ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
-  const timer = opts.timer ?? ((fn, ms) => { const id = setTimeout(fn, ms); return () => clearTimeout(id) })
-  const acceptMs = opts.acceptMs ?? 15000
   if (typeof line !== 'string' || !line.trim()) return { result: 'empty' }
   const s = h?.state
-  const atoms = [s?.focusedSessionOwner, s?.model, s?.awaitingResponse, s?.busy, s?.activeSessionId]
-  if (typeof h?.newChat !== 'function' || typeof h?.composer?.submit !== 'function' ||
-      !atoms.every(a => typeof a?.get === 'function' && typeof a?.listen === 'function')) return { result: 'unavailable' }
+  if (typeof h?.newChat !== 'function' || typeof h?.composer?.submitConfirmed !== 'function' ||
+      ![s?.focusedSessionOwner, s?.model, s?.activeSessionId].every(a => typeof a?.get === 'function')) {
+    return { result: 'unavailable' }
+  }
   if (!owner?.profile) return { result: 'no-owner' }
   try {
-    await h.newChat(owner.profile)
+    let route = owner.profile
+    if (owner.connectionId) {
+      const routes = await h.profileRoutes(owner.connectionId)
+      route = routes.find(r => sameOwner(r, owner))
+      if (!route) return { result: 'wrong-agent' }
+    }
+    await h.newChat(route)
   } catch {
     return { result: 'failed' }
   }
-  const landed = recordingOwner(h)
-  if (!sameOwner(landed, owner)) return { result: 'wrong-agent', agent: landed?.profile || '' }
-  const model = String(s.model.get() || '')
-  if (!model || model !== shownModel) return { result: 'model-changed', model }
   const draft = s.activeSessionId.get()
   for (let i = 0; i < 20; i++) {
-    if (!sameOwner(recordingOwner(h), owner)) {
-      return { result: 'wrong-agent', agent: recordingOwner(h)?.profile || '' }
-    }
-    const current = String(s.model.get() || '')
-    if (current !== shownModel) return { result: 'model-changed', model: current }
+    const landed = recordingOwner(h)
+    if (!sameOwner(landed, owner)) return { result: 'wrong-agent', agent: landed?.profile || '' }
+    const model = String(s.model.get() || '')
+    if (!model || model !== shownModel) return { result: 'model-changed', model }
     if (s.activeSessionId.get() !== draft) return { result: 'failed' }
-    // Nothing between mount attempts is evidence that this particular submit was taken.
-    const accepted = watchAcceptance(h, owner)
     try {
-      if (h.composer.submit('new', line) === true) {
-        return (await accepted.settle(acceptMs, timer)) ? { result: 'sent', model } : { result: 'unconfirmed' }
+      const receipt = await h.composer.submitConfirmed('new', line, { ...owner, model })
+      if (receipt.status === 'accepted') return { result: 'sent', model }
+      if (receipt.status === 'mismatch') {
+        return receipt.reason === 'model' ? { result: 'model-changed', model: receipt.actual?.model } : { result: 'wrong-agent' }
       }
+      if (receipt.status !== 'unavailable') return { result: 'unconfirmed' }
+      if (receipt.reason !== 'no-composer') return { result: 'failed' }
     } catch {
       return { result: 'unconfirmed' }
-    } finally {
-      accepted.stop()
     }
+    // The only retryable result guarantees no composer was mounted to receive the line.
     await wait(150)
   }
   return { result: 'failed' }
@@ -1192,7 +1171,9 @@ function Saved({ t, ctx, saved, onDone }) {
       jsxs('div', {
         style: row,
         children: [
-          jsx(Button, { disabled: busy, onClick: teach, children: busy ? t('sending') : t('teach') }),
+          typeof host.composer?.submitConfirmed === 'function'
+            ? jsx(Button, { disabled: busy, onClick: teach, children: busy ? t('sending') : t('teach') })
+            : jsx('p', { className: 'text-sm', children: t('sendUnavailable') }),
           jsx(Button, { variant: 'secondary', onClick: copy, children: t('copy') }),
           jsx(Button, { variant: 'ghost', onClick: onDone, children: t('notNow') })
         ]
@@ -1219,6 +1200,7 @@ function TeachPage({ ctx }) {
   const saved = useValue($saved)
   const setSaved = value => $saved.set(value)
   const [backendOff, setBackendOff] = useState(false)
+  const [compatible, setCompatible] = useState(null)
 
   const refresh = useCallback(
     () =>
@@ -1226,6 +1208,7 @@ function TeachPage({ ctx }) {
         .rest('/status')
         .then(res => {
           setBackendOff(false)
+          setCompatible(isNewerStatus(null, res))
           applyStatus(res)
         })
         .catch(() => setBackendOff(true)),
@@ -1242,6 +1225,10 @@ function TeachPage({ ctx }) {
     body = jsx('p', { 'data-teach-state': 'backend-off', className: 'text-sm', style: card, children: t('backendOff') })
   } else if (saved) {
     body = jsx(Saved, { t, ctx, saved, onDone: () => setSaved(null) })
+  } else if (compatible === null) {
+    body = null
+  } else if (!compatible) {
+    body = jsx('p', { 'data-teach-state': 'update-required', style: card, children: t('updateRecorder') })
   } else if (status.state === 'starting' || status.state === 'recording' || status.state === 'stopping') {
     // Keyed by recording: a new recording never inherits the old one's pending buttons.
     body = jsx(Recording, { t, ctx, status, onChange: applyStatus }, status.id)
