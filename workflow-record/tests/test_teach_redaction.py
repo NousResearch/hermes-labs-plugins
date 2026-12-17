@@ -25,6 +25,7 @@ EVENTS = [
 
 def _session(home: Path, tab_title: str = "Bank - Ann Example") -> TeachSession:
     s = TeachSession()
+    s.id = "R1"
     s.state = "preview"
     s.tab = {"id": "T1", "title": tab_title, "url": "https://bank.example.test/home?user=ann"}
     s.started_at = "2026-12-16T00:00:00+00:00"
@@ -36,7 +37,7 @@ def _session(home: Path, tab_title: str = "Bank - Ann Example") -> TeachSession:
 def test_hiding_a_typed_value_scrubs_it_from_later_urls_selectors_and_labels(hermes_home):
     s = _session(hermes_home)
     index = next(st["index"] for st in s.status()["preview"]["steps"] if st["type"] == "input")
-    saved = s.save("bank", redact=[index])
+    saved = s.save("R1", "bank", redact=[index])
     text = Path(saved["path"]).read_text(encoding="utf-8")
     assert ACCOUNT not in text and "acct%2D77310" not in text
     doc = json.loads(text)
@@ -50,7 +51,7 @@ def test_preview_shows_every_saved_field_and_urls_names_can_be_hidden(hermes_hom
     assert preview["url"] == "https://bank.example.test/home?user=ann"
     assert preview["started_at"] and preview["name"] == "bank-ann-example"
     assert all("t" in st for st in preview["steps"])
-    saved = s.save(preview["name"], hide=["url", "name", "3.url", "1.selector", "1.text"])
+    saved = s.save("R1", preview["name"], hide=["url", "name", "3.url", "1.selector", "1.text"])
     path = Path(saved["path"])
     text = path.read_text(encoding="utf-8")
     for leaked in ("user=ann", "tok-9911", "ann-example", "/accounts/acct-77310\"]", "Open acct"):
@@ -73,7 +74,7 @@ def test_credentials_in_navigation_urls_never_reach_the_file(hermes_home):
     s = _session(hermes_home)
     s.preview = build_recording("https://shop.example.test/start?api_key=k-123", s.started_at, events)
     preview_text = json.dumps(s.status()["preview"])
-    text = Path(s.save("shop")["path"]).read_text(encoding="utf-8")
+    text = Path(s.save("R1", "shop")["path"]).read_text(encoding="utf-8")
     for leaked in ("hunter2-secret", "oauth-code-551", "at-77", "bobpass-1", "rt-42", "k-123"):
         assert leaked not in text and leaked not in preview_text, leaked
     # Ordinary parameters (and the user name) stay so the task can still be replayed.
@@ -85,7 +86,7 @@ def test_hidden_value_placeholder_does_not_carry_a_hidden_selector(hermes_home):
     s = _session(hermes_home)
     s.preview = build_recording("https://x.example.test/", s.started_at, [
         {"t": 1000.0, "type": "input", "selector": "form > input#ann-example-mail", "value": "ann@mail.test"}])
-    text = Path(s.save("x", redact=[0], hide=["0.selector"])["path"]).read_text(encoding="utf-8")
+    text = Path(s.save("R1", "x", redact=[0], hide=["0.selector"])["path"]).read_text(encoding="utf-8")
     assert "ann-example-mail" not in text and "ann@mail.test" not in text
 
 

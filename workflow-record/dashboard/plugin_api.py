@@ -4,12 +4,17 @@ Routes (all JSON):
 
 * ``GET  /tabs``    the connected browser's open tabs, or ``{"error": ...}`` when no browser answers
 * ``POST /start``   ``{"tab": "<id>"}`` attach the recorder to that one tab
-* ``GET  /status``  ``idle`` / ``recording`` (tab + live step count) / ``preview`` (every field the file will hold)
-* ``POST /stop``    stop recording; the masked recording is held in memory as a preview
-* ``POST /discard`` drop the recording or preview: nothing is written and nothing is sent
-* ``POST /save``    ``{"slug"?, "redact"?: [step index...], "hide"?: ["url" | "name" | "<i>.url|selector|text"...]}``
-  write it with those values hidden (and scrubbed from every other saved field); returns the path and the
-  ``/learn`` line the Desktop page offers to send
+* ``GET  /status``  ``{"id", "rev", "instance", "state", ...}``: ``idle`` / ``starting`` / ``recording`` (tab + live
+  step count) / ``stopping`` / ``preview`` (every field the file will hold). ``rev`` grows with every change
+  inside one backend ``instance``, so a client can drop a response older than one it already applied
+* ``POST /stop``    ``{"recording": id}`` stop recording; the masked recording is held in memory as a preview
+* ``POST /discard`` ``{"recording": id}`` drop the recording or preview: nothing is written and nothing is sent
+* ``POST /save``    ``{"recording": id, "slug"?, "redact"?: [step index...], "hide"?: ["url" | "name" |
+  "<i>.url|selector|text"...]}`` write it with those values hidden (and scrubbed from every other saved field);
+  returns the path and the ``/learn`` line the Desktop page offers to send
+
+``stop``/``discard``/``save`` act only on the recording they name (409 ``stale`` otherwise), so a window still
+showing an older recording never stops, drops or saves the one that replaced it.
 
 Imported by core as a standalone module, so the plugin's own modules are loaded from the
 package directory above this file.
@@ -48,7 +53,11 @@ class StartBody(BaseModel):
     tab: str = Field(min_length=1, max_length=200)
 
 
-class SaveBody(BaseModel):
+class RecordingBody(BaseModel):
+    recording: str = Field(default="", max_length=64)
+
+
+class SaveBody(RecordingBody):
     slug: str = Field(default="", max_length=80)
     redact: List[int] = Field(default_factory=list, max_length=10_000)
     hide: List[str] = Field(default_factory=list, max_length=30_000)
@@ -90,24 +99,27 @@ async def start(body: StartBody) -> Dict[str, Any]:
 
 
 @router.post("/stop")
-async def stop() -> Dict[str, Any]:
+async def stop(body: RecordingBody) -> Dict[str, Any]:
     _, session = _plugin()
     try:
-        return await asyncio.to_thread(session.SESSION.stop)
+        return await asyncio.to_thread(session.SESSION.stop, body.recording)
     except session.SessionError as exc:
         raise _refuse(exc) from exc
 
 
 @router.post("/discard")
-async def discard() -> Dict[str, Any]:
+async def discard(body: RecordingBody) -> Dict[str, Any]:
     _, session = _plugin()
-    return await asyncio.to_thread(session.SESSION.discard)
+    try:
+        return await asyncio.to_thread(session.SESSION.discard, body.recording)
+    except session.SessionError as exc:
+        raise _refuse(exc) from exc
 
 
 @router.post("/save")
 async def save(body: SaveBody) -> Dict[str, Any]:
     _, session = _plugin()
     try:
-        return await asyncio.to_thread(session.SESSION.save, body.slug, body.redact, body.hide)
+        return await asyncio.to_thread(session.SESSION.save, body.recording, body.slug, body.redact, body.hide)
     except session.SessionError as exc:
         raise _refuse(exc) from exc

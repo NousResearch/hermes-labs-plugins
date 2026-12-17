@@ -48,11 +48,11 @@ def api():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     _cdp, session = module._plugin()
-    session.SESSION.discard()
+    session.SESSION.discard(session.SESSION.status()["id"])
     app = FastAPI()
     app.include_router(module.router, prefix="/api/plugins/workflow-record")
     yield TestClient(app), session
-    session.SESSION.discard()
+    session.SESSION.discard(session.SESSION.status()["id"])
 
 
 def test_save_and_discard_refuse_without_a_recording(api, hermes_home):
@@ -60,7 +60,7 @@ def test_save_and_discard_refuse_without_a_recording(api, hermes_home):
     assert client.get("/api/plugins/workflow-record/status").json()["state"] == "idle"
     refused = client.post("/api/plugins/workflow-record/save", json={})
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "no_preview"
-    assert client.post("/api/plugins/workflow-record/discard").json()["state"] == "idle"
+    assert client.post("/api/plugins/workflow-record/discard", json={"recording": ""}).json()["state"] == "idle"
     assert not (hermes_home / "recordings").exists()
 
 
@@ -136,6 +136,7 @@ def test_only_the_chosen_tab_is_recorded_masked_and_discard_sends_nothing(api, t
     started = client.post(f"{base}/start", json={"tab": form["id"]})
     assert started.status_code == 200, started.text
     assert started.json()["state"] == "recording" and started.json()["tab"]["url"] == form["url"]
+    rid = started.json()["id"]
     assert client.post(f"{base}/start", json={"tab": form["id"]}).json()["detail"]["code"] == "busy"
 
     user = _driver_for(two_tabs, "form.html")
@@ -156,7 +157,7 @@ def test_only_the_chosen_tab_is_recorded_masked_and_discard_sends_nothing(api, t
     finally:
         other.close()
 
-    preview = client.post(f"{base}/stop").json()
+    preview = client.post(f"{base}/stop", json={"recording": rid}).json()
     assert preview["state"] == "preview"
     steps = preview["preview"]["steps"]
     dumped = json.dumps(preview)
@@ -168,16 +169,18 @@ def test_only_the_chosen_tab_is_recorded_masked_and_discard_sends_nothing(api, t
     assert pw["masked"] and pw["value"].startswith("{SECRET:")
 
     # Cancelling the preview writes nothing and leaves nothing to send.
-    assert client.post(f"{base}/discard").json()["state"] == "idle"
+    assert client.post(f"{base}/discard", json={"recording": rid}).json()["state"] == "idle"
     assert not (hermes_home / "recordings").exists() or not any((hermes_home / "recordings").iterdir())
-    assert client.post(f"{base}/save", json={}).status_code == 409
+    assert client.post(f"{base}/save", json={"recording": rid}).status_code == 409
 
 
 def test_values_hidden_in_the_preview_never_reach_the_saved_file(api, two_tabs, hermes_home):
     client, _ = api
     base = "/api/plugins/workflow-record"
     form = next(t for t in client.get(f"{base}/tabs").json()["tabs"] if t["url"].endswith("form.html"))
-    assert client.post(f"{base}/start", json={"tab": form["id"]}).status_code == 200
+    started = client.post(f"{base}/start", json={"tab": form["id"]})
+    assert started.status_code == 200
+    rid = started.json()["id"]
     user = _driver_for(two_tabs, "form.html")
     try:
         user.wait_for("!!window.__hermesRecorderInstalled")
@@ -186,10 +189,10 @@ def test_values_hidden_in_the_preview_never_reach_the_saved_file(api, two_tabs, 
         user.click("#go")
     finally:
         user.close()
-    steps = client.post(f"{base}/stop").json()["preview"]["steps"]
+    steps = client.post(f"{base}/stop", json={"recording": rid}).json()["preview"]["steps"]
     email = next(s for s in steps if s["type"] == "input")
 
-    saved = client.post(f"{base}/save", json={"slug": "signup", "redact": [email["index"]]}).json()
+    saved = client.post(f"{base}/save", json={"recording": rid, "slug": "signup", "redact": [email["index"]]}).json()
     path = Path(saved["path"])
     assert path.parent == hermes_home / "recordings"
     text = path.read_text(encoding="utf-8")

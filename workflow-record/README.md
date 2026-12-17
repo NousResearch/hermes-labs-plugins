@@ -55,6 +55,10 @@ The Desktop page does the same recording with a picker, a visible indicator and 
 The page talks to the plugin's own backend (`dashboard/plugin_api.py`, mounted under
 `/api/plugins/workflow-record/`). That backend runs inside the gateway and is imported only when
 the plugin is enabled for the agent (`plugins.enabled`). One recording runs at a time per gateway.
+Stop, Discard and Save act only on the recording the page shows: if another Desktop window has
+discarded it or started a new one meanwhile, the button does nothing to the newer recording, says
+so, and the page switches to what is current. Discard pressed while a recording is still starting
+or stopping wins: the late start or stop never brings it back.
 
 ## Record
 

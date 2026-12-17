@@ -90,6 +90,7 @@ const en = {
     'No chat took the /learn line, so nothing was sent. The recording is still saved: copy the line and paste it into a chat.',
   sent: 'Sent to /learn in your chat',
   failed: x => `Something went wrong: ${x}`,
+  replaced: 'That recording was discarded or replaced in another window, so nothing was done to it. This page now shows the current one.',
   backendOff:
     'The workflow-record plugin is not enabled for this agent. Enable it in Capabilities → Plugins (its agent half), then reopen this page.'
 }
@@ -159,6 +160,7 @@ const LOCALES = {
       'Kein Chat hat die /learn-Zeile angenommen, daher wurde nichts gesendet. Die Aufzeichnung bleibt gespeichert: Kopiere die Zeile und füge sie in einen Chat ein.',
     sent: 'An /learn in deinem Chat gesendet',
     failed: x => `Etwas ist schiefgelaufen: ${x}`,
+    replaced: 'Diese Aufzeichnung wurde in einem anderen Fenster verworfen oder ersetzt, daher wurde nichts damit gemacht. Diese Seite zeigt jetzt die aktuelle.',
     backendOff:
       'Das Plugin workflow-record ist für diesen Agenten nicht aktiviert. Aktiviere es unter Fähigkeiten → Plugins (Agententeil) und öffne diese Seite erneut.'
   },
@@ -225,6 +227,7 @@ const LOCALES = {
       'Ningún chat aceptó la línea /learn, así que no se envió nada. La grabación sigue guardada: copia la línea y pégala en un chat.',
     sent: 'Enviada a /learn en tu chat',
     failed: x => `Algo salió mal: ${x}`,
+    replaced: 'Esa grabación se descartó o se reemplazó en otra ventana, así que no se hizo nada con ella. Esta página muestra ahora la actual.',
     backendOff:
       'El plugin workflow-record no está activado para este agente. Actívalo en Capacidades → Plugins (su parte de agente) y vuelve a abrir esta página.'
   },
@@ -291,6 +294,7 @@ const LOCALES = {
       'Aucune conversation n\'a reçu la ligne /learn, donc rien n\'a été envoyé. L\'enregistrement reste sauvegardé : copiez la ligne et collez-la dans une conversation.',
     sent: 'Envoyé à /learn dans votre conversation',
     failed: x => `Une erreur s'est produite : ${x}`,
+    replaced: "Cet enregistrement a été abandonné ou remplacé dans une autre fenêtre, donc rien n'a été fait. Cette page affiche maintenant l'enregistrement actuel.",
     backendOff:
       "Le plugin workflow-record n'est pas activé pour cet agent. Activez-le dans Capacités → Plugins (sa partie agent), puis rouvrez cette page."
   },
@@ -357,6 +361,7 @@ const LOCALES = {
       '/learn の行を受け取ったチャットがないため、何も送信されていません。記録は保存されたままです。行をコピーしてチャットに貼り付けてください。',
     sent: 'チャットの /learn に送信しました',
     failed: x => `問題が発生しました: ${x}`,
+    replaced: 'その記録は別のウィンドウで破棄または置き換えられたため、何も行われませんでした。このページには現在の記録が表示されています。',
     backendOff:
       'このエージェントでは workflow-record プラグインが有効になっていません。機能 → プラグイン(エージェント側)で有効にしてから、このページを開き直してください。'
   },
@@ -421,6 +426,7 @@ const LOCALES = {
       '没有对话接收这条 /learn 行,因此没有发送任何内容。录制仍已保存:请复制这一行并粘贴到对话中。',
     sent: '已发送到你对话中的 /learn',
     failed: x => `出了点问题:${x}`,
+    replaced: '该录制已在另一个窗口中被丢弃或替换,因此没有对它执行任何操作。此页面现在显示当前的录制。',
     backendOff: '此智能体未启用 workflow-record 插件。请在“能力 → 插件”中启用它(智能体部分),然后重新打开此页面。'
   },
   'zh-hant': {
@@ -484,6 +490,7 @@ const LOCALES = {
       '沒有對話接收這條 /learn 行,因此沒有傳送任何內容。錄製仍已儲存:請複製這一行並貼到對話中。',
     sent: '已傳送到你對話中的 /learn',
     failed: x => `出了點問題:${x}`,
+    replaced: '該錄製已在另一個視窗中被捨棄或取代,因此沒有對它執行任何操作。此頁面現在顯示目前的錄製。',
     backendOff: '此代理程式未啟用 workflow-record 外掛。請在「功能 → 外掛」中啟用它(代理程式部分),然後重新開啟此頁面。'
   },
   ru: {
@@ -549,6 +556,7 @@ const LOCALES = {
       'Ни один чат не принял строку /learn, поэтому ничего не отправлено. Запись сохранена: скопируйте строку и вставьте её в чат.',
     sent: 'Отправлено в /learn в вашем чате',
     failed: x => `Что-то пошло не так: ${x}`,
+    replaced: 'Эта запись была удалена или заменена в другом окне, поэтому с ней ничего не сделано. Теперь на странице показана текущая.',
     backendOff:
       'Плагин workflow-record не включён для этого агента. Включите его в «Возможности → Плагины» (часть агента) и откройте эту страницу снова.'
   },
@@ -615,13 +623,41 @@ const LOCALES = {
       'لم تستلم أي محادثة سطر ‎/learn، لذلك لم يُرسل شيء. ما زال التسجيل محفوظًا: انسخ السطر والصقه في محادثة.',
     sent: 'أُرسل إلى ‎/learn في محادثتك',
     failed: x => `حدث خطأ: ${x}`,
+    replaced: 'تم تجاهل هذا التسجيل أو استبداله في نافذة أخرى، لذلك لم يُنفَّذ عليه شيء. تعرض هذه الصفحة الآن التسجيل الحالي.',
     backendOff:
       'المكوّن الإضافي workflow-record غير مفعّل لهذا الوكيل. فعّله من القدرات ← المكونات الإضافية (جزء الوكيل)، ثم أعد فتح هذه الصفحة.'
   }
 }
 
 // One shared view of the backend session for the page and the titlebar chip.
-const $teach = atom({ state: 'idle', tab: {}, events: 0, error: '' })
+const $teach = atom({ id: '', rev: 0, instance: '', state: 'idle', tab: {}, events: 0, error: '' })
+// States in which a recording exists (and the indicator stays up).
+const ACTIVE = new Set(['starting', 'recording', 'stopping', 'preview'])
+
+// Whether a backend status may replace the one on screen. Polls and actions race: a /status
+// answer sent before a Stop can land after it and would flip the page back to "recording".
+// `rev` only grows within one backend `instance`; a new instance (backend restarted) always wins.
+export function isNewerStatus(prev, next) {
+  if (!next || typeof next !== 'object' || typeof next.state !== 'string') return false
+  if (!prev || prev.instance !== next.instance) return true
+  return Number(next.rev) >= Number(prev.rev)
+}
+
+const applyStatus = res => {
+  if (isNewerStatus($teach.get(), res)) $teach.set(res)
+  return res
+}
+
+// Stop / discard / save act on exactly the recording this window shows: the backend refuses
+// (409 stale) when another window or a discard has replaced it since.
+export function teachRequest(ctx, path, status, extra = {}) {
+  return ctx.rest(path, { method: 'POST', body: { ...extra, recording: status?.id || '' } })
+}
+
+const isStale = err => {
+  const detail = err && typeof err === 'object' ? err.detail : null
+  return !!detail && typeof detail === 'object' && (detail.code === 'stale' || detail.code === 'discarded')
+}
 // The just-saved recording stays offered after the page unmounts (a failed handoff comes back to it).
 const $saved = atom(null)
 
@@ -649,6 +685,19 @@ const recordingDot = {
   height: 9,
   borderRadius: '50%',
   background: 'var(--dt-destructive, currentColor)'
+}
+
+// A refused action brings the page back in line with the backend instead of leaving the old view up.
+const refusal = (ctx, t) => err => {
+  if (isStale(err)) {
+    host.notify({ kind: 'warning', message: t('replaced') })
+  } else {
+    host.notifyError(err, t('failed', errorText(err)))
+  }
+  return ctx
+    .rest('/status')
+    .then(applyStatus)
+    .catch(() => {})
 }
 
 function TabPicker({ t, ctx, onStarted }) {
@@ -679,7 +728,7 @@ function TabPicker({ t, ctx, onStarted }) {
     ctx
       .rest('/start', { method: 'POST', body: { tab: chosen } })
       .then(onStarted)
-      .catch(err => host.notifyError(err, t('failed', errorText(err))))
+      .catch(refusal(ctx, t))
       .finally(() => setBusy(false))
   }
 
@@ -757,20 +806,38 @@ function TabPicker({ t, ctx, onStarted }) {
 }
 
 function Recording({ t, ctx, status, onChange }) {
-  const [busy, setBusy] = useState(false)
+  const [pending, setBusy] = useState(false)
+  // While another window stops this recording, its buttons wait for the preview.
+  const busy = pending || status.state !== 'recording'
   const act = (path, after) => {
     setBusy(true)
-    ctx
-      .rest(path, { method: 'POST' })
+    teachRequest(ctx, path, status)
       .then(res => {
         onChange(res)
         after?.()
       })
-      .catch(err => host.notifyError(err, t('failed', errorText(err))))
+      .catch(refusal(ctx, t))
       .finally(() => setBusy(false))
   }
+  if (status.state === 'starting') {
+    return jsxs('div', {
+      'data-teach-state': 'starting',
+      style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
+      children: [
+        jsx('div', { className: 'font-medium', children: t('starting') }),
+        jsx('div', {
+          children: jsx(Button, {
+            variant: 'ghost',
+            disabled: pending,
+            onClick: () => act('/discard', () => host.notify({ kind: 'info', message: t('discarded') })),
+            children: t('discard')
+          })
+        })
+      ]
+    })
+  }
   return jsxs('div', {
-    'data-teach-state': 'recording',
+    'data-teach-state': status.state,
     style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
     children: [
       jsxs('div', {
@@ -793,7 +860,7 @@ function Recording({ t, ctx, status, onChange }) {
           jsx(Button, { disabled: busy, onClick: () => act('/stop'), children: t('stop') }),
           jsx(Button, {
             variant: 'ghost',
-            disabled: busy,
+            disabled: pending,
             onClick: () => act('/discard', () => host.notify({ kind: 'info', message: t('discarded') })),
             children: t('discard')
           })
@@ -842,13 +909,12 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
     })
   const discard = () => {
     setBusy(true)
-    ctx
-      .rest('/discard', { method: 'POST' })
+    teachRequest(ctx, '/discard', status)
       .then(res => {
         onChange(res)
         host.notify({ kind: 'info', message: t('discarded') })
       })
-      .catch(err => host.notifyError(err, t('failed', errorText(err))))
+      .catch(refusal(ctx, t))
       .finally(() => setBusy(false))
   }
   const save = () => {
@@ -856,10 +922,9 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
     const keys = [...hide]
     const redact = keys.filter(k => k.endsWith('.value')).map(k => Number(k.split('.')[0]))
     const rest = keys.filter(k => !k.endsWith('.value'))
-    ctx
-      .rest('/save', { method: 'POST', body: { slug: preview.name || 'recording', redact, hide: rest } })
+    teachRequest(ctx, '/save', status, { slug: preview.name || 'recording', redact, hide: rest })
       .then(onSaved)
-      .catch(err => host.notifyError(err, t('failed', errorText(err))))
+      .catch(refusal(ctx, t))
       .finally(() => setBusy(false))
   }
   const field = (key, label, value, attr, masked = false) =>
@@ -1019,7 +1084,7 @@ function TeachPage({ ctx }) {
         .rest('/status')
         .then(res => {
           setBackendOff(false)
-          $teach.set(res)
+          applyStatus(res)
         })
         .catch(() => setBackendOff(true)),
     [ctx]
@@ -1035,21 +1100,24 @@ function TeachPage({ ctx }) {
     body = jsx('p', { 'data-teach-state': 'backend-off', className: 'text-sm', style: card, children: t('backendOff') })
   } else if (saved) {
     body = jsx(Saved, { t, ctx, saved, onDone: () => setSaved(null) })
-  } else if (status.state === 'recording') {
-    body = jsx(Recording, { t, ctx, status, onChange: res => $teach.set(res) })
+  } else if (status.state === 'starting' || status.state === 'recording' || status.state === 'stopping') {
+    // Keyed by recording: a new recording never inherits the old one's pending buttons.
+    body = jsx(Recording, { t, ctx, status, onChange: applyStatus }, status.id)
   } else if (status.state === 'preview') {
+    // Keyed by recording: Hide ticks name step indexes of THIS recording and must not carry
+    // over to another one that replaced it (they would hide the wrong fields, or none).
     body = jsx(Preview, {
       t,
       ctx,
       status,
-      onChange: res => $teach.set(res),
+      onChange: applyStatus,
       onSaved: res => {
         setSaved(res)
         void refresh()
       }
-    })
+    }, status.id)
   } else {
-    body = jsx(TabPicker, { t, ctx, onStarted: res => $teach.set(res) })
+    body = jsx(TabPicker, { t, ctx, onStarted: applyStatus })
   }
 
   return jsx('div', {
@@ -1089,10 +1157,18 @@ export default {
     // While a tab is being recorded, an indicator stays up outside the Teach page so the
     // recording never runs out of sight: under every chat composer (both shells) and in the
     // classic titlebar. It names the tab and opens the Teach page.
+    // Keyed by recording id and tab title: when one recording replaces another (a discard and a new
+    // start between two polls), the indicator is rebuilt so it never names the old tab.
     let disposeChip = null
+    let chipKey = ''
     const syncChip = value => {
-      const recording = value.state === 'recording'
-      if (recording && !disposeChip) {
+      const recording = value.state === 'starting' || value.state === 'recording' || value.state === 'stopping'
+      const key = recording ? `${value.id || ''}\n${value.tab?.title || ''}` : ''
+      if (key === chipKey) return
+      disposeChip?.()
+      disposeChip = null
+      chipKey = key
+      if (recording) {
         const label = `${t('recordingLabel')}: ${value.tab?.title || t('untitled')}`
         disposeChip = ctx.registerMany([
           {
@@ -1112,25 +1188,22 @@ export default {
             }
           }
         ])
-      } else if (!recording && disposeChip) {
-        disposeChip()
-        disposeChip = null
       }
     }
     ctx.onDispose($teach.subscribe(syncChip))
     ctx.onDispose(() => disposeChip?.())
 
-    // Keep the indicator honest when the Teach page is closed: poll only while recording.
+    // Keep the indicator honest when the Teach page is closed: poll only while a recording exists.
     ctx.setInterval(() => {
-      if ($teach.get().state !== 'recording') return
+      if (!ACTIVE.has($teach.get().state)) return
       ctx
         .rest('/status')
-        .then(res => $teach.set(res))
+        .then(applyStatus)
         .catch(() => {})
     }, POLL_MS)
     ctx
       .rest('/status')
-      .then(res => $teach.set(res))
+      .then(applyStatus)
       .catch(() => {})
   }
 }

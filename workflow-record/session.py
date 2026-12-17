@@ -2,8 +2,10 @@
 
 The Desktop half drives this through ``dashboard/plugin_api.py``. The states are::
 
-    idle --start(tab)--> recording --stop--> preview --save--> idle (file written)
-                                                  \\--discard--> idle (nothing written)
+    idle --start(tab)--> starting --> recording --stop--> stopping --> preview --save--> idle (file written)
+            any of starting/recording/stopping/preview --discard--> idle (nothing written)
+
+Each recording has an ``id``; every request that changes it must name that ``id``.
 
 Nothing leaves the process while recording or previewing: the preview lives in memory, and
 only ``save`` writes the recording file. Sending it to a model is a separate, later step the
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import secrets
 import threading
 import time
 from datetime import datetime, timezone
@@ -127,13 +130,26 @@ def redact_recording(recording: Dict[str, Any], indices: Iterable[int] = (),
 
 
 class TeachSession:
-    """The recorder state machine behind the Desktop Teach page (thread-safe)."""
+    """The recorder state machine behind the Desktop Teach page (thread-safe).
+
+    Every recording gets a fresh ``id`` and every transition bumps ``rev``. ``start`` and ``stop``
+    wait for the browser with the lock released, so each re-checks on wake that its recording is
+    still the current one: a ``discard`` (or a discard plus a new ``start``) landing in that wait
+    wins, and the late step undoes only its own recorder instead of reviving or overwriting the
+    newer state. ``stop``/``discard``/``save`` must name the recording they act on, so a window
+    still showing an older recording cannot stop, drop or save the one that replaced it.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        #: Per-process token: a client that sees it change knows ``rev`` restarted from zero.
+        self.instance = secrets.token_hex(8)
+        self.rev = 0
         self._reset()
 
     def _reset(self) -> None:
+        self.rev += 1
+        self.id = ""
         self.state = "idle"
         self.tab: Dict[str, str] = {}
         self.started_at = ""
@@ -145,18 +161,33 @@ class TeachSession:
         self._live: Dict[str, Any] = {}
         self._target_dir: Optional[Path] = None
 
+    def _set_state(self, state: str) -> None:
+        self.state = state
+        self.rev += 1
+
+    def _claim(self, recording: str, states: Tuple[str, ...], code: str, message: str) -> None:
+        """Refuse unless ``recording`` names the current recording and it is in one of ``states``."""
+        if self.id and recording != self.id:
+            raise SessionError("stale", "that recording was replaced; the Teach page shows the current one")
+        if self.state not in states:
+            raise SessionError(code, message)
+
     def status(self) -> Dict[str, Any]:
         with self._lock:
-            out: Dict[str, Any] = {"state": self.state, "tab": dict(self.tab), "started_at": self.started_at,
-                                   "events": len(self.events), "error": self.error}
-            if self.state == "recording" and self._thread is not None and not self._thread.is_alive():
-                out["error"] = self.error or "the recorder stopped (the tab or browser closed)"
-            if self.preview is not None:
-                # Everything the saved file holds, plus the file name the save will use.
-                out["preview"] = {**{k: v for k, v in self.preview.items() if k != "steps"},
-                                  "name": safe_slug(self.tab.get("title", "")),
-                                  "steps": preview_steps(self.preview)}
-            return out
+            return self._status_locked()
+
+    def _status_locked(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"id": self.id, "rev": self.rev, "instance": self.instance,
+                               "state": self.state, "tab": dict(self.tab), "started_at": self.started_at,
+                               "events": len(self.events), "error": self.error}
+        if self.state == "recording" and self._thread is not None and not self._thread.is_alive():
+            out["error"] = self.error or "the recorder stopped (the tab or browser closed)"
+        if self.preview is not None:
+            # Everything the saved file holds, plus the file name the save will use.
+            out["preview"] = {**{k: v for k, v in self.preview.items() if k != "steps"},
+                              "name": safe_slug(self.tab.get("title", "")),
+                              "steps": preview_steps(self.preview)}
+        return out
 
     def start(self, ws_url: str, target_id: str, record: Any, timeout: float = 20.0) -> Dict[str, Any]:
         """Attach ``record`` (``cdp.record_over_cdp``) to ``target_id`` and wait until it is live."""
@@ -164,7 +195,8 @@ class TeachSession:
             if self.state != "idle":
                 raise SessionError("busy", f"a recording is already {self.state}; stop or discard it first")
             self._reset()
-            self.state = "starting"
+            mine = self.id = secrets.token_hex(8)
+            self._set_state("starting")
             # Resolved now, inside the request that started it: the profile that asked owns the file.
             self._target_dir = recordings_dir()
             self.started_at = datetime.now(timezone.utc).isoformat()
@@ -178,66 +210,76 @@ class TeachSession:
                 except BaseException as exc:  # noqa: BLE001 - reported through status()
                     errors.append(exc)
                     with self._lock:
-                        self.error = str(exc) or exc.__class__.__name__
+                        if self.id == mine:  # never blame a later recording for this one's end
+                            self.error = str(exc) or exc.__class__.__name__
+                            self.rev += 1
 
             self._thread = threading.Thread(target=runner, name="workflow-record-teach", daemon=True)
             self._thread.start()
         deadline = time.monotonic() + timeout
-        while not (live["ready"] or errors) and time.monotonic() < deadline:
+        while not (live["ready"] or errors or stop.is_set()) and time.monotonic() < deadline:
             time.sleep(0.05)
         with self._lock:
+            if self.id != mine or self.state != "starting":
+                stop.set()  # discarded while attaching: end this recorder, leave the newer state alone
+                raise SessionError("discarded", "the recording was discarded while it was starting")
             if not live["ready"]:
                 reason = str(errors[0]) if errors else "timed out attaching to the tab"
-                self._stop.set()
+                stop.set()
                 self._reset()
                 raise SessionError("attach_failed", reason)
-            self.state = "recording"
             self.tab = {"id": target_id, "title": str(live.get("title") or ""), "url": str(live.get("url") or "")}
+            self._set_state("recording")
         return self.status()
 
-    def stop(self) -> Dict[str, Any]:
-        """Stop recording and hold the normalized (masked) recording as an in-memory preview."""
+    def stop(self, recording: str) -> Dict[str, Any]:
+        """Stop recording ``recording`` and hold the normalized (masked) recording as an in-memory preview."""
         with self._lock:
-            if self.state != "recording":
-                raise SessionError("not_recording", "nothing is being recorded")
-            thread = self._thread
+            self._claim(recording, ("recording",), "not_recording", "nothing is being recorded")
+            self._set_state("stopping")
+            thread, events, url, started_at = self._thread, self.events, self.tab.get("url", ""), self.started_at
             self._stop.set()
         if thread is not None:
             thread.join(timeout=5)
+        preview = build_recording(url, started_at, list(events))
         with self._lock:
-            self.preview = build_recording(self.tab.get("url", ""), self.started_at, list(self.events))
-            self.state = "preview"
+            if self.id != recording or self.state != "stopping":
+                raise SessionError("discarded", "the recording was discarded while it was stopping")
+            self.preview = preview
+            self._set_state("preview")
         return self.status()
 
-    def discard(self) -> Dict[str, Any]:
-        """Drop whatever is held (a running recorder or a preview). Writes and sends nothing."""
+    def discard(self, recording: str) -> Dict[str, Any]:
+        """Drop ``recording`` (starting, recording, stopping or previewed). Writes and sends nothing."""
         with self._lock:
-            thread = self._thread
-            self._stop.set()
+            if not self.id:
+                return self._status_locked()  # nothing held: already what discard asks for
+            self._claim(recording, ("starting", "recording", "stopping", "preview"), "busy", "")
+            thread, stop = self._thread, self._stop
+            stop.set()
+            self._reset()  # a new id/rev at once: a start or stop waking up later sees it lost
         if thread is not None:
             thread.join(timeout=5)
-        with self._lock:
-            self._reset()
         return self.status()
 
-    def save(self, slug: str = "", redact: Iterable[int] = (), hide: Iterable[str] = ()) -> Dict[str, Any]:
-        """Write the previewed recording with ``redact``/``hide`` applied (``redact_recording``;
+    def save(self, recording: str, slug: str = "", redact: Iterable[int] = (),
+             hide: Iterable[str] = ()) -> Dict[str, Any]:
+        """Write previewed ``recording`` with ``redact``/``hide`` applied (``redact_recording``;
         ``hide`` may also name ``"name"``: the file is then called ``recording-<time>``) and
         return its path + /learn line."""
         hide = list(hide)
         with self._lock:
-            if self.state != "preview" or self.preview is None:
-                raise SessionError("no_preview", "stop a recording before saving it")
-            if not self.preview.get("steps"):
+            self._claim(recording, ("preview",), "no_preview", "stop a recording before saving it")
+            if not self.preview or not self.preview.get("steps"):
                 raise SessionError("empty", "the recording has no steps; nothing to save")
-            recording, hidden = redact_recording(self.preview, redact, [k for k in hide if k != "name"])
+            recording_doc, hidden = redact_recording(self.preview, redact, [k for k in hide if k != "name"])
             stem = safe_slug(slug)
             # The file name lands in the /learn line too, so a hidden text never names the file.
             if "name" in hide or any(safe_slug(text) in stem for text in hidden if len(text) >= MIN_SCRUB_LEN):
                 stem = "recording"
-            path = save_recording(recording, stem, self._target_dir)
+            path = save_recording(recording_doc, stem, self._target_dir)
             self._reset()
-        return {"path": str(path), "steps": len(recording["steps"]), "learn": learn_line(path)}
+        return {"path": str(path), "steps": len(recording_doc["steps"]), "learn": learn_line(path)}
 
 
 SESSION = TeachSession()
