@@ -711,7 +711,8 @@ const LOCALES = {
 }
 
 // One shared view of the backend session for the page and the titlebar chip.
-const $teach = atom({ id: '', rev: 0, instance: '', state: 'idle', tab: {}, events: 0, error: '' })
+const BLANK = { id: '', rev: 0, instance: '', state: 'idle', tab: {}, events: 0, error: '' }
+const $teach = atom(BLANK)
 // States in which a recording exists (and the indicator stays up).
 const ACTIVE = new Set(['starting', 'recording', 'stopping', 'preview'])
 
@@ -733,13 +734,28 @@ const applyStatus = res => {
 // ctx.rest follows the focused chat's agent, so a profile or connection switch sends the next request
 // to another profile (on a shared backend, the same process). A status asked for before the switch
 // describes the old profile's view and is dropped; the backend refuses the other profile anyway.
+// Every answer, and every follow-up request, is checked against the generation it was asked in.
+// A switch also drops what the page retained for the old agent at once (its recording, tab list and
+// saved card), before the new agent's status arrives.
 let routeGen = 0
+const $route = atom(0)
 export const routeGeneration = () => routeGen
 export function noteRouteChange() {
   routeGen += 1
+  $teach.set(BLANK)
+  $route.set(routeGen)
   return routeGen
 }
 const applyIfCurrent = gen => res => (gen === routeGen ? applyStatus(res) : res)
+
+// The (connection, profile) ctx.rest rides right now: the focused owner, else the window's ambient
+// agent. A change in it is a route change; a recomputed but equal owner is not.
+export function routeKey(h) {
+  const s = h?.state
+  const read = a => (typeof a?.get === 'function' ? a.get() : null)
+  const owner = read(s?.focusedSessionOwner)
+  return [owner?.connectionId ?? '', owner?.profile ?? '', read(s?.profile) ?? '', read(s?.connectionId) ?? ''].join('\n')
+}
 const refreshStatus = ctx => {
   const gen = routeGen
   return ctx
@@ -792,7 +808,9 @@ const recordingDot = {
 }
 
 // A refused action brings the page back in line with the backend instead of leaving the old view up.
-const refusal = (ctx, t) => err => {
+const refusal = (ctx, t, gen = routeGen) => err => {
+  // Refused for an agent that is no longer in front: say nothing about it, re-read the current one.
+  if (gen !== routeGen) return refreshStatus(ctx)
   if (isStale(err)) {
     host.notify({ kind: 'warning', message: t('replaced') })
   } else if (isOtherProfile(err)) {
@@ -803,7 +821,7 @@ const refusal = (ctx, t) => err => {
   return refreshStatus(ctx)
 }
 
-function TabPicker({ t, ctx, onStarted }) {
+function TabPicker({ t, ctx, onStarted, gen: shownGen }) {
   const [tabs, setTabs] = useState(null)
   const [error, setError] = useState('')
   const [chosen, setChosen] = useState('')
@@ -811,14 +829,17 @@ function TabPicker({ t, ctx, onStarted }) {
 
   const load = useCallback(() => {
     setTabs(null)
+    const gen = routeGen
     ctx
       .rest('/tabs')
       .then(res => {
+        if (gen !== routeGen) return
         setTabs(res.tabs || [])
         setError(res.error || '')
         setChosen(prev => ((res.tabs || []).some(tab => tab.id === prev) ? prev : ''))
       })
       .catch(err => {
+        if (gen !== routeGen) return
         setTabs([])
         setError(errorText(err) || 'unavailable')
       })
@@ -827,19 +848,24 @@ function TabPicker({ t, ctx, onStarted }) {
   useEffect(load, [load])
 
   const start = () => {
+    // The picker, its tab and the preflight all belong to one route generation: a switch at any
+    // point before /start leaves without starting anything (the tab id is the old agent's pick).
+    const gen = routeGen
+    if (gen !== shownGen) return
     setBusy(true)
     // A connection switch can leave a tab picker from a newer backend on screen.
     ctx
       .rest('/status')
       .then(status => {
+        if (gen !== routeGen) return
         if (!isNewerStatus(null, status)) {
           host.notify({ kind: 'warning', message: t('updateRecorder') })
           return
         }
         if (status.state !== 'idle' || status.instance !== $teach.get().instance) return onStarted(status)
-        return ctx.rest('/start', { method: 'POST', body: { tab: chosen } }).then(onStarted)
+        return ctx.rest('/start', { method: 'POST', body: { tab: chosen } }).then(applyIfCurrent(gen))
       })
-      .catch(refusal(ctx, t))
+      .catch(refusal(ctx, t, gen))
       .finally(() => setBusy(false))
   }
 
@@ -921,13 +947,16 @@ function Recording({ t, ctx, status, onChange }) {
   // While another window stops this recording, its buttons wait for the preview.
   const busy = pending || status.state !== 'recording'
   const act = (path, after) => {
+    const gen = routeGen
     setBusy(true)
     teachRequest(ctx, path, status)
       .then(res => {
+        // An answer for an agent that is no longer in front never paints this one's page.
+        if (gen !== routeGen) return
         onChange(res)
         after?.()
       })
-      .catch(refusal(ctx, t))
+      .catch(refusal(ctx, t, gen))
       .finally(() => setBusy(false))
   }
   if (status.state === 'starting') {
@@ -1019,13 +1048,15 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
       return next
     })
   const discard = () => {
+    const gen = routeGen
     setBusy(true)
     teachRequest(ctx, '/discard', status)
       .then(res => {
+        if (gen !== routeGen) return
         onChange(res)
         host.notify({ kind: 'info', message: t('discarded') })
       })
-      .catch(refusal(ctx, t))
+      .catch(refusal(ctx, t, gen))
       .finally(() => setBusy(false))
   }
   const save = () => {
@@ -1033,11 +1064,14 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
     const keys = [...hide]
     const redact = keys.filter(k => k.endsWith('.value')).map(k => Number(k.split('.')[0]))
     const rest = keys.filter(k => !k.endsWith('.value'))
-    // Capture the agent the save rides and keep the recording generation on the request.
+    // Capture the agent the save rides (its Desktop identity: a backend may know it by another
+    // name) and the route generation. The saved card is only ever shown, copied or sent while that
+    // same agent is in front; a switch before the answer leaves it waiting for that agent.
+    const gen = routeGen
     const focused = recordingOwner(host)
     teachRequest(ctx, '/save', status, { slug: preview.name || 'recording', redact, hide: rest })
-      .then(res => onSaved({ ...res, owner: savedOwner(focused, res) }))
-      .catch(refusal(ctx, t))
+      .then(res => onSaved({ ...res, owner: savedOwner(focused, res), shownFor: focused, gen }))
+      .catch(refusal(ctx, t, gen))
       .finally(() => setBusy(false))
   }
   const field = (key, label, value, attr, masked = false) =>
@@ -1122,8 +1156,25 @@ export function savedOwner(focused, res) {
 
 const sameOwner = (a, b) => Boolean(a && b && a.profile === b.profile && a.connectionId === b.connectionId)
 
+// An owner named by its backend profile (an SSH source pinned to a remote profile answers as
+// `backend-a` for the Desktop agent `work`): the one route on that connection targeting it. Two
+// Desktop agents sharing that backend name are ambiguous, and nothing is picked.
+function backendAlias(routes, owner) {
+  const hits = routes.filter(r => r?.connectionId === owner.connectionId && r?.targetProfile === owner.profile)
+  return hits.length === 1 ? hits[0] : null
+}
+
+// Whether the saved card may be on screen, copied or sent right now: only while the agent it was
+// saved for is in front. Hosts that cannot name the focused agent cannot switch it either.
+export function savedVisible(h, saved) {
+  if (!saved) return false
+  if (!saved.shownFor) return saved.gen === undefined || saved.gen === routeGen || !recordingOwner(h)
+  return sameOwner(recordingOwner(h), saved.shownFor)
+}
+
 // Only the submission's own acceptance receipt proves it started. A busy chat may be unrelated.
 export async function sendLearnToChat(h, line, owner, shownModel, opts = {}) {
+  owner = owner ? { ...owner } : owner
   const wait = opts.wait ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
   if (typeof line !== 'string' || !line.trim()) return { result: 'empty' }
   const s = h?.state
@@ -1136,8 +1187,10 @@ export async function sendLearnToChat(h, line, owner, shownModel, opts = {}) {
     let route = owner.profile
     if (owner.connectionId) {
       const routes = await h.profileRoutes(owner.connectionId)
-      route = routes.find(r => sameOwner(r, owner))
+      route = routes.find(r => sameOwner(r, owner)) || backendAlias(routes, owner)
       if (!route) return { result: 'wrong-agent' }
+      // The chat opens, and is checked, under the Desktop name of that agent.
+      owner = { profile: route.profile, connectionId: route.connectionId }
     }
     await h.newChat(route)
   } catch {
@@ -1152,7 +1205,7 @@ export async function sendLearnToChat(h, line, owner, shownModel, opts = {}) {
     if (s.activeSessionId.get() !== draft) return { result: 'failed' }
     try {
       const receipt = await h.composer.submitConfirmed('new', line, { ...owner, model })
-      if (receipt.status === 'accepted') return { result: 'sent', model }
+      if (receipt.status === 'accepted') return { result: 'sent', model, agent: owner.profile }
       if (receipt.status === 'mismatch') {
         return receipt.reason === 'model' ? { result: 'model-changed', model: receipt.actual?.model } : { result: 'wrong-agent' }
       }
@@ -1170,12 +1223,14 @@ export async function sendLearnToChat(h, line, owner, shownModel, opts = {}) {
 function Saved({ t, ctx, saved, onDone }) {
   const model = useValue(host.state.model)
   const [busy, setBusy] = useState(false)
+  const agent = saved.shownFor?.profile || saved.owner?.profile || ''
   const teach = async () => {
-    if (busy) return
+    if (busy || !savedVisible(host, saved)) return
     setBusy(true)
-    const out = await sendLearnToChat(host, saved.learn, saved.owner, model)
+    // The Desktop agent the save rode, by its Desktop name; the backend's name only when unknown.
+    const out = await sendLearnToChat(host, saved.learn, saved.shownFor || saved.owner, model)
     if (out.result === 'sent') {
-      host.notify({ kind: 'success', message: t('sent', saved.owner.profile, out.model) })
+      host.notify({ kind: 'success', message: t('sent', out.agent || agent, out.model) })
       onDone()
       return
     }
@@ -1190,7 +1245,7 @@ function Saved({ t, ctx, saved, onDone }) {
     // the saved recording, the model it would go to, and Copy are in front again.
     if (out.result !== 'unavailable' && out.result !== 'no-owner' && out.result !== 'empty') host.navigate(PATH)
     const message = {
-      'wrong-agent': () => t('sendWrongAgent', saved.owner?.profile || ''),
+      'wrong-agent': () => t('sendWrongAgent', agent),
       'model-changed': () => t('sendModelChanged', out.model || t('transferUnknownModel')),
       unavailable: () => t('sendUnavailable'),
       'no-owner': () => t('sendUnavailable')
@@ -1198,10 +1253,12 @@ function Saved({ t, ctx, saved, onDone }) {
     host.notify({ kind: 'warning', message: message ? message() : t('sendFailed') })
     setBusy(false)
   }
-  const copy = () =>
-    ctx.os
+  const copy = () => {
+    if (!savedVisible(host, saved)) return
+    return ctx.os
       .writeClipboard(saved.learn)
       .then(ok => ok && host.notify({ kind: 'info', message: t('copied') }))
+  }
   return jsxs('div', {
     'data-teach-state': 'saved',
     style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
@@ -1245,28 +1302,34 @@ function RecordingStrip({ label }) {
 function TeachPage({ ctx }) {
   const t = usePluginI18n(ID)
   const status = useValue($teach)
-  const saved = useValue($saved)
+  const savedValue = useValue($saved)
+  const gen = useValue($route)
+  // Re-render when the focused agent changes so a saved card for another agent leaves at once.
+  useValue(host.state?.focusedSessionOwner ?? $route)
+  const saved = savedVisible(host, savedValue) ? savedValue : null
   const setSaved = value => $saved.set(value)
-  const [backendOff, setBackendOff] = useState(false)
-  const [compatible, setCompatible] = useState(null)
+  // What this page learned about the agent in front, tagged with the generation it was read in:
+  // nothing read for an earlier agent is shown for the next one.
+  const [probe, setProbe] = useState({ gen: -1, backendOff: false, compatible: null })
+  const current = probe.gen === gen ? probe : { gen, backendOff: false, compatible: null }
+  const { backendOff, compatible } = current
 
   const refresh = useCallback(() => {
-    const gen = routeGeneration()
+    const asked = routeGeneration()
     return ctx
       .rest('/status')
       .then(res => {
-        if (gen !== routeGeneration()) return
-        setBackendOff(false)
-        setCompatible(isNewerStatus(null, res))
+        if (asked !== routeGeneration()) return
+        setProbe({ gen: asked, backendOff: false, compatible: isNewerStatus(null, res) })
         applyStatus(res)
       })
-      .catch(() => gen === routeGeneration() && setBackendOff(true))
+      .catch(() => asked === routeGeneration() && setProbe({ gen: asked, backendOff: true, compatible: null }))
   }, [ctx])
 
   useEffect(() => {
     void refresh()
     return ctx.setInterval(() => void refresh(), POLL_MS)
-  }, [ctx, refresh])
+  }, [ctx, refresh, gen])
 
   let body
   if (backendOff) {
@@ -1279,7 +1342,7 @@ function TeachPage({ ctx }) {
     body = jsx('p', { 'data-teach-state': 'update-required', style: card, children: t('updateRecorder') })
   } else if (status.state === 'starting' || status.state === 'recording' || status.state === 'stopping') {
     // Keyed by recording: a new recording never inherits the old one's pending buttons.
-    body = jsx(Recording, { t, ctx, status, onChange: applyStatus }, status.id)
+    body = jsx(Recording, { t, ctx, status, onChange: applyStatus }, `${gen}:${status.id}`)
   } else if (status.state === 'preview') {
     // Keyed by recording: Hide ticks name step indexes of THIS recording and must not carry
     // over to another one that replaced it (they would hide the wrong fields, or none).
@@ -1292,12 +1355,13 @@ function TeachPage({ ctx }) {
         setSaved(res)
         void refresh()
       }
-    }, status.id)
+    }, `${gen}:${status.id}`)
   } else if (status.elsewhere) {
     // Another profile holds the recorder: nothing of its recording is shown or reachable from here.
     body = jsx('p', { 'data-teach-state': 'elsewhere', className: 'text-sm', style: card, children: t('elsewhere') })
   } else {
-    body = jsx(TabPicker, { t, ctx, onStarted: applyStatus })
+    // Keyed by route: a switch never keeps the previous agent's tab list or pick on screen.
+    body = jsx(TabPicker, { t, ctx, onStarted: applyStatus, gen }, `tabs:${gen}`)
   }
 
   return jsx('div', {
@@ -1380,10 +1444,14 @@ export default {
     }, POLL_MS)
     // A profile or connection switch re-reads the recorder as the new agent sees it at once, so the
     // page and indicator never keep showing (or acting on) another profile's recording.
+    let lastRoute = routeKey(host)
     for (const source of [host.state?.focusedSessionOwner, host.state?.profile, host.state?.connectionId]) {
       if (typeof source?.listen !== 'function') continue
       ctx.onDispose(
         source.listen(() => {
+          const next = routeKey(host)
+          if (next === lastRoute) return
+          lastRoute = next
           noteRouteChange()
           void refreshStatus(ctx)
         })
