@@ -56,3 +56,41 @@ def test_preview_shows_every_saved_field_and_urls_names_can_be_hidden(hermes_hom
     for leaked in ("user=ann", "tok-9911", "ann-example", "/accounts/acct-77310\"]", "Open acct"):
         assert leaked not in text and leaked not in path.name, leaked
     assert path.name.startswith("recording-")
+
+
+def test_credentials_in_navigation_urls_never_reach_the_file(hermes_home):
+    """A password field in a GET form, or a login redirect, carries the secret in the NEXT URL,
+    where the field masking never looks: the saved recording must not hold it either way."""
+    events = [
+        {"t": 1000.0, "type": "input", "selector": "input#pw", "name": "pw", "inputType": "password",
+         "value": "{SECRET:pw}"},
+        {"t": 2000.0, "type": "navigate", "url": "https://shop.example.test/login?user=ann&pw=hunter2-secret"},
+        {"t": 3000.0, "type": "navigate",
+         "url": "https://shop.example.test/cb?code=oauth-code-551&state=s1#access_token=at-77&scope=x"},
+        {"t": 4000.0, "type": "navigate", "url": "https://bob:bobpass-1@shop.example.test/#/reset?token=rt-42"},
+        {"t": 5000.0, "type": "navigate", "url": "https://shop.example.test/find?zip_code=94110&q=lamps"},
+    ]
+    s = _session(hermes_home)
+    s.preview = build_recording("https://shop.example.test/start?api_key=k-123", s.started_at, events)
+    preview_text = json.dumps(s.status()["preview"])
+    text = Path(s.save("shop")["path"]).read_text(encoding="utf-8")
+    for leaked in ("hunter2-secret", "oauth-code-551", "at-77", "bobpass-1", "rt-42", "k-123"):
+        assert leaked not in text and leaked not in preview_text, leaked
+    # Ordinary parameters (and the user name) stay so the task can still be replayed.
+    for kept in ("user=ann", "state=s1", "zip_code=94110", "q=lamps", "bob:", "#/reset?token="):
+        assert kept in text, kept
+
+
+def test_hidden_value_placeholder_does_not_carry_a_hidden_selector(hermes_home):
+    s = _session(hermes_home)
+    s.preview = build_recording("https://x.example.test/", s.started_at, [
+        {"t": 1000.0, "type": "input", "selector": "form > input#ann-example-mail", "value": "ann@mail.test"}])
+    text = Path(s.save("x", redact=[0], hide=["0.selector"])["path"]).read_text(encoding="utf-8")
+    assert "ann-example-mail" not in text and "ann@mail.test" not in text
+
+
+def test_contenteditable_click_keeps_no_typed_text():
+    from workflow_record_plugin.recording import normalize_event
+    step = normalize_event({"t": 1, "type": "click", "selector": "div.editor", "tag": "div",
+                            "editable": True, "text": "Dear Dr. Ortiz, my diagnosis is"})
+    assert "text" not in step

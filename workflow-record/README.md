@@ -125,8 +125,13 @@ hermes record --cdp http://127.0.0.1:9333 --slug checkout
    socket. Clicks never copy a field's value either (only button labels and element text).
 2. **In Hermes.** Before anything is saved, the normalizer masks again from the field type and
    autocomplete hint the page reported, and drops any "text" on a click that landed on a form
-   field. A page that changes an input's type mid-flight, or a hand-made event, still cannot put
-   a raw password in the file.
+   field or a rich-text editor. A page that changes an input's type mid-flight, or a hand-made
+   event, still cannot put a raw password in the file.
+3. **In addresses.** A password sent by a GET form or a login redirect lands in the next page's
+   address, which the field masking never sees. Every saved address masks a `user:password@`
+   part and the value of any query or `#` parameter named like a credential (`password`,
+   `token`, `access_token`, `code`, `api_key`, `secret`...) or named after a password field the
+   recording masked, as `{SECRET:<parameter>}`.
 
 Placeholders are resolved only at replay time: the replay skill fills logins, one-time codes and
 cards through `browser_vault` (saved logins or a masked prompt, so the value never enters the

@@ -35,6 +35,7 @@ import json
 import os
 import re
 import time
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -69,6 +70,17 @@ BINDING_NAME = "__hermesRecord"
 MAX_RAW_EVENTS = 10_000
 
 _SECRET_PLACEHOLDER_RE = re.compile(r"^\{SECRET:[^{}]*\}$")
+
+# URL parameters that carry a credential by name. A password field in a GET form, or an
+# OAuth/magic-link redirect (``?code=``, ``#access_token=``), puts the secret in the NEXT page's
+# URL, where the field masking above never sees it.
+# Whole-name matches for short generic words (so ``zip_code`` or ``monkey`` stay), substring
+# matches for words that only ever name a credential (``access_token``, ``client_secret``).
+_SECRET_PARAM_RE = re.compile(
+    r"^(?:code|key|auth|sig|signature|sid|otp|pwd|pass|pin|cvc|cvv|csc|ssn|session|sessionid)$"
+    r"|password|passwd|passcode|secret|token|api[_-]?key",
+    re.IGNORECASE,
+)
 
 # Injected with Page.addScriptToEvaluateOnNewDocument (survives navigations) and
 # Runtime.evaluate (the page already loaded). Events go to Python through the
@@ -135,6 +147,8 @@ RECORDER_JS = r"""
   const BUTTON_TYPES = ["button", "submit", "reset"];
   const clickText = (el) => {
     const tag = el.nodeName.toLowerCase();
+    // A rich-text editor's innerText is what the user typed into it.
+    if (el.isContentEditable) return "";
     if (tag === "input") return BUTTON_TYPES.includes(lower(el.type)) ? String(el.value || "") : "";
     if (tag === "textarea" || tag === "select") return "";
     return String(el.innerText || "");
@@ -148,6 +162,7 @@ RECORDER_JS = r"""
       type: "click",
       selector: cssPath(el),
       tag: el.nodeName.toLowerCase(),
+      editable: !!el.isContentEditable,
       inputType: lower(el.type),
       autocomplete: autocompleteOf(el),
       text: clickText(el).trim().slice(0, 120),
@@ -225,6 +240,8 @@ _BUTTON_INPUT_TYPES = ("button", "submit", "reset")
 
 def _is_field_click(raw: Dict[str, Any], input_type: str, autocomplete: str) -> bool:
     """A click on a form field, whose "text" could only be what was typed into it."""
+    if raw.get("editable"):
+        return True
     tag = str(raw.get("tag") or "").strip().lower()
     if tag in ("textarea", "select"):
         return True
@@ -270,7 +287,8 @@ def build_recording(url: str, started_at: str, events: List[Dict[str, Any]]) -> 
     """Normalize, order by capture time, and rebase ``t`` so the first step is 0.0 s.
 
     Epoch-millisecond inputs (what the recorder ships) become relative seconds; small
-    already-relative values (manual steps) pass through.
+    already-relative values (manual steps) pass through. Every URL (start and navigations) goes
+    through ``mask_url`` with the names of the secret fields this recording saw.
     """
     steps = [s for s in (normalize_event(e) for e in events) if s is not None]
     steps.sort(key=lambda s: s["t"])
@@ -279,7 +297,57 @@ def build_recording(url: str, started_at: str, events: List[Dict[str, Any]]) -> 
         for s in steps:
             rel = s["t"] - base
             s["t"] = round(rel / 1000.0, 3) if base > 1e10 else round(rel, 3)
-    return {"version": RECORDING_VERSION, "started_at": started_at, "url": url, "steps": steps}
+    secret_names = {str(e.get("name") or "") for e in events if isinstance(e, dict)
+                    and str(e.get("type") or "").lower() == "input"
+                    and (is_secret_placeholder(e.get("value"))
+                         or is_secret_field(str(e.get("inputType") or ""), str(e.get("autocomplete") or "")))}
+    for s in steps:
+        if s["type"] == "navigate":
+            s["url"] = mask_url(s["url"], secret_names)
+    return {"version": RECORDING_VERSION, "started_at": started_at, "url": mask_url(url, secret_names),
+            "steps": steps}
+
+
+def _mask_params(text: str, secret_names: set) -> str:
+    """``a=1&password=x`` with credential-named values replaced; non key=value text kept. A
+    fragment route (``#/reset?token=x``) has its parameters after the ``?``."""
+    head, qmark, tail = text.rpartition("?")
+    if qmark:
+        return head + qmark + _mask_params(tail, secret_names)
+    if "=" not in text:
+        return text
+    out = []
+    for part in text.split("&"):
+        key, eq, value = part.partition("=")
+        name = urllib.parse.unquote_plus(key).strip()
+        if eq and value and not is_secret_placeholder(value) and (
+                name.lower() in secret_names or _SECRET_PARAM_RE.search(name)):
+            value = "{SECRET:" + re.sub(r"[{}]", "", name) + "}"
+        out.append(key + eq + value)
+    return "&".join(out)
+
+
+def mask_url(url: Any, secret_names: Any = ()) -> str:
+    """``url`` with credentials removed: a ``user:password@`` password, and the value of every
+    query or fragment parameter named like a credential (``password``, ``token``, ``code``,
+    ``access_token``...) or named after a secret field this recording masked."""
+    text = "" if url is None else str(url)
+    if not text or is_secret_placeholder(text):
+        return text
+    names = {str(n).strip().lower() for n in secret_names if str(n).strip()}
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        return text
+    netloc = parts.netloc
+    if "@" in netloc:
+        userinfo, _, host = netloc.rpartition("@")
+        user, colon, _pw = userinfo.partition(":")
+        netloc = f"{user}:{{SECRET:url-password}}@{host}" if colon else netloc
+    query, fragment = _mask_params(parts.query, names), _mask_params(parts.fragment, names)
+    if (netloc, query, fragment) == (parts.netloc, parts.query, parts.fragment):
+        return text  # untouched byte-for-byte (urlunsplit would normalize a bare "?" or "#")
+    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
 
 
 def _buffer_event(events: List[Dict[str, Any]], event: Dict[str, Any]) -> None:

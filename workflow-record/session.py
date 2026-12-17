@@ -102,8 +102,9 @@ def redact_recording(recording: Dict[str, Any], indices: Iterable[int] = (),
 
     for index in sorted({int(i) for i in indices}):
         if 0 <= index < len(steps) and steps[index].get("type") == "input":
-            name = str(steps[index].get("selector", "")).rsplit(" > ", 1)[-1] or "field"
-            take(steps[index], "value", "{SECRET:" + f"hidden-{index + 1}:{name}" + "}")
+            # Never name the field after its selector: placeholders are not scrubbed, so a selector
+            # the user also hid (an id carrying their email) would survive inside the placeholder.
+            take(steps[index], "value", "{SECRET:" + f"hidden-{index + 1}:value" + "}")
     for key in hide:
         if key == "url":
             take(rec, "url", "{SECRET:hidden-start-url}")
