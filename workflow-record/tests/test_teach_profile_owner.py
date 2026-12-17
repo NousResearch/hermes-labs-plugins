@@ -13,6 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -117,3 +120,88 @@ def test_default_home_is_named_default(client, tmp_path, monkeypatch):
     started = http.post("/api/plugins/workflow-record/start", json={"tab": "T1"}).json()
     assert started["profile"] == "default"
     http.post("/api/plugins/workflow-record/discard", json={"recording": started["id"]})
+
+
+PLUGIN_JS = PLUGIN_ROOT / "desktop" / "plugin.js"
+NODE = shutil.which("node")
+HARNESS = r"""
+import { registerHooks } from 'node:module'
+const stubs = {
+  '@hermes/plugin-sdk': `
+    const atom = v => { let x = v; const subs = new Set()
+      return { get: () => x, set: n => { x = n; subs.forEach(f => f(n)) },
+               subscribe: f => (subs.add(f), f(x), () => subs.delete(f)), listen: f => (subs.add(f), () => subs.delete(f)) } }
+    export { atom }
+    export const host = { notes: [] }
+    export const Badge = 'Badge', Button = 'Button', Codicon = 'Codicon'
+    export const COMPOSER_AREAS = { underside: 'u' }, TITLEBAR_AREAS = { right: 'r' }
+    export const PALETTE_AREA = 'p', ROUTES_AREA = 'routes', SIDEBAR_NAV_AREA = 'nav'
+    export const usePluginI18n = () => k => k, useValue = a => a.get()`,
+  react: 'export const useCallback = f => f, useEffect = () => {}, useState = v => [v, () => {}]',
+  'react/jsx-runtime': 'export const jsx = () => null, jsxs = () => null'
+}
+registerHooks({
+  resolve: (spec, ctx, next) => (spec in stubs ? { url: 'stub:' + spec, shortCircuit: true } : next(spec, ctx)),
+  load: (url, ctx, next) =>
+    url.startsWith('stub:') ? { format: 'module', source: stubs[url.slice(5)], shortCircuit: true } : next(url, ctx)
+})
+const sdk = await import('@hermes/plugin-sdk')
+const plugin = await import(process.argv[2])
+const { savedOwner } = plugin
+const { host, atom } = sdk
+const owner = atom({ profile: 'alpha', connectionId: 'local' })
+host.state = { focusedSessionOwner: owner }
+host.notify = n => host.notes.push(n)
+// Each /status call waits until the test answers it, so answers can arrive out of order.
+const pending = []
+const chips = []
+const ctx = {
+  i18n: { register: () => {}, t: k => k },
+  registerMany: items => { chips.push(items.map(i => i.id)); return () => chips.push(['disposed']) },
+  onDispose: () => {},
+  setInterval: () => 0,
+  rest: path => new Promise(resolve => pending.push({ path, resolve }))
+}
+plugin.default.register(ctx)
+const tick = () => new Promise(r => setTimeout(r, 0))
+const A = { id: 'r1', instance: 'I', state: 'recording', tab: { title: 'Bank A' }, events: 1, error: '', profile: 'alpha' }
+// Profile alpha's status is asked first; the user switches to beta before it answers.
+owner.set({ profile: 'beta', connectionId: 'local' })
+const [asAlpha, asBeta] = pending
+asBeta.resolve({ id: '', rev: 5, instance: 'I', state: 'idle', tab: {}, events: 0, error: '', elsewhere: true })
+await tick()
+asAlpha.resolve({ ...A, rev: 5 })
+await tick()
+const chipsWhileBeta = chips.flat().filter(id => id.startsWith('recording')).length
+// Back to alpha: its recording is shown again (and can be stopped/saved from there).
+owner.set({ profile: 'alpha', connectionId: 'local' })
+pending[2].resolve({ ...A, rev: 6 })
+await tick()
+console.log(JSON.stringify({
+  statusCalls: pending.map(p => p.path),
+  chipsWhileBeta,
+  chipsAfterAlpha: chips.flat().filter(id => id.startsWith('recording')).length,
+  bound: savedOwner({ profile: 'beta', connectionId: 'c1' }, { profile: 'alpha', path: 'p' }),
+  legacy: savedOwner({ profile: 'beta', connectionId: 'c1' }, { path: 'p' }),
+  noFocus: savedOwner(null, { profile: 'alpha' })
+}))
+"""
+
+
+def test_desktop_drops_the_old_profiles_status_and_hands_off_to_the_bound_profile(tmp_path):
+    if not NODE:
+        pytest.skip("node not on PATH")
+    harness = tmp_path / "harness.mjs"
+    harness.write_text(HARNESS, encoding="utf-8")
+    proc = subprocess.run([NODE, str(harness), PLUGIN_JS.as_uri()], capture_output=True, text=True,
+                          encoding="utf-8", timeout=60, stdin=subprocess.DEVNULL)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    # The switch re-reads the recorder at once, and alpha's late answer never paints beta's page.
+    assert out["statusCalls"] == ["/status", "/status", "/status"]
+    assert out["chipsWhileBeta"] == 0
+    assert out["chipsAfterAlpha"] == 2
+    # The handoff goes to the profile the backend bound, on the connection the save rode.
+    assert out["bound"] == {"profile": "alpha", "connectionId": "c1"}
+    assert out["legacy"] == {"profile": "beta", "connectionId": "c1"}
+    assert out["noFocus"] == {"profile": "alpha", "connectionId": ""}

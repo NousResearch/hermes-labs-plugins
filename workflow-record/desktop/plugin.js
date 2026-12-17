@@ -98,6 +98,8 @@ const en = {
   failed: x => `Something went wrong: ${x}`,
   updateRecorder: 'Update workflow-record on this agent before starting a recording.',
   replaced: 'That recording was discarded or replaced in another window, so nothing was done to it. This page now shows the current one.',
+  elsewhere: "Another profile is recording in this browser. Switch to that profile to stop, discard or save it; its tab and steps are not shown here.",
+  otherProfile: "That recording belongs to another profile, so nothing was done to it. Switch to that profile to stop, discard or save it.",
   backendOff:
     'The workflow-record plugin is not enabled for this agent. Enable it in Capabilities → Plugins (its agent half), then reopen this page.'
 }
@@ -175,6 +177,8 @@ const LOCALES = {
     failed: x => `Etwas ist schiefgelaufen: ${x}`,
     updateRecorder: 'Aktualisiere workflow-record auf diesem Agenten vor der Aufnahme.',
     replaced: 'Diese Aufzeichnung wurde in einem anderen Fenster verworfen oder ersetzt, daher wurde nichts damit gemacht. Diese Seite zeigt jetzt die aktuelle.',
+    elsewhere: "Ein anderes Profil nimmt gerade in diesem Browser auf. Wechsle zu diesem Profil, um die Aufnahme zu beenden, zu verwerfen oder zu speichern; ihr Tab und ihre Schritte werden hier nicht angezeigt.",
+    otherProfile: "Diese Aufnahme gehört zu einem anderen Profil, daher wurde nichts damit gemacht. Wechsle zu diesem Profil, um sie zu beenden, zu verwerfen oder zu speichern.",
     backendOff:
       'Das Plugin workflow-record ist für diesen Agenten nicht aktiviert. Aktiviere es unter Fähigkeiten → Plugins (Agententeil) und öffne diese Seite erneut.'
   },
@@ -249,6 +253,8 @@ const LOCALES = {
     failed: x => `Algo salió mal: ${x}`,
     updateRecorder: 'Actualiza workflow-record en este agente antes de grabar.',
     replaced: 'Esa grabación se descartó o se reemplazó en otra ventana, así que no se hizo nada con ella. Esta página muestra ahora la actual.',
+    elsewhere: "Otro perfil está grabando en este navegador. Cambia a ese perfil para detener, descartar o guardar la grabación; su pestaña y sus pasos no se muestran aquí.",
+    otherProfile: "Esa grabación pertenece a otro perfil, así que no se hizo nada con ella. Cambia a ese perfil para detenerla, descartarla o guardarla.",
     backendOff:
       'El plugin workflow-record no está activado para este agente. Actívalo en Capacidades → Plugins (su parte de agente) y vuelve a abrir esta página.'
   },
@@ -323,6 +329,8 @@ const LOCALES = {
     failed: x => `Une erreur s'est produite : ${x}`,
     updateRecorder: 'Mettez à jour workflow-record sur cet agent avant de commencer un enregistrement.',
     replaced: "Cet enregistrement a été abandonné ou remplacé dans une autre fenêtre, donc rien n'a été fait. Cette page affiche maintenant l'enregistrement actuel.",
+    elsewhere: "Un autre profil enregistre dans ce navigateur. Passez à ce profil pour arrêter, abandonner ou enregistrer l'enregistrement ; son onglet et ses étapes ne sont pas affichés ici.",
+    otherProfile: "Cet enregistrement appartient à un autre profil, donc rien n'a été fait. Passez à ce profil pour l'arrêter, l'abandonner ou l'enregistrer.",
     backendOff:
       "Le plugin workflow-record n'est pas activé pour cet agent. Activez-le dans Capacités → Plugins (sa partie agent), puis rouvrez cette page."
   },
@@ -397,6 +405,8 @@ const LOCALES = {
     failed: x => `問題が発生しました: ${x}`,
     updateRecorder: '録画を開始する前に、このエージェントの workflow-record を更新してください。',
     replaced: 'その記録は別のウィンドウで破棄または置き換えられたため、何も行われませんでした。このページには現在の記録が表示されています。',
+    elsewhere: "別のプロファイルがこのブラウザで記録中です。停止・破棄・保存するにはそのプロファイルに切り替えてください。そのタブと手順はここには表示されません。",
+    otherProfile: "その記録は別のプロファイルのものなので、何も行われませんでした。停止・破棄・保存するにはそのプロファイルに切り替えてください。",
     backendOff:
       'このエージェントでは workflow-record プラグインが有効になっていません。機能 → プラグイン(エージェント側)で有効にしてから、このページを開き直してください。'
   },
@@ -469,6 +479,8 @@ const LOCALES = {
     failed: x => `出了点问题:${x}`,
     updateRecorder: '请先更新此智能体上的 workflow-record，再开始录制。',
     replaced: '该录制已在另一个窗口中被丢弃或替换,因此没有对它执行任何操作。此页面现在显示当前的录制。',
+    elsewhere: "另一个配置文件正在此浏览器中录制。请切换到该配置文件以停止、丢弃或保存录制;此处不会显示它的标签页和步骤。",
+    otherProfile: "该录制属于另一个配置文件,因此没有对它执行任何操作。请切换到该配置文件以停止、丢弃或保存它。",
     backendOff: '此智能体未启用 workflow-record 插件。请在“能力 → 插件”中启用它(智能体部分),然后重新打开此页面。'
   },
   'zh-hant': {
@@ -540,6 +552,8 @@ const LOCALES = {
     failed: x => `出了點問題:${x}`,
     updateRecorder: '請先更新此代理程式上的 workflow-record，再開始錄製。',
     replaced: '該錄製已在另一個視窗中被捨棄或取代,因此沒有對它執行任何操作。此頁面現在顯示目前的錄製。',
+    elsewhere: "另一個設定檔正在此瀏覽器中錄製。請切換到該設定檔以停止、捨棄或儲存錄製;此處不會顯示它的分頁和步驟。",
+    otherProfile: "該錄製屬於另一個設定檔,因此沒有對它執行任何操作。請切換到該設定檔以停止、捨棄或儲存它。",
     backendOff: '此代理程式未啟用 workflow-record 外掛。請在「功能 → 外掛」中啟用它(代理程式部分),然後重新開啟此頁面。'
   },
   ru: {
@@ -613,6 +627,8 @@ const LOCALES = {
     failed: x => `Что-то пошло не так: ${x}`,
     updateRecorder: 'Перед записью обновите workflow-record у этого агента.',
     replaced: 'Эта запись была удалена или заменена в другом окне, поэтому с ней ничего не сделано. Теперь на странице показана текущая.',
+    elsewhere: "В этом браузере идёт запись другого профиля. Переключитесь на этот профиль, чтобы остановить, удалить или сохранить запись; её вкладка и шаги здесь не показаны.",
+    otherProfile: "Эта запись принадлежит другому профилю, поэтому с ней ничего не сделано. Переключитесь на этот профиль, чтобы остановить, удалить или сохранить её.",
     backendOff:
       'Плагин workflow-record не включён для этого агента. Включите его в «Возможности → Плагины» (часть агента) и откройте эту страницу снова.'
   },
@@ -687,6 +703,8 @@ const LOCALES = {
     failed: x => `حدث خطأ: ${x}`,
     updateRecorder: 'حدّث workflow-record على هذا الوكيل قبل بدء التسجيل.',
     replaced: 'تم تجاهل هذا التسجيل أو استبداله في نافذة أخرى، لذلك لم يُنفَّذ عليه شيء. تعرض هذه الصفحة الآن التسجيل الحالي.',
+    elsewhere: "ملف شخصي آخر يسجّل في هذا المتصفح. انتقل إلى ذلك الملف الشخصي لإيقاف التسجيل أو تجاهله أو حفظه؛ لا تُعرض علامة تبويبه وخطواته هنا.",
+    otherProfile: "هذا التسجيل يخص ملفًا شخصيًا آخر، لذلك لم يُنفَّذ عليه شيء. انتقل إلى ذلك الملف الشخصي لإيقافه أو تجاهله أو حفظه.",
     backendOff:
       'المكوّن الإضافي workflow-record غير مفعّل لهذا الوكيل. فعّله من القدرات ← المكونات الإضافية (جزء الوكيل)، ثم أعد فتح هذه الصفحة.'
   }
@@ -712,6 +730,24 @@ const applyStatus = res => {
   return res
 }
 
+// ctx.rest follows the focused chat's agent, so a profile or connection switch sends the next request
+// to another profile (on a shared backend, the same process). A status asked for before the switch
+// describes the old profile's view and is dropped; the backend refuses the other profile anyway.
+let routeGen = 0
+export const routeGeneration = () => routeGen
+export function noteRouteChange() {
+  routeGen += 1
+  return routeGen
+}
+const applyIfCurrent = gen => res => (gen === routeGen ? applyStatus(res) : res)
+const refreshStatus = ctx => {
+  const gen = routeGen
+  return ctx
+    .rest('/status')
+    .then(applyIfCurrent(gen))
+    .catch(() => {})
+}
+
 // Stop / discard / save act on exactly the recording this window shows: the backend refuses
 // (409 stale) when another window or a discard has replaced it since.
 export function teachRequest(ctx, path, status, extra = {}) {
@@ -721,6 +757,10 @@ export function teachRequest(ctx, path, status, extra = {}) {
 const isStale = err => {
   const detail = err && typeof err === 'object' ? err.detail : null
   return !!detail && typeof detail === 'object' && (detail.code === 'stale' || detail.code === 'discarded')
+}
+const isOtherProfile = err => {
+  const detail = err && typeof err === 'object' ? err.detail : null
+  return !!detail && typeof detail === 'object' && detail.code === 'other_profile'
 }
 // The just-saved recording stays offered after the page unmounts (a failed handoff comes back to it).
 const $saved = atom(null)
@@ -755,13 +795,12 @@ const recordingDot = {
 const refusal = (ctx, t) => err => {
   if (isStale(err)) {
     host.notify({ kind: 'warning', message: t('replaced') })
+  } else if (isOtherProfile(err)) {
+    host.notify({ kind: 'warning', message: t('otherProfile') })
   } else {
     host.notifyError(err, t('failed', errorText(err)))
   }
-  return ctx
-    .rest('/status')
-    .then(applyStatus)
-    .catch(() => {})
+  return refreshStatus(ctx)
 }
 
 function TabPicker({ t, ctx, onStarted }) {
@@ -995,9 +1034,9 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
     const redact = keys.filter(k => k.endsWith('.value')).map(k => Number(k.split('.')[0]))
     const rest = keys.filter(k => !k.endsWith('.value'))
     // Capture the agent the save rides and keep the recording generation on the request.
-    const owner = recordingOwner(host)
+    const focused = recordingOwner(host)
     teachRequest(ctx, '/save', status, { slug: preview.name || 'recording', redact, hide: rest })
-      .then(res => onSaved({ ...res, owner }))
+      .then(res => onSaved({ ...res, owner: savedOwner(focused, res) }))
       .catch(refusal(ctx, t))
       .finally(() => setBusy(false))
   }
@@ -1070,6 +1109,15 @@ export function recordingOwner(h) {
   const owner = h?.state?.focusedSessionOwner?.get?.()
   const profile = typeof owner?.profile === 'string' ? owner.profile.trim() : ''
   return profile ? { profile, connectionId: String(owner.connectionId ?? '') } : null
+}
+
+// The agent a saved recording is handed to: the profile the backend bound when the recording
+// started (it refuses every other profile), on the connection the save rode. Older backends do not
+// name it, so the focused agent at save time stands in.
+export function savedOwner(focused, res) {
+  const bound = typeof res?.profile === 'string' ? res.profile.trim() : ''
+  if (!bound) return focused
+  return { profile: bound, connectionId: String(focused?.connectionId ?? '') }
 }
 
 const sameOwner = (a, b) => Boolean(a && b && a.profile === b.profile && a.connectionId === b.connectionId)
@@ -1202,18 +1250,18 @@ function TeachPage({ ctx }) {
   const [backendOff, setBackendOff] = useState(false)
   const [compatible, setCompatible] = useState(null)
 
-  const refresh = useCallback(
-    () =>
-      ctx
-        .rest('/status')
-        .then(res => {
-          setBackendOff(false)
-          setCompatible(isNewerStatus(null, res))
-          applyStatus(res)
-        })
-        .catch(() => setBackendOff(true)),
-    [ctx]
-  )
+  const refresh = useCallback(() => {
+    const gen = routeGeneration()
+    return ctx
+      .rest('/status')
+      .then(res => {
+        if (gen !== routeGeneration()) return
+        setBackendOff(false)
+        setCompatible(isNewerStatus(null, res))
+        applyStatus(res)
+      })
+      .catch(() => gen === routeGeneration() && setBackendOff(true))
+  }, [ctx])
 
   useEffect(() => {
     void refresh()
@@ -1245,6 +1293,9 @@ function TeachPage({ ctx }) {
         void refresh()
       }
     }, status.id)
+  } else if (status.elsewhere) {
+    // Another profile holds the recorder: nothing of its recording is shown or reachable from here.
+    body = jsx('p', { 'data-teach-state': 'elsewhere', className: 'text-sm', style: card, children: t('elsewhere') })
   } else {
     body = jsx(TabPicker, { t, ctx, onStarted: applyStatus })
   }
@@ -1325,14 +1376,19 @@ export default {
     // Keep the indicator honest when the Teach page is closed: poll only while a recording exists.
     ctx.setInterval(() => {
       if (!ACTIVE.has($teach.get().state)) return
-      ctx
-        .rest('/status')
-        .then(applyStatus)
-        .catch(() => {})
+      void refreshStatus(ctx)
     }, POLL_MS)
-    ctx
-      .rest('/status')
-      .then(applyStatus)
-      .catch(() => {})
+    // A profile or connection switch re-reads the recorder as the new agent sees it at once, so the
+    // page and indicator never keep showing (or acting on) another profile's recording.
+    for (const source of [host.state?.focusedSessionOwner, host.state?.profile, host.state?.connectionId]) {
+      if (typeof source?.listen !== 'function') continue
+      ctx.onDispose(
+        source.listen(() => {
+          noteRouteChange()
+          void refreshStatus(ctx)
+        })
+      )
+    }
+    void refreshStatus(ctx)
   }
 }

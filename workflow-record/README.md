@@ -65,6 +65,12 @@ discarded it or started a new one meanwhile, the button does nothing to the newe
 so, and the page switches to what is current. Discard pressed while a recording is still starting
 or stopping wins: the late start or stop never brings it back.
 
+A recording belongs to the profile that started it, also when one gateway serves several
+profiles. Switching Desktop to another profile shows "another profile is recording" without its
+tab or steps, and that profile cannot start, stop, discard or save it. Switch back to finish it;
+the file is written into the starting profile's home, and **Send to /learn** goes to that
+profile's agent.
+
 ## Record
 
 1. Start a browser Hermes can reach over CDP. Any of these works:
