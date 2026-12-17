@@ -70,11 +70,26 @@ def learn_line(path: Path) -> str:
 #: ``host/path?query`` (a tab with no ``<title>`` reports its URL as the title).
 _URL_IN_TEXT = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 _BARE_URL = re.compile(r"^(?:[^\s/@:]+(?::[^\s/@]*)?@)?(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]|$)", re.IGNORECASE)
-#: Title words that can only be URL pieces: ``key=value`` and ``user:password@host``.
-_URL_PIECE = re.compile(r"(?<!\S)(?=\S*[^\s=])\S*=\S*|[^\s/@]+:[^\s/@]*@\S*")
+#: Title words that can only be URL pieces: ``key=value`` (also ``key= value``, the value after
+#: a space, and a glued ``=value``) and ``user:password@host``. A lone ``=`` between words
+#: (``Q&A = help``) or a run of ``=`` (``== Bank ==``) is prose, not a piece.
+_URL_PIECE = re.compile(r"(?<!\S)(?:[^\s=]\S*=\s*\S*|=+[^\s=]\S*)|[^\s/@]+:[^\s/@]*@\S*")
+_PERCENT = re.compile(r"%[0-9a-f]{2}", re.IGNORECASE)
+
+
+def _decoded(text: str) -> str:
+    """``text`` with percent-encoding undone (repeatedly, for a doubly encoded title): a fully
+    encoded URL (``https%3A%2F%2Fsite%2F%3Fcode%3Dx``) is still a URL, and its token must not
+    survive as slug words (``https-3a-2f-2fsite-2f-3fcode-3dx``)."""
+    for _ in range(4):
+        if not _PERCENT.search(text):
+            break
+        text = urllib.parse.unquote(text)
+    return text
 
 
 def _host(url: str) -> str:
+    url = _decoded(url or "")
     try:
         return urllib.parse.urlsplit(url if "://" in url else "//" + url).hostname or ""
     except ValueError:
@@ -83,7 +98,7 @@ def _host(url: str) -> str:
 
 def is_url_shaped(title: str) -> bool:
     """Whether ``title`` is, or carries, a URL (whose query or user info may hold a token)."""
-    text = (title or "").strip()
+    text = _decoded((title or "").strip())
     return bool(_URL_IN_TEXT.search(text) or _BARE_URL.match(text) or _URL_PIECE.search(text))
 
 
@@ -94,7 +109,7 @@ def recording_name(title: str) -> str:
     the title is reduced to its host, and ``key=value`` / ``user:password@`` pieces are dropped,
     so a token in a URL-shaped title never names the file or reaches the ``/learn`` line.
     """
-    text = (title or "").strip()
+    text = _decoded((title or "").strip())
     if not is_url_shaped(text):
         return safe_slug(text)
     if _BARE_URL.match(text) and not any(ch.isspace() for ch in text):
@@ -121,16 +136,26 @@ def preview_steps(recording: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
+def _css_char(ch: str) -> str:
+    """Regex for one literal character as written, or CSS-escaped (``\\@``, ``\\40 ``), any case."""
+    codes = sorted({ord(c) for c in (ch, ch.lower(), ch.upper()) if len(c) == 1})
+    alts = [re.escape(ch), r"\\" + re.escape(ch)] + [r"\\0*%x[ \t\n]?" % code for code in codes]
+    return "(?:" + "|".join(alts) + ")"
+
+
 def _occurrences(secret: str) -> "re.Pattern[str]":
-    """``secret`` as typed, or with any characters percent-encoded (``+`` for a space) or
-    CSS-escaped (``\\@``, ``\\.``, ``\\31 ``: how the recorder writes an id or attribute value
-    into a selector, so ``button#ann\\@x\\.com`` hides with ``ann@x.com``), any case."""
+    """``secret`` as typed, or with any characters percent-encoded (``+`` for a space, ``%25``
+    for a doubly encoded ``%``) or CSS-escaped (``\\@``, ``\\.``, ``\\31 ``: how the recorder
+    writes an id or attribute value into a selector, so ``button#ann\\@x\\.com`` hides with
+    ``ann@x.com``), or both at once (``ann\\%40x``: a percent-encoded value in a selector, its
+    ``%`` CSS-escaped), any case."""
+    percent = "(?:" + _css_char("%") + "(?:25)?)"
     parts = []
     for ch in secret:
-        alts = [re.escape(ch), "".join(f"%{b:02x}" for b in ch.encode("utf-8")),
-                r"\\" + re.escape(ch), r"\\0*%x ?" % ord(ch)]
+        alts = [_css_char(ch), "".join(percent + _css_char(h1) + _css_char(h2)
+                                       for h1, h2 in (f"{b:02x}" for b in ch.encode("utf-8")))]
         if ch == " ":
-            alts.append(r"\+")
+            alts.append(_css_char("+"))
         parts.append("(?:" + "|".join(alts) + ")")
     return re.compile("".join(parts), re.IGNORECASE)
 
