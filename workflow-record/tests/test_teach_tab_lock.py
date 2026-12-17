@@ -161,9 +161,13 @@ def test_a_crashed_host_leaves_no_stale_claim(tmp_path, child):
     assert _start_refused(locks, "T1") == "tab_busy"
     holder.kill()  # SIGKILL on POSIX: no finally, no atexit
     holder.wait(timeout=10)
-    assert list(locks.iterdir()), "the dead holder's file is left on disk ..."
-    assert _start_refused(locks, "T1") == ""  # ... and decides nothing
-    assert not list(locks.iterdir())  # a clean release removes it
+    [claim_file] = locks.iterdir()  # the dead holder left a file, not a claim
+    assert _start_refused(locks, "T1") == ""
+    # POSIX unlinks while locked. Windows releases the byte lock and reuses the file.
+    assert list(locks.iterdir()) == ([claim_file] if os.name == "nt" else [])
+    replacement = child(locks, "T1")
+    assert _line(replacement) == "RECORDING recording"
+    assert _start_refused(locks, "T1") == "tab_busy"
 
 
 def test_different_tabs_record_side_by_side_in_separate_processes(tmp_path, child):
