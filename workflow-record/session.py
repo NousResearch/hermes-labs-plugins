@@ -28,6 +28,7 @@ import re
 import secrets
 import threading
 import time
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -63,6 +64,43 @@ class SessionError(RuntimeError):
 def learn_line(path: Path) -> str:
     """The chat line that hands a saved recording to ``/learn`` (same wording as ``hermes record``)."""
     return f"/learn the browser workflow recorded in {path} (follow the {SKILL_REF} skill)"
+
+
+#: A URL inside a title (``Redirecting https://site/cb?code=x``), and a whole title that is a bare
+#: ``host/path?query`` (a tab with no ``<title>`` reports its URL as the title).
+_URL_IN_TEXT = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+_BARE_URL = re.compile(r"^(?:[^\s/@:]+(?::[^\s/@]*)?@)?(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]|$)", re.IGNORECASE)
+#: Title words that can only be URL pieces: ``key=value`` and ``user:password@host``.
+_URL_PIECE = re.compile(r"(?<!\S)(?=\S*[^\s=])\S*=\S*|[^\s/@]+:[^\s/@]*@\S*")
+
+
+def _host(url: str) -> str:
+    try:
+        return urllib.parse.urlsplit(url if "://" in url else "//" + url).hostname or ""
+    except ValueError:
+        return ""
+
+
+def is_url_shaped(title: str) -> bool:
+    """Whether ``title`` is, or carries, a URL (whose query or user info may hold a token)."""
+    text = (title or "").strip()
+    return bool(_URL_IN_TEXT.search(text) or _BARE_URL.match(text) or _URL_PIECE.search(text))
+
+
+def recording_name(title: str) -> str:
+    """The file-name stem for a recording of a tab titled ``title``.
+
+    A descriptive title keeps its words (``Bank - Ann Example`` -> ``bank-ann-example``). A URL in
+    the title is reduced to its host, and ``key=value`` / ``user:password@`` pieces are dropped,
+    so a token in a URL-shaped title never names the file or reaches the ``/learn`` line.
+    """
+    text = (title or "").strip()
+    if not is_url_shaped(text):
+        return safe_slug(text)
+    if _BARE_URL.match(text) and not any(ch.isspace() for ch in text):
+        return safe_slug(_host(text))
+    text = _URL_IN_TEXT.sub(lambda m: " " + _host(m.group()) + " ", text)
+    return safe_slug(_URL_PIECE.sub(" ", text))
 
 
 #: Step fields besides an input's value that the preview lets the user hide.
@@ -230,7 +268,7 @@ class TeachSession:
         if self.preview is not None:
             # Everything the saved file holds, plus the file name the save will use.
             out["preview"] = {**{k: v for k, v in self.preview.items() if k != "steps"},
-                              "name": safe_slug(self.tab.get("title", "")),
+                              "name": recording_name(self.tab.get("title", "")),
                               "steps": preview_steps(self.preview)}
         return out
 
@@ -323,9 +361,16 @@ class TeachSession:
             if not self.preview or not self.preview.get("steps"):
                 raise SessionError("empty", "the recording has no steps; nothing to save")
             recording_doc, hidden = redact_recording(self.preview, redact, [k for k in hide if k != "name"])
-            stem = safe_slug(slug)
-            # The file name lands in the /learn line too, so a hidden text never names the file.
-            if "name" in hide or any(safe_slug(text) in stem for text in hidden if len(text) >= MIN_SCRUB_LEN):
+            # Never trust the slug as sent: an older client may send the raw (URL-shaped) tab title.
+            stem = recording_name(slug)
+            # The file name lands in the /learn line too, so a hidden text never names the file:
+            # neither the text itself nor, for a hidden URL, its host (a URL-shaped title's name).
+            hid_url = any(k == "url" or str(k).endswith(".url") for k in hide)
+            if "name" in hide or any(
+                    safe_slug(text) in stem or (is_url_shaped(text) and _host(text)
+                                                and safe_slug(_host(text)) in stem)
+                    for text in hidden if len(text) >= MIN_SCRUB_LEN) or (
+                    hid_url and (is_url_shaped(self.tab.get("title", "")) or is_url_shaped(slug))):
                 stem = "recording"
             path = save_recording(recording_doc, stem, self._target_dir)
             owner = self._owner[1]
