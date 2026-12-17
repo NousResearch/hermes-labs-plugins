@@ -119,24 +119,56 @@ def pick_page_target(targets: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return (web or pages or [None])[0]
 
 
+def page_tabs(targets: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """The tabs a user can choose to record: ``page`` targets that are not DevTools or
+    extension pages, as ``{"id", "title", "url"}``."""
+    return [{"id": str(t.get("targetId") or ""), "title": str(t.get("title") or ""),
+             "url": str(t.get("url") or "")}
+            for t in targets if t.get("type") == "page" and t.get("targetId")
+            and not str(t.get("url", "")).startswith(("devtools://", "chrome-extension://"))]
+
+
+def _connect_kwargs(ws_url: str) -> Dict[str, Any]:
+    kwargs: Dict[str, Any] = {"max_size": None, "open_timeout": 15, "close_timeout": 5,
+                              "ping_interval": None}
+    if _is_loopback(ws_url):
+        kwargs["proxy"] = None
+    return kwargs
+
+
+async def list_tabs(ws_url: str) -> List[Dict[str, str]]:
+    """The browser's open tabs (``page_tabs``), read over one short-lived CDP connection."""
+    import websockets
+
+    async with websockets.connect(ws_url, **_connect_kwargs(ws_url)) as ws:
+        await ws.send(json.dumps({"id": 1, "method": "Target.getTargets", "params": {}}))
+        while True:
+            reply = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+            if reply.get("id") == 1:
+                if "error" in reply:
+                    raise RuntimeError(f"CDP Target.getTargets failed: {reply['error']}")
+                return page_tabs((reply.get("result") or {}).get("targetInfos", []))
+
+
 async def record_over_cdp(
     ws_url: str,
     events: List[Dict[str, Any]],
     stop: threading.Event,
     state: Dict[str, Any],
+    target_id: Optional[str] = None,
 ) -> None:
-    """Attach to the active tab, inject the recorder, buffer raw events until ``stop`` is set.
+    """Attach to one tab, inject the recorder, buffer raw events until ``stop`` is set.
 
-    Sets ``state["url"]`` (the tab's URL) and ``state["ready"]`` once the recorder is live.
-    Normalization happens at save time (``recording.build_recording``).
+    ``target_id`` names the tab (a ``list_tabs`` id); without it the first web page is used
+    (``pick_page_target``), which is what ``hermes record`` does. Only that tab is attached, so
+    what the user does in any other tab never reaches ``events``.
+
+    Sets ``state["url"]`` / ``state["title"]`` (the tab's) and ``state["ready"]`` once the
+    recorder is live. Normalization happens at save time (``recording.build_recording``).
     """
     import websockets  # declared in pyproject.toml; core ships it too
 
-    connect_kwargs: Dict[str, Any] = {"max_size": None, "open_timeout": 15, "close_timeout": 5,
-                                      "ping_interval": None}
-    if _is_loopback(ws_url):
-        connect_kwargs["proxy"] = None
-    async with websockets.connect(ws_url, **connect_kwargs) as ws:
+    async with websockets.connect(ws_url, **_connect_kwargs(ws_url)) as ws:
         next_id = 0
 
         async def call(method: str, params: Optional[Dict[str, Any]] = None,
@@ -162,10 +194,16 @@ async def record_over_cdp(
                 handle_cdp_message(reply, events)
 
         targets = (await call("Target.getTargets")).get("targetInfos", [])
-        page = pick_page_target(targets)
+        if target_id:
+            page = next((t for t in targets if t.get("targetId") == target_id and t.get("type") == "page"), None)
+            if page is None:
+                raise RuntimeError("that tab is no longer open; pick another one")
+        else:
+            page = pick_page_target(targets)
         if page is None:
             raise RuntimeError("no open tab in the connected browser; open one first")
         state["url"] = page.get("url", "")
+        state["title"] = page.get("title", "")
 
         sid = (await call("Target.attachToTarget", {"targetId": page["targetId"], "flatten": True})).get("sessionId")
         if not sid:
