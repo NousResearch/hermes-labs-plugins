@@ -1,9 +1,10 @@
 """The Teach page's "Send to /learn" handoff (desktop/plugin.js ``sendLearnToChat``).
 
-The Teach page is not a chat, yet a keep-alive chat composer can sit hidden behind it and still
-answer the app's "active composer" address. Submitting there reported success while no chat the
-user could see got the line. The handoff must open a fresh chat, submit only into that chat's
-composer ('new'), pass the saved line verbatim, and report honestly when it cannot.
+The saved /learn line names a file in one agent's home, and the consent text names the model
+that will read it. The handoff must open a fresh chat for THAT agent (never the hidden "active"
+composer behind the Teach page), check the chat on screen really is that agent's and runs the
+model the user was shown before submitting, and say "sent" only once the chat is seen taking the
+turn. A composer submit that returns true is not acceptance, and is never retried.
 
 Runs plugin.js under Node with the Desktop SDK and React stubbed. Skipped without Node.
 """
@@ -39,48 +40,89 @@ registerHooks({
   load: (url, ctx, next) =>
     url.startsWith('stub:') ? { format: 'module', source: stubs[url.slice(5)], shortCircuit: true } : next(url, ctx)
 })
-const { sendLearnToChat } = await import(process.argv[2])
-const LINE = '/learn the browser workflow recorded in /home/u/.hermes/workflows/pet-shelter.json'
-const noWait = async () => {}
+const { sendLearnToChat, recordingOwner } = await import(process.argv[2])
+const LINE = '/learn the browser workflow recorded in /home/u/.hermes/profiles/work/recordings/pet-shelter.json'
+const OWNER = { profile: 'work', connectionId: 'local' }
+const MODEL = 'model-a'
 
-// A host whose hidden keep-alive composer answers the active (null) address, and whose
-// fresh-chat composer mounts only after newChat() and two polls.
-function fakeHost({ newChat = true, newChatThrows = false, claimsAfter = 2 } = {}) {
+// nanostores-like atom: listen() fires on change only.
+const cell = v => { let x = v; const subs = new Set(); return { get: () => x, set: n => { x = n; subs.forEach(f => f(n)) }, listen: f => (subs.add(f), () => subs.delete(f)) } }
+
+// A window whose focused chat starts on another agent, with a hidden keep-alive composer that
+// answers the active (null) address. newChat(profile) focuses a fresh draft for `opensAs`
+// (default: the profile asked for) on `modelAfter`; its composer mounts after two polls. A
+// claimed submit makes the chat start a turn when `accepts`.
+function fakeHost({ newChat = true, newChatThrows = false, claimsAfter = 2, opensAs, modelAfter = MODEL,
+                    accepts = true, preBusy = false, legacy = false } = {}) {
   const log = []
   let opened = false
   let polls = 0
+  const state = {
+    focusedSessionOwner: cell({ profile: 'other', connectionId: 'local' }),
+    model: cell('model-other'),
+    awaitingResponse: cell(false),
+    busy: cell(preBusy),
+    activeSessionId: cell('hidden-chat')
+  }
   const h = {
+    state: legacy ? { model: state.model } : state,
     composer: {
       submit: (address, text) => {
-        log.push(['submit', address, text, opened])
+        log.push(['submit', address, text, opened, state.focusedSessionOwner.get()?.profile])
         if (address === null) return true // the hidden chat behind the Teach page
-        if (address === 'new' && opened && ++polls > claimsAfter) return true
+        if (address === 'new' && opened && ++polls > claimsAfter) {
+          if (accepts) {
+            state.activeSessionId.set('fresh-1')
+            state.awaitingResponse.set(true)
+            state.awaitingResponse.set(false) // a fast reply: the flag is up only briefly
+          }
+          return true
+        }
         return false
       }
     }
   }
   if (newChat)
-    h.newChat = async () => {
-      log.push(['newChat'])
+    h.newChat = async profile => {
+      log.push(['newChat', profile ?? null])
       if (newChatThrows) throw new Error('profile failed to open')
+      state.activeSessionId.set(null)
+      state.focusedSessionOwner.set({ profile: opensAs ?? profile ?? 'default', connectionId: 'local' })
+      state.model.set(modelAfter)
       opened = true
     }
   return { h, log }
 }
 
-const out = {}
-for (const [name, opts, line] of [
-  ['sent', {}, LINE],
-  ['never_claimed', { claimsAfter: 1e9 }, LINE],
-  ['no_api', { newChat: false }, LINE],
-  ['newchat_throws', { newChatThrows: true }, LINE],
-  ['empty', {}, '   ']
-]) {
+const noWait = async () => {}
+const timers = []
+const timer = (fn, ms) => { timers.push(fn); return () => {} }
+const run = async (opts, line = LINE, owner = OWNER, shown = MODEL) => {
   const { h, log } = fakeHost(opts)
-  out[name] = { result: await sendLearnToChat(h, line, noWait), log }
+  const p = sendLearnToChat(h, line, owner, shown, { wait: noWait, timer, acceptMs: 1 })
+  await Promise.resolve()
+  setTimeout(() => timers.splice(0).forEach(f => f()), 0) // let the acceptance window lapse
+  return { ...(await p), log }
 }
-out.line = LINE
+
+const out = {
+  sent: await run({}),
+  rejected: await run({ accepts: false }),
+  pre_busy_not_taken: await run({ accepts: false, preBusy: true }),
+  wrong_agent: await run({ opensAs: 'default' }),
+  model_changed: await run({ modelAfter: 'model-b' }),
+  never_claimed: await run({ claimsAfter: 1e9 }),
+  no_api: await run({ newChat: false }),
+  legacy_state: await run({ legacy: true }),
+  newchat_throws: await run({ newChatThrows: true }),
+  no_owner: await run({}, LINE, null),
+  empty: await run({}, '   '),
+  owner_read: recordingOwner({ state: { focusedSessionOwner: cell({ profile: ' work ', connectionId: 'c1' }) } }),
+  owner_unknown: recordingOwner({ state: { focusedSessionOwner: cell(null) } }),
+  line: LINE
+}
 console.log(JSON.stringify(out))
+process.exit(0)
 """
 
 
@@ -102,21 +144,38 @@ def runs(tmp_path_factory):
     return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
-def test_send_opens_a_fresh_chat_and_submits_the_saved_line_only_there(runs):
+def _submits(run):
+    return [entry for entry in run["log"] if entry[0] == "submit"]
+
+
+def test_sent_only_to_the_owning_agent_on_the_shown_model_and_only_once_accepted(runs):
     sent = runs["sent"]
-    assert sent["result"] == "sent"
-    assert sent["log"][0] == ["newChat"]
-    submits = [entry for entry in sent["log"] if entry[0] == "submit"]
-    # Never the hidden "active" composer; only the fresh chat, after it opened; text verbatim.
-    assert submits and all(address == "new" and opened for _, address, _text, opened in submits)
-    assert {text for _, _a, text, _o in submits} == {runs["line"]}
+    assert sent["result"] == "sent" and sent["model"] == "model-a"
+    assert sent["log"][0] == ["newChat", "work"]
+    submits = _submits(sent)
+    # Exactly one claimed submit, into the fresh chat of the owning agent, text verbatim.
+    assert submits and all(addr == "new" and opened and agent == "work" for _, addr, _t, opened, agent in submits)
+    assert {text for _, _a, text, _o, _g in submits} == {runs["line"]}
+    assert runs["owner_read"] == {"profile": "work", "connectionId": "c1"}
+    assert runs["owner_unknown"] is None
+
+    # Claimed by a composer but never seen taking the turn: not "sent", and not retried.
+    for name in ("rejected", "pre_busy_not_taken"):
+        assert runs[name]["result"] == "unconfirmed", name
+        assert len(_submits(runs[name])) == 3  # two unclaimed polls, then one claimed submit
 
 
-def test_unavailable_or_failed_handoff_is_reported_and_submits_nothing_elsewhere(runs):
+def test_wrong_agent_model_change_or_missing_api_submits_nothing(runs):
+    assert runs["wrong_agent"]["result"] == "wrong-agent" and runs["wrong_agent"]["agent"] == "default"
+    assert runs["model_changed"]["result"] == "model-changed" and runs["model_changed"]["model"] == "model-b"
+    for name in ("wrong_agent", "model_changed"):
+        assert _submits(runs[name]) == [], name
+
     never = runs["never_claimed"]
-    assert never["result"] == "failed"
-    assert all(e[1] == "new" for e in never["log"] if e[0] == "submit")
+    assert never["result"] == "failed" and all(e[1] == "new" for e in _submits(never))
 
     assert runs["no_api"] == {"result": "unavailable", "log": []}
-    assert runs["newchat_throws"] == {"result": "failed", "log": [["newChat"]]}
+    assert runs["legacy_state"] == {"result": "unavailable", "log": []}
+    assert runs["newchat_throws"] == {"result": "failed", "log": [["newChat", "work"]]}
+    assert runs["no_owner"] == {"result": "no-owner", "log": []}
     assert runs["empty"] == {"result": "empty", "log": []}

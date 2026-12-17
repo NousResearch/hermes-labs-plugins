@@ -88,7 +88,13 @@ const en = {
     'This version of Hermes Desktop cannot hand the line to a chat, so nothing was sent. Copy the /learn line and paste it into a chat instead.',
   sendFailed:
     'No chat took the /learn line, so nothing was sent. The recording is still saved: copy the line and paste it into a chat.',
-  sent: 'Sent to /learn in your chat',
+  sent: (a, m) => `Sent to /learn in a new chat for ${a} on ${m}`,
+  sendUnconfirmed:
+    'The line went to a new chat, but that chat was not seen taking it, so it may not have been sent. Check that chat before sending again; the recording is still saved.',
+  sendWrongAgent:
+    x => `The new chat did not open for ${x}, the agent that saved this recording, so nothing was sent. Copy the /learn line and paste it into a chat for ${x}.`,
+  sendModelChanged:
+    x => `The new chat runs ${x}, not the model named above, so nothing was sent. Check the model above, then press Send again.`,
   failed: x => `Something went wrong: ${x}`,
   replaced: 'That recording was discarded or replaced in another window, so nothing was done to it. This page now shows the current one.',
   backendOff:
@@ -158,7 +164,13 @@ const LOCALES = {
       'Diese Version von Hermes Desktop kann die Zeile nicht an einen Chat übergeben, daher wurde nichts gesendet. Kopiere die /learn-Zeile und füge sie in einen Chat ein.',
     sendFailed:
       'Kein Chat hat die /learn-Zeile angenommen, daher wurde nichts gesendet. Die Aufzeichnung bleibt gespeichert: Kopiere die Zeile und füge sie in einen Chat ein.',
-    sent: 'An /learn in deinem Chat gesendet',
+    sent: (a, m) => `An /learn in einem neuen Chat für ${a} mit ${m} gesendet`,
+    sendUnconfirmed:
+      'Die Zeile ging an einen neuen Chat, aber es war nicht zu sehen, dass er sie angenommen hat; sie wurde also vielleicht nicht gesendet. Prüfe diesen Chat, bevor du erneut sendest. Die Aufnahme bleibt gespeichert.',
+    sendWrongAgent:
+      x => `Der neue Chat wurde nicht für ${x} geöffnet, den Agenten, der diese Aufnahme gespeichert hat, daher wurde nichts gesendet. Kopiere die /learn-Zeile und füge sie in einen Chat von ${x} ein.`,
+    sendModelChanged:
+      x => `Der neue Chat nutzt ${x}, nicht das oben genannte Modell, daher wurde nichts gesendet. Prüfe das Modell oben und sende dann erneut.`,
     failed: x => `Etwas ist schiefgelaufen: ${x}`,
     replaced: 'Diese Aufzeichnung wurde in einem anderen Fenster verworfen oder ersetzt, daher wurde nichts damit gemacht. Diese Seite zeigt jetzt die aktuelle.',
     backendOff:
@@ -225,7 +237,13 @@ const LOCALES = {
       'Esta versión de Hermes Desktop no puede pasar la línea a un chat, así que no se envió nada. Copia la línea /learn y pégala en un chat.',
     sendFailed:
       'Ningún chat aceptó la línea /learn, así que no se envió nada. La grabación sigue guardada: copia la línea y pégala en un chat.',
-    sent: 'Enviada a /learn en tu chat',
+    sent: (a, m) => `Enviada a /learn en un chat nuevo de ${a} con ${m}`,
+    sendUnconfirmed:
+      'La línea fue a un chat nuevo, pero no se vio que ese chat la aceptara, así que puede que no se haya enviado. Revisa ese chat antes de volver a enviarla; la grabación sigue guardada.',
+    sendWrongAgent:
+      x => `El chat nuevo no se abrió para ${x}, el agente que guardó esta grabación, así que no se envió nada. Copia la línea /learn y pégala en un chat de ${x}.`,
+    sendModelChanged:
+      x => `El chat nuevo usa ${x}, no el modelo indicado arriba, así que no se envió nada. Revisa el modelo de arriba y vuelve a pulsar Enviar.`,
     failed: x => `Algo salió mal: ${x}`,
     replaced: 'Esa grabación se descartó o se reemplazó en otra ventana, así que no se hizo nada con ella. Esta página muestra ahora la actual.',
     backendOff:
@@ -292,7 +310,13 @@ const LOCALES = {
       'Cette version de Hermes Desktop ne peut pas transmettre la ligne à une conversation, donc rien n\'a été envoyé. Copiez la ligne /learn et collez-la dans une conversation.',
     sendFailed:
       'Aucune conversation n\'a reçu la ligne /learn, donc rien n\'a été envoyé. L\'enregistrement reste sauvegardé : copiez la ligne et collez-la dans une conversation.',
-    sent: 'Envoyé à /learn dans votre conversation',
+    sent: (a, m) => `Envoyé à /learn dans une nouvelle conversation de ${a} avec ${m}`,
+    sendUnconfirmed:
+      'La ligne est partie vers une nouvelle conversation, mais celle-ci n’a pas été vue la prendre en charge : elle n’a peut-être pas été envoyée. Vérifiez cette conversation avant de renvoyer ; l’enregistrement reste sauvegardé.',
+    sendWrongAgent:
+      x => `La nouvelle conversation ne s’est pas ouverte pour ${x}, l’agent qui a enregistré ceci, donc rien n’a été envoyé. Copiez la ligne /learn et collez-la dans une conversation de ${x}.`,
+    sendModelChanged:
+      x => `La nouvelle conversation utilise ${x}, pas le modèle indiqué ci-dessus, donc rien n’a été envoyé. Vérifiez le modèle ci-dessus, puis renvoyez.`,
     failed: x => `Une erreur s'est produite : ${x}`,
     replaced: "Cet enregistrement a été abandonné ou remplacé dans une autre fenêtre, donc rien n'a été fait. Cette page affiche maintenant l'enregistrement actuel.",
     backendOff:
@@ -359,7 +383,13 @@ const LOCALES = {
       'このバージョンの Hermes Desktop は行をチャットに渡せないため、何も送信されていません。/learn の行をコピーしてチャットに貼り付けてください。',
     sendFailed:
       '/learn の行を受け取ったチャットがないため、何も送信されていません。記録は保存されたままです。行をコピーしてチャットに貼り付けてください。',
-    sent: 'チャットの /learn に送信しました',
+    sent: (a, m) => `${a} の新しいチャット（${m}）の /learn に送信しました`,
+    sendUnconfirmed:
+      '行は新しいチャットに渡されましたが、そのチャットが受け付けたことを確認できず、送信されていない可能性があります。もう一度送る前にそのチャットを確認してください。録画は保存されたままです。',
+    sendWrongAgent:
+      x => `新しいチャットがこの録画を保存したエージェント ${x} で開かなかったため、何も送信していません。/learn の行をコピーして ${x} のチャットに貼り付けてください。`,
+    sendModelChanged:
+      x => `新しいチャットは上に表示したモデルではなく ${x} を使っているため、何も送信していません。上のモデルを確認してから、もう一度送信してください。`,
     failed: x => `問題が発生しました: ${x}`,
     replaced: 'その記録は別のウィンドウで破棄または置き換えられたため、何も行われませんでした。このページには現在の記録が表示されています。',
     backendOff:
@@ -424,7 +454,13 @@ const LOCALES = {
       '此版本的 Hermes Desktop 无法把这一行交给对话,因此没有发送任何内容。请复制 /learn 行并粘贴到对话中。',
     sendFailed:
       '没有对话接收这条 /learn 行,因此没有发送任何内容。录制仍已保存:请复制这一行并粘贴到对话中。',
-    sent: '已发送到你对话中的 /learn',
+    sent: (a, m) => `已发送到 ${a} 的新对话（${m}）中的 /learn`,
+    sendUnconfirmed:
+      '这一行已交给新对话，但没有看到该对话接收它，所以可能没有发送。再次发送前请先查看该对话；录制仍已保存。',
+    sendWrongAgent:
+      x => `新对话没有为保存此录制的智能体 ${x} 打开，因此没有发送任何内容。请复制 /learn 这一行并粘贴到 ${x} 的对话中。`,
+    sendModelChanged:
+      x => `新对话使用的是 ${x}，不是上面写明的模型，因此没有发送任何内容。请确认上面的模型后再次发送。`,
     failed: x => `出了点问题:${x}`,
     replaced: '该录制已在另一个窗口中被丢弃或替换,因此没有对它执行任何操作。此页面现在显示当前的录制。',
     backendOff: '此智能体未启用 workflow-record 插件。请在“能力 → 插件”中启用它(智能体部分),然后重新打开此页面。'
@@ -488,7 +524,13 @@ const LOCALES = {
       '此版本的 Hermes Desktop 無法把這一行交給對話,因此沒有傳送任何內容。請複製 /learn 行並貼到對話中。',
     sendFailed:
       '沒有對話接收這條 /learn 行,因此沒有傳送任何內容。錄製仍已儲存:請複製這一行並貼到對話中。',
-    sent: '已傳送到你對話中的 /learn',
+    sent: (a, m) => `已傳送到 ${a} 的新對話（${m}）中的 /learn`,
+    sendUnconfirmed:
+      '這一行已交給新對話，但沒有看到該對話接收它，所以可能沒有傳送。再次傳送前請先查看該對話；錄製仍已儲存。',
+    sendWrongAgent:
+      x => `新對話沒有為儲存此錄製的代理 ${x} 開啟，因此沒有傳送任何內容。請複製 /learn 這一行並貼到 ${x} 的對話中。`,
+    sendModelChanged:
+      x => `新對話使用的是 ${x}，不是上面寫明的模型，因此沒有傳送任何內容。請確認上面的模型後再次傳送。`,
     failed: x => `出了點問題:${x}`,
     replaced: '該錄製已在另一個視窗中被捨棄或取代,因此沒有對它執行任何操作。此頁面現在顯示目前的錄製。',
     backendOff: '此代理程式未啟用 workflow-record 外掛。請在「功能 → 外掛」中啟用它(代理程式部分),然後重新開啟此頁面。'
@@ -554,7 +596,13 @@ const LOCALES = {
       'Эта версия Hermes Desktop не может передать строку в чат, поэтому ничего не отправлено. Скопируйте строку /learn и вставьте её в чат.',
     sendFailed:
       'Ни один чат не принял строку /learn, поэтому ничего не отправлено. Запись сохранена: скопируйте строку и вставьте её в чат.',
-    sent: 'Отправлено в /learn в вашем чате',
+    sent: (a, m) => `Отправлено в /learn в новом чате ${a} на ${m}`,
+    sendUnconfirmed:
+      'Строка ушла в новый чат, но не видно, что чат её принял, поэтому она могла не отправиться. Проверьте этот чат, прежде чем отправлять снова; запись сохранена.',
+    sendWrongAgent:
+      x => `Новый чат открылся не для ${x}, агента, который сохранил эту запись, поэтому ничего не отправлено. Скопируйте строку /learn и вставьте её в чат ${x}.`,
+    sendModelChanged:
+      x => `Новый чат использует ${x}, а не модель, указанную выше, поэтому ничего не отправлено. Проверьте модель выше и отправьте снова.`,
     failed: x => `Что-то пошло не так: ${x}`,
     replaced: 'Эта запись была удалена или заменена в другом окне, поэтому с ней ничего не сделано. Теперь на странице показана текущая.',
     backendOff:
@@ -621,7 +669,13 @@ const LOCALES = {
       'لا يستطيع هذا الإصدار من Hermes Desktop تسليم السطر إلى محادثة، لذلك لم يُرسل شيء. انسخ سطر ‎/learn والصقه في محادثة.',
     sendFailed:
       'لم تستلم أي محادثة سطر ‎/learn، لذلك لم يُرسل شيء. ما زال التسجيل محفوظًا: انسخ السطر والصقه في محادثة.',
-    sent: 'أُرسل إلى ‎/learn في محادثتك',
+    sent: (a, m) => `أُرسل إلى ‎/learn في محادثة جديدة لـ ${a} على ${m}`,
+    sendUnconfirmed:
+      'ذهب السطر إلى محادثة جديدة، لكن لم يظهر أنها استلمته، فربما لم يُرسل. تحقّق من تلك المحادثة قبل الإرسال مرة أخرى؛ ما زال التسجيل محفوظًا.',
+    sendWrongAgent:
+      x => `لم تُفتح المحادثة الجديدة للوكيل ${x} الذي حفظ هذا التسجيل، لذلك لم يُرسل شيء. انسخ سطر ‎/learn والصقه في محادثة لـ ${x}.`,
+    sendModelChanged:
+      x => `تستخدم المحادثة الجديدة ${x} وليس النموذج المذكور أعلاه، لذلك لم يُرسل شيء. تحقّق من النموذج أعلاه ثم أرسل مرة أخرى.`,
     failed: x => `حدث خطأ: ${x}`,
     replaced: 'تم تجاهل هذا التسجيل أو استبداله في نافذة أخرى، لذلك لم يُنفَّذ عليه شيء. تعرض هذه الصفحة الآن التسجيل الحالي.',
     backendOff:
@@ -922,8 +976,10 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
     const keys = [...hide]
     const redact = keys.filter(k => k.endsWith('.value')).map(k => Number(k.split('.')[0]))
     const rest = keys.filter(k => !k.endsWith('.value'))
+    // Capture the agent the save rides and keep the recording generation on the request.
+    const owner = recordingOwner(host)
     teachRequest(ctx, '/save', status, { slug: preview.name || 'recording', redact, hide: rest })
-      .then(onSaved)
+      .then(res => onSaved({ ...res, owner }))
       .catch(refusal(ctx, t))
       .finally(() => setBusy(false))
   }
@@ -990,25 +1046,89 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
   })
 }
 
-// Hands the saved /learn line to a chat, only ever from the user's click on Send. The Teach page is
-// not a chat: a keep-alive chat composer can sit hidden behind it and still answer the "active"
-// address, so the line would go to a chat the user cannot see (or nowhere). Instead this opens a
-// fresh chat and submits into THAT composer ('new'), passing the saved line exactly as the backend
-// returned it. Returns 'sent', 'unavailable' (this Desktop lacks the API; nothing attempted),
-// 'empty', or 'failed' (no composer claimed it; nothing was submitted).
-export async function sendLearnToChat(h, line, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
-  if (typeof line !== 'string' || !line.trim()) return 'empty'
-  if (typeof h?.newChat !== 'function' || typeof h?.composer?.submit !== 'function') return 'unavailable'
-  try {
-    await h.newChat()
-  } catch {
-    return 'failed'
+// The agent a plugin backend call rides (ctx.rest follows the focused chat's owner): read when the
+// save is requested, so the saved file's owner travels with it. Null when the host cannot say.
+export function recordingOwner(h) {
+  const owner = h?.state?.focusedSessionOwner?.get?.()
+  const profile = typeof owner?.profile === 'string' ? owner.profile.trim() : ''
+  return profile ? { profile, connectionId: String(owner.connectionId ?? '') } : null
+}
+
+const sameOwner = (a, b) => Boolean(a && b && a.profile === b.profile && a.connectionId === b.connectionId)
+
+// Armed BEFORE the submit (a fast reply can raise and drop the turn flags inside the submit call):
+// latches once the focused chat, still `owner`'s, has a session it did not have when armed and is
+// seen working on a turn. A fresh draft reads the window-wide busy flag, so busy alone never counts.
+function watchAcceptance(h, owner) {
+  const s = h.state
+  const before = s.activeSessionId.get()
+  let seen = false
+  let wake = () => {}
+  const check = () => {
+    const id = s.activeSessionId.get()
+    if (!seen && id && id !== before && sameOwner(recordingOwner(h), owner) &&
+        (s.awaitingResponse.get() || s.busy.get())) {
+      seen = true
+      wake()
+    }
   }
+  const unsubs = [s.awaitingResponse, s.busy, s.activeSessionId, s.focusedSessionOwner].map(a => a.listen(check))
+  const stop = () => unsubs.splice(0).forEach(u => u())
+  // Resolves whether acceptance was seen within `ms`.
+  const settle = (ms, timer) =>
+    new Promise(resolve => {
+      let cancel = () => {}
+      wake = () => {
+        cancel()
+        resolve(true)
+      }
+      if (seen) return resolve(true)
+      cancel = timer(() => resolve(seen), ms)
+    }).finally(stop)
+  return { settle, stop }
+}
+
+// Hands the saved /learn line to a chat, only ever from the user's click on Send, and only to the
+// agent that saved the recording (`owner`, stamped at save) on the model the user was shown
+// (`shownModel`). Opens a fresh chat for that agent, checks the chat on screen really is that
+// agent's and runs that model BEFORE submitting into its composer ('new' — never the hidden
+// "active" one behind the Teach page), then waits to see the chat take the turn. A submit that
+// returns true only means a visible composer got the text; it is not acceptance, so it is never
+// retried. Results: { result: 'sent', model } | 'unconfirmed' (submitted once, acceptance not
+// observed) | 'wrong-agent' | 'model-changed' (nothing submitted) | 'failed' (no composer took it)
+// | 'unavailable' (this Desktop lacks a needed API) | 'no-owner' | 'empty'.
+export async function sendLearnToChat(h, line, owner, shownModel, opts = {}) {
+  const wait = opts.wait ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
+  const timer = opts.timer ?? ((fn, ms) => { const id = setTimeout(fn, ms); return () => clearTimeout(id) })
+  const acceptMs = opts.acceptMs ?? 15000
+  if (typeof line !== 'string' || !line.trim()) return { result: 'empty' }
+  const s = h?.state
+  const atoms = [s?.focusedSessionOwner, s?.model, s?.awaitingResponse, s?.busy, s?.activeSessionId]
+  if (typeof h?.newChat !== 'function' || typeof h?.composer?.submit !== 'function' ||
+      !atoms.every(a => typeof a?.get === 'function' && typeof a?.listen === 'function')) return { result: 'unavailable' }
+  if (!owner?.profile) return { result: 'no-owner' }
+  try {
+    await h.newChat(owner.profile)
+  } catch {
+    return { result: 'failed' }
+  }
+  const landed = recordingOwner(h)
+  if (!sameOwner(landed, owner)) return { result: 'wrong-agent', agent: landed?.profile || '' }
+  const model = String(s.model.get() || '')
+  if (!model || model !== shownModel) return { result: 'model-changed', model }
+  const accepted = watchAcceptance(h, owner)
   for (let i = 0; i < 20; i++) {
-    if (h.composer.submit('new', line) === true) return 'sent'
+    if (!sameOwner(recordingOwner(h), owner)) {
+      accepted.stop()
+      return { result: 'wrong-agent', agent: recordingOwner(h)?.profile || '' }
+    }
+    if (h.composer.submit('new', line) === true) {
+      return (await accepted.settle(acceptMs, timer)) ? { result: 'sent', model } : { result: 'unconfirmed' }
+    }
     await wait(150)
   }
-  return 'failed'
+  accepted.stop()
+  return { result: 'failed' }
 }
 
 function Saved({ t, ctx, saved, onDone }) {
@@ -1017,16 +1137,29 @@ function Saved({ t, ctx, saved, onDone }) {
   const teach = async () => {
     if (busy) return
     setBusy(true)
-    const result = await sendLearnToChat(host, saved.learn)
-    if (result === 'sent') {
-      host.notify({ kind: 'success', message: t('sent') })
+    const out = await sendLearnToChat(host, saved.learn, saved.owner, model)
+    if (out.result === 'sent') {
+      host.notify({ kind: 'success', message: t('sent', saved.owner.profile, out.model) })
       onDone()
       return
     }
-    // A failed handoff already left for the new chat: come back so the saved recording and
-    // its Copy button are in front again.
-    if (result === 'failed') host.navigate(PATH)
-    host.notify({ kind: 'warning', message: t(result === 'unavailable' ? 'sendUnavailable' : 'sendFailed') })
+    // Submitted once but not seen accepted: stay in that chat, say so, and keep the recording
+    // offered — sending again could hand it over twice.
+    if (out.result === 'unconfirmed') {
+      host.notify({ kind: 'warning', message: t('sendUnconfirmed') })
+      setBusy(false)
+      return
+    }
+    // Every other outcome submitted nothing. If it already left for a new chat, come back so
+    // the saved recording, the model it would go to, and Copy are in front again.
+    if (out.result !== 'unavailable' && out.result !== 'no-owner' && out.result !== 'empty') host.navigate(PATH)
+    const message = {
+      'wrong-agent': () => t('sendWrongAgent', saved.owner?.profile || ''),
+      'model-changed': () => t('sendModelChanged', out.model || t('transferUnknownModel')),
+      unavailable: () => t('sendUnavailable'),
+      'no-owner': () => t('sendUnavailable')
+    }[out.result]
+    host.notify({ kind: 'warning', message: message ? message() : t('sendFailed') })
     setBusy(false)
   }
   const copy = () =>
