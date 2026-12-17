@@ -238,7 +238,7 @@ def run_review_screen(tmp_path: Path, plugin_js: Path = PLUGIN_JS) -> dict:
     home.mkdir(exist_ok=True)
     out = subprocess.run(
         [NODE, str(harness), plugin_js.as_uri(), sys.executable, str(driver), str(PLUGIN_ROOT), __file__, str(home)],
-        check=False, capture_output=True, text=True, timeout=120)
+        check=False, capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert out.returncode == 0, out.stderr[-4000:]
     result = json.loads(out.stdout)
     result["home"] = str(home)
