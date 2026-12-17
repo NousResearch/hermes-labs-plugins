@@ -42,9 +42,10 @@ The Desktop page does the same recording with a picker, a visible indicator and 
    `autocomplete`, read **Hidden** (they were masked inside the page and never crossed to
    Hermes); a code or card typed into an unmarked plain field is recorded as typed, so check it.
    Tick **Hide** on anything else you do not want kept, such as an account number or a URL with a
-   token in it. A hidden text is also removed wherever else it appears in the recording (the next
-   page's address, a link selector, a button label, percent-encoded forms included), and a hidden
-   file name saves as `recording-<time>.json`. **Discard** deletes the recording: nothing is
+   token in it. Check each copy, including the file name. For one or two characters, **Hide**
+   affects only the selected field. For longer values Hermes also scrubs matches in addresses,
+   selectors, labels and typed values, including percent-encoded copies. Hiding a file name
+   changes it to `recording-<time>.json`. **Discard** deletes the recording: nothing is
    written and nothing is sent.
 5. **Save recording** writes the file (owner-only, same place as `hermes record`). Sending it to
    your model is a separate button: the page first says that the recording goes, as a chat

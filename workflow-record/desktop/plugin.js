@@ -54,7 +54,7 @@ const en = {
   recorderStopped: x => `The recorder stopped: ${x}`,
   previewTitle: 'Review what was recorded',
   previewHint:
-    'Nothing has been saved or sent yet. Below is everything the saved file will hold. Values marked Hidden never left the page. Tick "Hide" on anything else you do not want kept: a hidden text is also removed everywhere else it appears, such as a later page address.',
+    'Nothing has been saved or sent. Review every field below, including URLs and the file name. Use Hide on each copy of a sensitive value. For values of 1 or 2 characters, only the selected field is hidden.',
   noSteps: 'No actions were captured in that tab.',
   stepClick: 'Click',
   stepInput: 'Type',
@@ -130,7 +130,7 @@ const LOCALES = {
     recorderStopped: x => `Die Aufzeichnung wurde beendet: ${x}`,
     previewTitle: 'Aufgezeichnetes prüfen',
     previewHint:
-      'Noch ist nichts gespeichert oder gesendet. Unten steht alles, was die gespeicherte Datei enthalten wird. Als Verborgen markierte Werte haben die Seite nie verlassen. Hake „Verbergen“ bei allem an, was nicht behalten werden soll: Ein verborgener Text wird auch überall sonst entfernt, etwa aus einer späteren Seitenadresse.',
+      'Noch ist nichts gespeichert oder gesendet. Prüfe alle Felder, auch URLs und Dateinamen. Wähle bei jedem Vorkommen vertraulicher Daten „Verbergen“. Bei 1 oder 2 Zeichen wird nur das ausgewählte Feld verborgen.',
     noSteps: 'In diesem Tab wurden keine Aktionen erfasst.',
     stepClick: 'Klick',
     stepInput: 'Eingabe',
@@ -203,7 +203,7 @@ const LOCALES = {
     recorderStopped: x => `La grabación se detuvo: ${x}`,
     previewTitle: 'Revisa lo que se grabó',
     previewHint:
-      'Todavía no se ha guardado ni enviado nada. Abajo está todo lo que contendrá el archivo guardado. Los valores marcados como Oculto nunca salieron de la página. Marca «Ocultar» en cualquier otro que no quieras conservar: un texto oculto también se elimina en cualquier otro lugar donde aparezca, como una dirección de página posterior.',
+      'Aún no se ha guardado ni enviado nada. Revisa todos los campos, incluidas las URL y el nombre del archivo. Marca «Ocultar» en cada aparición de un dato sensible. Si tiene 1 o 2 caracteres, solo se oculta el campo seleccionado.',
     noSteps: 'No se capturó ninguna acción en esa pestaña.',
     stepClick: 'Clic',
     stepInput: 'Escribir',
@@ -276,7 +276,7 @@ const LOCALES = {
     recorderStopped: x => `L'enregistrement s'est arrêté : ${x}`,
     previewTitle: 'Vérifiez ce qui a été enregistré',
     previewHint:
-      "Rien n'a encore été sauvegardé ni envoyé. Ci-dessous figure tout ce que contiendra le fichier sauvegardé. Les valeurs marquées Masqué n'ont jamais quitté la page. Cochez « Masquer » pour tout ce que vous ne voulez pas garder : un texte masqué est aussi retiré partout ailleurs où il apparaît, par exemple dans une adresse de page ultérieure.",
+      'Rien n’a été enregistré ni envoyé. Vérifiez tous les champs, y compris les URL et le nom du fichier. Cochez « Masquer » pour chaque occurrence d’une donnée sensible. Pour 1 ou 2 caractères, seul le champ sélectionné est masqué.',
     noSteps: "Aucune action n'a été capturée dans cet onglet.",
     stepClick: 'Clic',
     stepInput: 'Saisie',
@@ -349,7 +349,7 @@ const LOCALES = {
     recorderStopped: x => `記録が停止しました: ${x}`,
     previewTitle: '記録内容を確認',
     previewHint:
-      'まだ何も保存も送信もされていません。保存されるファイルの内容はすべて下に表示されています。「非表示」と表示された値はページから出ていません。残したくないものには「隠す」にチェックを入れてください。隠したテキストは、後のページアドレスなど、ほかに現れる場所からも削除されます。',
+      'まだ保存も送信もされていません。URL とファイル名を含む全項目を確認し、機密情報がある箇所ごとに「隠す」を選んでください。1～2 文字の値は選んだ項目でのみ隠れます。',
     noSteps: 'そのタブでは操作が記録されませんでした。',
     stepClick: 'クリック',
     stepInput: '入力',
@@ -420,7 +420,7 @@ const LOCALES = {
     discarded: '已丢弃录制。没有保存或发送任何内容。',
     recorderStopped: x => `录制已停止:${x}`,
     previewTitle: '检查录制的内容',
-    previewHint: '目前还没有保存或发送任何内容。下面是保存的文件将包含的全部内容。标为“已隐藏”的值从未离开页面。不想保留的其他内容,请勾选“隐藏”:隐藏的文字也会从它出现的其他位置(例如之后的页面地址)中移除。',
+    previewHint: '尚未保存或发送。请检查所有字段，包括网址和文件名。敏感信息每出现一次，都请勾选“隐藏”。只有 1 或 2 个字符的值仅在所选字段中隐藏。',
     noSteps: '那个标签页中没有捕获到操作。',
     stepClick: '点击',
     stepInput: '输入',
@@ -490,7 +490,7 @@ const LOCALES = {
     discarded: '已捨棄錄製。沒有儲存或傳送任何內容。',
     recorderStopped: x => `錄製已停止:${x}`,
     previewTitle: '檢查錄製的內容',
-    previewHint: '目前還沒有儲存或傳送任何內容。下面是儲存的檔案將包含的全部內容。標為「已隱藏」的值從未離開頁面。不想保留的其他內容,請勾選「隱藏」:隱藏的文字也會從它出現的其他位置(例如之後的頁面網址)中移除。',
+    previewHint: '尚未儲存或傳送。請檢查所有欄位，包括網址和檔名。敏感資訊每出現一次，都請勾選「隱藏」。只有 1 或 2 個字元的值僅在所選欄位中隱藏。',
     noSteps: '那個分頁中沒有擷取到操作。',
     stepClick: '點擊',
     stepInput: '輸入',
@@ -562,7 +562,7 @@ const LOCALES = {
     recorderStopped: x => `Запись остановилась: ${x}`,
     previewTitle: 'Проверьте, что записано',
     previewHint:
-      'Пока ничего не сохранено и не отправлено. Ниже всё, что будет в сохранённом файле. Значения с пометкой «Скрыто» не покидали страницу. Отметьте «Скрыть» для всего, что не хотите сохранять: скрытый текст удаляется и везде, где он встречается ещё, например в адресе следующей страницы.',
+      'Ничего не сохранено и не отправлено. Проверьте все поля, включая адреса страниц и имя файла. Выберите «Скрыть» для каждого вхождения личных данных. Значения из 1 или 2 символов скрываются только в выбранном поле.',
     noSteps: 'В этой вкладке не записано ни одного действия.',
     stepClick: 'Нажатие',
     stepInput: 'Ввод',
@@ -635,7 +635,7 @@ const LOCALES = {
     recorderStopped: x => `توقف التسجيل: ${x}`,
     previewTitle: 'راجع ما تم تسجيله',
     previewHint:
-      'لم يُحفظ أو يُرسل أي شيء بعد. في الأسفل كل ما سيحتويه الملف المحفوظ. القيم المعلَّمة بـ«مخفي» لم تغادر الصفحة أبدًا. حدّد «إخفاء» لأي شيء آخر لا تريد الاحتفاظ به: يُزال النص المخفي أيضًا من كل مكان آخر يظهر فيه، مثل عنوان صفحة لاحقة.',
+      'لم يُحفظ أو يُرسل شيء بعد. راجع كل الحقول، بما فيها الروابط واسم الملف. اختر «إخفاء» في كل موضع تظهر فيه معلومات حساسة. إذا كانت القيمة حرفًا أو حرفين، فلن تُخفى إلا في الحقل المحدد.',
     noSteps: 'لم تُسجَّل أي إجراءات في علامة التبويب تلك.',
     stepClick: 'نقر',
     stepInput: 'كتابة',
