@@ -83,7 +83,11 @@ const en = {
   copy: 'Copy the /learn line',
   copied: 'Copied the /learn line',
   notNow: 'Not now',
-  noChat: 'Open a chat first, then send it from here.',
+  sending: 'Sending…',
+  sendUnavailable:
+    'This version of Hermes Desktop cannot hand the line to a chat, so nothing was sent. Copy the /learn line and paste it into a chat instead.',
+  sendFailed:
+    'No chat took the /learn line, so nothing was sent. The recording is still saved: copy the line and paste it into a chat.',
   sent: 'Sent to /learn in your chat',
   failed: x => `Something went wrong: ${x}`,
   backendOff:
@@ -148,7 +152,11 @@ const LOCALES = {
     copy: '/learn-Zeile kopieren',
     copied: '/learn-Zeile kopiert',
     notNow: 'Nicht jetzt',
-    noChat: 'Öffne zuerst einen Chat und sende es dann von hier.',
+    sending: 'Wird gesendet…',
+    sendUnavailable:
+      'Diese Version von Hermes Desktop kann die Zeile nicht an einen Chat übergeben, daher wurde nichts gesendet. Kopiere die /learn-Zeile und füge sie in einen Chat ein.',
+    sendFailed:
+      'Kein Chat hat die /learn-Zeile angenommen, daher wurde nichts gesendet. Die Aufzeichnung bleibt gespeichert: Kopiere die Zeile und füge sie in einen Chat ein.',
     sent: 'An /learn in deinem Chat gesendet',
     failed: x => `Etwas ist schiefgelaufen: ${x}`,
     backendOff:
@@ -210,7 +218,11 @@ const LOCALES = {
     copy: 'Copiar la línea /learn',
     copied: 'Línea /learn copiada',
     notNow: 'Ahora no',
-    noChat: 'Abre primero un chat y luego envíala desde aquí.',
+    sending: 'Enviando…',
+    sendUnavailable:
+      'Esta versión de Hermes Desktop no puede pasar la línea a un chat, así que no se envió nada. Copia la línea /learn y pégala en un chat.',
+    sendFailed:
+      'Ningún chat aceptó la línea /learn, así que no se envió nada. La grabación sigue guardada: copia la línea y pégala en un chat.',
     sent: 'Enviada a /learn en tu chat',
     failed: x => `Algo salió mal: ${x}`,
     backendOff:
@@ -272,7 +284,11 @@ const LOCALES = {
     copy: 'Copier la ligne /learn',
     copied: 'Ligne /learn copiée',
     notNow: 'Pas maintenant',
-    noChat: "Ouvrez d'abord une conversation, puis envoyez-le d'ici.",
+    sending: 'Envoi…',
+    sendUnavailable:
+      'Cette version de Hermes Desktop ne peut pas transmettre la ligne à une conversation, donc rien n\'a été envoyé. Copiez la ligne /learn et collez-la dans une conversation.',
+    sendFailed:
+      'Aucune conversation n\'a reçu la ligne /learn, donc rien n\'a été envoyé. L\'enregistrement reste sauvegardé : copiez la ligne et collez-la dans une conversation.',
     sent: 'Envoyé à /learn dans votre conversation',
     failed: x => `Une erreur s'est produite : ${x}`,
     backendOff:
@@ -334,7 +350,11 @@ const LOCALES = {
     copy: '/learn の行をコピー',
     copied: '/learn の行をコピーしました',
     notNow: '今はしない',
-    noChat: '先にチャットを開いてから、ここから送信してください。',
+    sending: '送信中…',
+    sendUnavailable:
+      'このバージョンの Hermes Desktop は行をチャットに渡せないため、何も送信されていません。/learn の行をコピーしてチャットに貼り付けてください。',
+    sendFailed:
+      '/learn の行を受け取ったチャットがないため、何も送信されていません。記録は保存されたままです。行をコピーしてチャットに貼り付けてください。',
     sent: 'チャットの /learn に送信しました',
     failed: x => `問題が発生しました: ${x}`,
     backendOff:
@@ -394,7 +414,11 @@ const LOCALES = {
     copy: '复制 /learn 行',
     copied: '已复制 /learn 行',
     notNow: '暂不',
-    noChat: '请先打开一个对话,再从这里发送。',
+    sending: '正在发送…',
+    sendUnavailable:
+      '此版本的 Hermes Desktop 无法把这一行交给对话,因此没有发送任何内容。请复制 /learn 行并粘贴到对话中。',
+    sendFailed:
+      '没有对话接收这条 /learn 行,因此没有发送任何内容。录制仍已保存:请复制这一行并粘贴到对话中。',
     sent: '已发送到你对话中的 /learn',
     failed: x => `出了点问题:${x}`,
     backendOff: '此智能体未启用 workflow-record 插件。请在“能力 → 插件”中启用它(智能体部分),然后重新打开此页面。'
@@ -453,7 +477,11 @@ const LOCALES = {
     copy: '複製 /learn 行',
     copied: '已複製 /learn 行',
     notNow: '暫不',
-    noChat: '請先開啟一個對話,再從這裡傳送。',
+    sending: '正在傳送…',
+    sendUnavailable:
+      '此版本的 Hermes Desktop 無法把這一行交給對話,因此沒有傳送任何內容。請複製 /learn 行並貼到對話中。',
+    sendFailed:
+      '沒有對話接收這條 /learn 行,因此沒有傳送任何內容。錄製仍已儲存:請複製這一行並貼到對話中。',
     sent: '已傳送到你對話中的 /learn',
     failed: x => `出了點問題:${x}`,
     backendOff: '此代理程式未啟用 workflow-record 外掛。請在「功能 → 外掛」中啟用它(代理程式部分),然後重新開啟此頁面。'
@@ -514,7 +542,11 @@ const LOCALES = {
     copy: 'Скопировать строку /learn',
     copied: 'Строка /learn скопирована',
     notNow: 'Не сейчас',
-    noChat: 'Сначала откройте чат, затем отправьте отсюда.',
+    sending: 'Отправка…',
+    sendUnavailable:
+      'Эта версия Hermes Desktop не может передать строку в чат, поэтому ничего не отправлено. Скопируйте строку /learn и вставьте её в чат.',
+    sendFailed:
+      'Ни один чат не принял строку /learn, поэтому ничего не отправлено. Запись сохранена: скопируйте строку и вставьте её в чат.',
     sent: 'Отправлено в /learn в вашем чате',
     failed: x => `Что-то пошло не так: ${x}`,
     backendOff:
@@ -576,7 +608,11 @@ const LOCALES = {
     copy: 'نسخ سطر ‎/learn',
     copied: 'تم نسخ سطر ‎/learn',
     notNow: 'ليس الآن',
-    noChat: 'افتح محادثة أولًا ثم أرسله من هنا.',
+    sending: 'جارٍ الإرسال…',
+    sendUnavailable:
+      'لا يستطيع هذا الإصدار من Hermes Desktop تسليم السطر إلى محادثة، لذلك لم يُرسل شيء. انسخ سطر ‎/learn والصقه في محادثة.',
+    sendFailed:
+      'لم تستلم أي محادثة سطر ‎/learn، لذلك لم يُرسل شيء. ما زال التسجيل محفوظًا: انسخ السطر والصقه في محادثة.',
     sent: 'أُرسل إلى ‎/learn في محادثتك',
     failed: x => `حدث خطأ: ${x}`,
     backendOff:
@@ -586,6 +622,8 @@ const LOCALES = {
 
 // One shared view of the backend session for the page and the titlebar chip.
 const $teach = atom({ state: 'idle', tab: {}, events: 0, error: '' })
+// The just-saved recording stays offered after the page unmounts (a failed handoff comes back to it).
+const $saved = atom(null)
 
 const errorText = err => {
   const detail = err && typeof err === 'object' ? err.detail || err.message : String(err ?? '')
@@ -887,25 +925,44 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
   })
 }
 
+// Hands the saved /learn line to a chat, only ever from the user's click on Send. The Teach page is
+// not a chat: a keep-alive chat composer can sit hidden behind it and still answer the "active"
+// address, so the line would go to a chat the user cannot see (or nowhere). Instead this opens a
+// fresh chat and submits into THAT composer ('new'), passing the saved line exactly as the backend
+// returned it. Returns 'sent', 'unavailable' (this Desktop lacks the API; nothing attempted),
+// 'empty', or 'failed' (no composer claimed it; nothing was submitted).
+export async function sendLearnToChat(h, line, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  if (typeof line !== 'string' || !line.trim()) return 'empty'
+  if (typeof h?.newChat !== 'function' || typeof h?.composer?.submit !== 'function') return 'unavailable'
+  try {
+    await h.newChat()
+  } catch {
+    return 'failed'
+  }
+  for (let i = 0; i < 20; i++) {
+    if (h.composer.submit('new', line) === true) return 'sent'
+    await wait(150)
+  }
+  return 'failed'
+}
+
 function Saved({ t, ctx, saved, onDone }) {
   const model = useValue(host.state.model)
-  // The chat the user was typing in when one is still mounted; otherwise a fresh chat, so the
-  // line never lands in a composer the user did not mean (host.composer is fail-closed).
+  const [busy, setBusy] = useState(false)
   const teach = async () => {
-    let ok = host.composer.submit(null, saved.learn)
-    if (!ok) {
-      host.newChat()
-      for (let i = 0; i < 20 && !ok; i++) {
-        await new Promise(resolve => setTimeout(resolve, 150))
-        ok = host.composer.submit('new', saved.learn)
-      }
-    }
-    if (ok) {
+    if (busy) return
+    setBusy(true)
+    const result = await sendLearnToChat(host, saved.learn)
+    if (result === 'sent') {
       host.notify({ kind: 'success', message: t('sent') })
       onDone()
-    } else {
-      host.notify({ kind: 'warning', message: t('noChat') })
+      return
     }
+    // A failed handoff already left for the new chat: come back so the saved recording and
+    // its Copy button are in front again.
+    if (result === 'failed') host.navigate(PATH)
+    host.notify({ kind: 'warning', message: t(result === 'unavailable' ? 'sendUnavailable' : 'sendFailed') })
+    setBusy(false)
   }
   const copy = () =>
     ctx.os
@@ -928,7 +985,7 @@ function Saved({ t, ctx, saved, onDone }) {
       jsxs('div', {
         style: row,
         children: [
-          jsx(Button, { onClick: teach, children: t('teach') }),
+          jsx(Button, { disabled: busy, onClick: teach, children: busy ? t('sending') : t('teach') }),
           jsx(Button, { variant: 'secondary', onClick: copy, children: t('copy') }),
           jsx(Button, { variant: 'ghost', onClick: onDone, children: t('notNow') })
         ]
@@ -952,7 +1009,8 @@ function RecordingStrip({ label }) {
 function TeachPage({ ctx }) {
   const t = usePluginI18n(ID)
   const status = useValue($teach)
-  const [saved, setSaved] = useState(null)
+  const saved = useValue($saved)
+  const setSaved = value => $saved.set(value)
   const [backendOff, setBackendOff] = useState(false)
 
   const refresh = useCallback(
