@@ -13,6 +13,12 @@ user takes in a chat (``/learn``), so discarding the preview sends nothing anywh
 
 One session per process: a gateway serves one person's browser, and two recorders on one
 browser would interleave their steps.
+
+A recording belongs to the profile that started it. One gateway can serve several profiles (a
+request scoped to another profile's home), so every later request checks the profile it runs as:
+another profile sees an idle page marked ``elsewhere`` (no tab, steps or preview) and is refused
+``other_profile`` for start, stop, discard and save. The owner still finishes it, and the save
+answer names that profile so the chat handoff goes to its agent.
 """
 
 from __future__ import annotations
@@ -29,6 +35,21 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from .recording import build_recording, is_secret_placeholder, recordings_dir, safe_slug, save_recording
 
 SKILL_REF = "workflow-record:replay-recording"
+
+
+def current_profile() -> Tuple[str, str]:
+    """``(key, name)`` of the profile this request runs as: its home, compared the way core does,
+    and the name the Desktop shows (``default`` for a home that is not ``.../profiles/<name>``)."""
+    from hermes_constants import get_hermes_home
+
+    home = Path(get_hermes_home())
+    try:
+        from hermes_constants import hermes_home_key
+        key = hermes_home_key(home)
+    except ImportError:  # older cores: the resolved path is the same identity
+        key = str(home.expanduser().resolve(strict=False))
+    name = home.name if home.parent.name == "profiles" and home.name else "default"
+    return key, name
 
 
 class SessionError(RuntimeError):
@@ -140,7 +161,9 @@ class TeachSession:
     still showing an older recording cannot stop, drop or save the one that replaced it.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, profile: Any = None) -> None:
+        #: Who is asking (``current_profile``); injectable for tests.
+        self._profile = profile or current_profile
         self._lock = threading.Lock()
         #: Per-process token: a client that sees it change knows ``rev`` restarted from zero.
         self.instance = secrets.token_hex(8)
@@ -160,6 +183,21 @@ class TeachSession:
         self._thread: Optional[threading.Thread] = None
         self._live: Dict[str, Any] = {}
         self._target_dir: Optional[Path] = None
+        self._owner: Tuple[str, str] = ("", "")
+
+    def _foreign(self) -> bool:
+        """True when a recording is held and the asking profile is not the one that started it."""
+        if not self.id:
+            return False
+        asking = self._profile()
+        if not self._owner[0]:  # state built without ``start`` (tests): the first asker owns it
+            self._owner = asking
+        return asking[0] != self._owner[0]
+
+    def _refuse_foreign(self) -> None:
+        # Names nothing of the owner's: not its profile, tab or recording.
+        if self._foreign():
+            raise SessionError("other_profile", "another profile is using the recorder; switch to it to stop or save")
 
     def _set_state(self, state: str) -> None:
         self.state = state
@@ -177,7 +215,10 @@ class TeachSession:
             return self._status_locked()
 
     def _status_locked(self) -> Dict[str, Any]:
-        out: Dict[str, Any] = {"id": self.id, "rev": self.rev, "instance": self.instance,
+        if self._foreign():
+            return {"id": "", "rev": self.rev, "instance": self.instance, "state": "idle", "tab": {},
+                    "started_at": "", "events": 0, "error": "", "elsewhere": True}
+        out: Dict[str, Any] = {"profile": self._owner[1], "elsewhere": False,"id": self.id, "rev": self.rev, "instance": self.instance,
                                "state": self.state, "tab": dict(self.tab), "started_at": self.started_at,
                                "events": len(self.events), "error": self.error}
         if self.state == "recording" and self._thread is not None and not self._thread.is_alive():
@@ -192,10 +233,12 @@ class TeachSession:
     def start(self, ws_url: str, target_id: str, record: Any, timeout: float = 20.0) -> Dict[str, Any]:
         """Attach ``record`` (``cdp.record_over_cdp``) to ``target_id`` and wait until it is live."""
         with self._lock:
+            self._refuse_foreign()
             if self.state != "idle":
                 raise SessionError("busy", f"a recording is already {self.state}; stop or discard it first")
             self._reset()
             mine = self.id = secrets.token_hex(8)
+            self._owner = self._profile()  # bound for the recording's whole life
             self._set_state("starting")
             # Resolved now, inside the request that started it: the profile that asked owns the file.
             self._target_dir = recordings_dir()
@@ -235,6 +278,7 @@ class TeachSession:
     def stop(self, recording: str) -> Dict[str, Any]:
         """Stop recording ``recording`` and hold the normalized (masked) recording as an in-memory preview."""
         with self._lock:
+            self._refuse_foreign()
             self._claim(recording, ("recording",), "not_recording", "nothing is being recorded")
             self._set_state("stopping")
             thread, events, url, started_at = self._thread, self.events, self.tab.get("url", ""), self.started_at
@@ -254,6 +298,7 @@ class TeachSession:
         with self._lock:
             if not self.id:
                 return self._status_locked()  # nothing held: already what discard asks for
+            self._refuse_foreign()
             self._claim(recording, ("starting", "recording", "stopping", "preview"), "busy", "")
             thread, stop = self._thread, self._stop
             stop.set()
@@ -269,6 +314,7 @@ class TeachSession:
         return its path + /learn line."""
         hide = list(hide)
         with self._lock:
+            self._refuse_foreign()
             self._claim(recording, ("preview",), "no_preview", "stop a recording before saving it")
             if not self.preview or not self.preview.get("steps"):
                 raise SessionError("empty", "the recording has no steps; nothing to save")
@@ -278,8 +324,9 @@ class TeachSession:
             if "name" in hide or any(safe_slug(text) in stem for text in hidden if len(text) >= MIN_SCRUB_LEN):
                 stem = "recording"
             path = save_recording(recording_doc, stem, self._target_dir)
+            owner = self._owner[1]
             self._reset()
-        return {"path": str(path), "steps": len(recording_doc["steps"]), "learn": learn_line(path)}
+        return {"path": str(path), "steps": len(recording_doc["steps"]), "learn": learn_line(path), "profile": owner}
 
 
 SESSION = TeachSession()

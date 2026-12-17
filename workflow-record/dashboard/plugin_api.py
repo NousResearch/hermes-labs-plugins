@@ -16,6 +16,12 @@ Routes (all JSON):
 ``stop``/``discard``/``save`` act only on the recording they name (409 ``stale`` otherwise), so a window still
 showing an older recording never stops, drops or saves the one that replaced it.
 
+A recording belongs to the profile whose request started it (the home core binds for the request,
+``?profile=`` on a shared gateway included). Requests running as any other profile get ``/status`` as
+``idle`` with ``elsewhere: true`` and nothing of the recording, and 409 ``other_profile`` from
+``/start``, ``/stop``, ``/discard`` and ``/save``. ``/status`` and ``/save`` name the owning ``profile``
+so the Desktop hands the saved line to that agent.
+
 Imported by core as a standalone module, so the plugin's own modules are loaded from the
 package directory above this file.
 """
