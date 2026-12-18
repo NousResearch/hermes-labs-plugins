@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -189,7 +190,7 @@ def test_review_screen_tries_the_draft_on_a_sample_and_shows_each_outcome(tmp_pa
     driver.write_text(DRIVER, encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    env = {"PATH": "/usr/bin:/bin", "WR_SAMPLE": SAMPLE, "WR_CHANGED": SAMPLE.replace("Check status", "Track order")}
+    env = {**os.environ, "WR_SAMPLE": SAMPLE, "WR_CHANGED": SAMPLE.replace("Check status", "Track order")}
     run = subprocess.run([NODE, str(harness), (PLUGIN_ROOT / "desktop" / "plugin.js").as_uri(), sys.executable,
                           str(driver), str(PLUGIN_ROOT), __file__, str(home)],
                          check=False, capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)

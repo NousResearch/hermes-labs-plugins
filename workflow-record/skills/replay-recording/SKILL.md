@@ -50,6 +50,10 @@ Recording shape (`version: 1`):
 | `enter` | `selector` (focused element) | `browser_press` with `Enter` |
 | `manual` | `text` (narrated step, `--manual` mode) | interpret the sentence |
 
+A recording saved after **Try on sample** in Desktop also has `sample_check`
+(`{"verified": bool, "simulated", "skipped", "failed", "check_passed"}`). Unless `verified` is
+`true`, say in the new skill that it is unverified and that its first run should be supervised.
+
 `t` is seconds since the first step. A `navigate` right after a `click` or `enter` is usually the
 result of that action, not a separate step.
 
