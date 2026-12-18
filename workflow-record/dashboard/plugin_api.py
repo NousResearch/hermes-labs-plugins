@@ -11,6 +11,10 @@ Routes (all JSON):
 * ``POST /discard`` ``{"recording": id}`` drop the recording or preview: nothing is written and nothing is sent
 * ``POST /review`` same body as ``/save``: the preview exactly as ``/save`` would write it with those
   choices (every URL, selector, label and the file name through the saver's scrubber); writes nothing
+* ``POST /sample`` same body as ``/review`` plus ``"sample"`` (a saved copy of the starting page's
+  HTML) and ``"expect"`` (text the page must show): checks every step against that page read-only,
+  each ``simulated`` / ``skipped`` / ``failed``, and whether the draft is ``verified``. Loads, clicks,
+  types and submits nothing and writes nothing; ``/save`` records the verdict as ``sample_check``
 * ``POST /save``    ``{"recording": id, "slug"?, "redact"?: [step index...], "hide"?: ["url" | "name" |
   "<i>.url|selector|text"...]}`` write it with those values hidden (and scrubbed from every other saved field);
   returns the path and the ``/learn`` line the Desktop page offers to send
@@ -71,6 +75,11 @@ class SaveBody(RecordingBody):
     hide: List[str] = Field(default_factory=list, max_length=30_000)
 
 
+class SampleBody(SaveBody):
+    sample: str = Field(default="", max_length=2_000_000)
+    expect: str = Field(default="", max_length=500)
+
+
 def _refuse(exc: Exception) -> HTTPException:
     code = getattr(exc, "code", "failed")
     return HTTPException(status_code=409, detail={"code": code, "message": str(exc)})
@@ -129,6 +138,16 @@ async def review(body: SaveBody) -> Dict[str, Any]:
     _, session = _plugin()
     try:
         return await asyncio.to_thread(session.SESSION.review, body.recording, body.slug, body.redact, body.hide)
+    except session.SessionError as exc:
+        raise _refuse(exc) from exc
+
+
+@router.post("/sample")
+async def sample(body: SampleBody) -> Dict[str, Any]:
+    _, session = _plugin()
+    try:
+        return await asyncio.to_thread(session.SESSION.sample, body.recording, body.slug, body.redact, body.hide,
+                                       body.sample, body.expect)
     except session.SessionError as exc:
         raise _refuse(exc) from exc
 

@@ -51,7 +51,17 @@ The Desktop page does the same recording with a picker, a visible indicator and 
    selectors, labels and typed values, including percent-encoded copies. Hiding a file name
    changes it to `recording-<time>.json`. **Discard** deletes the recording: nothing is
    written and nothing is sent.
-5. **Save recording** writes the file (owner-only, same place as `hermes record`). Sending it to
+5. **Try on sample** (optional, on the review screen) checks the draft before you trust it. Paste
+   or load a saved copy of the starting page (its HTML) and write a success check: text the page
+   must show. Hermes reads that copy only. It loads, clicks, types and submits nothing, even
+   when the recording submits a form. Each step shows **Simulated** (its element and label are
+   on the sample), **Skipped** (a later page, a hidden element) or **Failed** (the element is
+   missing or its label changed, for example a button renamed from "Check status" to "Track
+   order"). The draft reads **Verified on sample** only when no step failed and your check
+   passed; changing a Hide choice afterwards makes it **Unverified** again. Saving records the
+   verdict in the file as `sample_check` (`verified`, step counts, whether your check passed).
+   The sample covers the starting page only: steps after the first page change are skipped.
+6. **Save recording** writes the file (owner-only, same place as `hermes record`). Sending it to
    your model is a separate button: the page first says that the recording goes, as a chat
    message, to the model the chat uses (it names it), which then writes the replay skill.
    **Send to /learn** opens a fresh chat for the agent that saved the file. If the agent or
