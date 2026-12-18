@@ -28,6 +28,8 @@ answer names that profile so the chat handoff goes to its agent.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import re
 import secrets
 import threading
@@ -38,6 +40,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from . import target_lock
+from .sample import try_on_sample
 from .recording import _SECRET_PARAM_RE, build_recording, is_secret_placeholder, recordings_dir, safe_slug, save_recording
 
 SKILL_REF = "workflow-record:replay-recording"
@@ -225,6 +228,10 @@ def redact_recording(recording: Dict[str, Any], indices: Iterable[int] = (),
     return rec, [old for old, _ in hidden]
 
 
+def _fingerprint(doc: Dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
 class TeachSession:
     """The recorder state machine behind the Desktop Teach page (thread-safe).
 
@@ -255,6 +262,9 @@ class TeachSession:
         self.started_at = ""
         self.events: List[Dict[str, Any]] = []
         self.preview: Optional[Dict[str, Any]] = None
+        #: The last Try-on-sample result for this preview, with the fingerprint of the exact
+        #: document it checked (``_fingerprint``): a save with other Hide choices is not verified.
+        self.sample_result: Optional[Dict[str, Any]] = None
         self.error = ""
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -305,6 +315,8 @@ class TeachSession:
             out["preview"] = {**{k: v for k, v in self.preview.items() if k != "steps"},
                               "name": recording_name(self.tab.get("title", "")),
                               "steps": preview_steps(self.preview)}
+            if self.sample_result is not None:
+                out["preview"]["sample"] = {k: v for k, v in self.sample_result.items() if k != "fingerprint"}
         return out
 
     def start(self, ws_url: str, target_id: str, record: Any, timeout: float = 20.0) -> Dict[str, Any]:
@@ -441,6 +453,23 @@ class TeachSession:
                     "preview": {**{k: v for k, v in doc.items() if k != "steps"}, "name": stem,
                                 "steps": preview_steps(doc)}}
 
+    def sample(self, recording: str, slug: str = "", redact: Iterable[int] = (), hide: Iterable[str] = (),
+               sample: str = "", expect: str = "") -> Dict[str, Any]:
+        """Try previewed ``recording``, as ``save`` would write it with these Hide choices, on the
+        read-only ``sample`` page (``sample.try_on_sample``) against the user's ``expect`` check.
+        Loads, clicks, types and submits nothing; writes nothing. The verdict is kept for ``save``."""
+        with self._lock:
+            self._refuse_foreign()
+            self._claim(recording, ("preview",), "no_preview", "stop a recording before trying it")
+            doc, _stem = self._redacted_locked(slug, redact, hide)
+        result = try_on_sample(doc, sample, expect)
+        with self._lock:
+            if self.id != recording or self.state != "preview":
+                raise SessionError("stale", "that recording was replaced; the Teach page shows the current one")
+            self.sample_result = {**result, "fingerprint": _fingerprint(doc)}
+            self.rev += 1
+            return {"id": self.id, "rev": self.rev, **result}
+
     def save(self, recording: str, slug: str = "", redact: Iterable[int] = (),
              hide: Iterable[str] = ()) -> Dict[str, Any]:
         """Write previewed ``recording`` with ``redact``/``hide`` applied (``redact_recording``;
@@ -452,6 +481,13 @@ class TeachSession:
             if not self.preview or not self.preview.get("steps"):
                 raise SessionError("empty", "the recording has no steps; nothing to save")
             recording_doc, stem = self._redacted_locked(slug, redact, hide)
+            tried = self.sample_result
+            if tried is not None:
+                # Verified only if the file written is the very document that passed the sample.
+                counts = tried["counts"]
+                recording_doc = {**recording_doc, "sample_check": {
+                    "verified": bool(tried["verified"]) and tried["fingerprint"] == _fingerprint(recording_doc),
+                    **counts, "check_passed": bool(tried["check"]["passed"])}}
             path = save_recording(recording_doc, stem, self._target_dir)
             owner = self._owner[1]
             self._reset()
