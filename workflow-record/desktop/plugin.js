@@ -710,6 +710,326 @@ const LOCALES = {
   }
 }
 
+// "Try on sample" strings, merged into every locale at registration.
+const SAMPLE_LOCALES = {
+  en: {
+    sampleTitle: 'Try on sample',
+    sampleHint:
+      'Before trusting this draft, check it against a saved copy of the starting page and say what success looks like. Only that copy is read: nothing is loaded, clicked, typed or submitted, even if the recording submits a form.',
+    samplePage: 'Sample page (HTML)',
+    sampleFile: 'Load a saved page…',
+    sampleExpect: 'Success check: the page shows',
+    sampleRun: 'Try on sample',
+    sampleRunning: 'Trying…',
+    sampleVerified: 'Verified on sample',
+    sampleUnverified: 'Unverified',
+    sampleNotTried: 'Not tried on a sample yet, so this draft is unverified.',
+    sampleNoCheck: 'Add a success check: without one the draft stays unverified.',
+    sampleCheckPassed: x => `Your check passed: the sample shows “${x}”.`,
+    sampleCheckFailed: x => `Your check failed: the sample does not show “${x}”.`,
+    sampleCounts: (a, b, c) => `${a} simulated · ${b} skipped · ${c} failed`,
+    sampleNothingDone: 'Nothing was loaded, clicked, typed or submitted.',
+    sampleStale: 'You changed Hide choices after the try, so the draft is unverified again. Try it again.',
+    outcome_simulated: 'Simulated',
+    outcome_skipped: 'Skipped',
+    outcome_failed: 'Failed',
+    why_manual: 'A narrated step: nothing on the page to check.',
+    why_hidden_element: 'Its element was hidden in review, so it cannot be looked up.',
+    why_unreadable_selector: 'Its element is described in a form this check cannot read.',
+    why_missing: 'Its element is not on the sample page.',
+    why_label_changed: (a, b) => `The label changed: recorded “${a}”, the sample shows “${b}”.`,
+    why_submit: 'Element and label match. Not clicked, so the form was not submitted.',
+    why_click: 'Element and label match. Not clicked.',
+    why_secret_input: 'The field is there. A hidden value comes from the vault at replay; nothing typed.',
+    why_input: 'The field is there. Nothing typed.',
+    why_enter: 'The element is there. Enter not pressed, so nothing was submitted.',
+    why_navigate: 'A later page: the sample is one read-only page and nothing was loaded.',
+    why_later_page: 'On a later page the sample does not include.',
+    why_unknown: 'Not checkable on a sample page.'
+  },
+  de: {
+    sampleTitle: 'An Beispiel testen',
+    sampleHint:
+      'Bevor du diesem Entwurf vertraust, prüfe ihn an einer gespeicherten Kopie der Startseite und gib an, woran Erfolg erkennbar ist. Nur diese Kopie wird gelesen: Nichts wird geladen, geklickt, getippt oder abgeschickt, auch wenn die Aufzeichnung ein Formular abschickt.',
+    samplePage: 'Beispielseite (HTML)',
+    sampleFile: 'Gespeicherte Seite laden…',
+    sampleExpect: 'Erfolgsprüfung: Die Seite zeigt',
+    sampleRun: 'An Beispiel testen',
+    sampleRunning: 'Wird getestet…',
+    sampleVerified: 'Am Beispiel bestätigt',
+    sampleUnverified: 'Nicht bestätigt',
+    sampleNotTried: 'Noch nicht an einem Beispiel getestet, daher ist dieser Entwurf nicht bestätigt.',
+    sampleNoCheck: 'Füge eine Erfolgsprüfung hinzu: Ohne sie bleibt der Entwurf unbestätigt.',
+    sampleCheckPassed: x => `Deine Prüfung ist bestanden: Das Beispiel zeigt „${x}“.`,
+    sampleCheckFailed: x => `Deine Prüfung ist fehlgeschlagen: Das Beispiel zeigt „${x}“ nicht.`,
+    sampleCounts: (a, b, c) => `${a} simuliert · ${b} übersprungen · ${c} fehlgeschlagen`,
+    sampleNothingDone: 'Nichts wurde geladen, geklickt, getippt oder abgeschickt.',
+    sampleStale: 'Du hast nach dem Test die Verbergen-Auswahl geändert, daher ist der Entwurf wieder unbestätigt. Teste ihn erneut.',
+    outcome_simulated: 'Simuliert',
+    outcome_skipped: 'Übersprungen',
+    outcome_failed: 'Fehlgeschlagen',
+    why_manual: 'Ein beschriebener Schritt: nichts auf der Seite zu prüfen.',
+    why_hidden_element: 'Sein Element wurde in der Prüfung verborgen und kann nicht gesucht werden.',
+    why_unreadable_selector: 'Sein Element ist in einer Form beschrieben, die diese Prüfung nicht lesen kann.',
+    why_missing: 'Sein Element fehlt auf der Beispielseite.',
+    why_label_changed: (a, b) => `Die Beschriftung hat sich geändert: aufgezeichnet „${a}“, das Beispiel zeigt „${b}“.`,
+    why_submit: 'Element und Beschriftung passen. Nicht geklickt, das Formular wurde also nicht abgeschickt.',
+    why_click: 'Element und Beschriftung passen. Nicht geklickt.',
+    why_secret_input: 'Das Feld ist vorhanden. Ein verborgener Wert kommt bei der Wiedergabe aus dem Tresor; nichts getippt.',
+    why_input: 'Das Feld ist vorhanden. Nichts getippt.',
+    why_enter: 'Das Element ist vorhanden. Enter nicht gedrückt, also nichts abgeschickt.',
+    why_navigate: 'Eine spätere Seite: Das Beispiel ist eine einzige schreibgeschützte Seite, nichts wurde geladen.',
+    why_later_page: 'Auf einer späteren Seite, die das Beispiel nicht enthält.',
+    why_unknown: 'Auf einer Beispielseite nicht prüfbar.'
+  },
+  es: {
+    sampleTitle: 'Probar con una muestra',
+    sampleHint:
+      'Antes de confiar en este borrador, compruébalo con una copia guardada de la página inicial e indica cómo se ve el éxito. Solo se lee esa copia: no se carga, pulsa, escribe ni envía nada, aunque la grabación envíe un formulario.',
+    samplePage: 'Página de muestra (HTML)',
+    sampleFile: 'Cargar una página guardada…',
+    sampleExpect: 'Comprobación de éxito: la página muestra',
+    sampleRun: 'Probar con una muestra',
+    sampleRunning: 'Probando…',
+    sampleVerified: 'Verificado con la muestra',
+    sampleUnverified: 'Sin verificar',
+    sampleNotTried: 'Aún no se ha probado con una muestra, así que este borrador está sin verificar.',
+    sampleNoCheck: 'Añade una comprobación de éxito: sin ella el borrador queda sin verificar.',
+    sampleCheckPassed: x => `Tu comprobación pasó: la muestra muestra «${x}».`,
+    sampleCheckFailed: x => `Tu comprobación falló: la muestra no muestra «${x}».`,
+    sampleCounts: (a, b, c) => `${a} simulados · ${b} omitidos · ${c} fallidos`,
+    sampleNothingDone: 'No se cargó, pulsó, escribió ni envió nada.',
+    sampleStale: 'Cambiaste las opciones de Ocultar después de la prueba, así que el borrador vuelve a estar sin verificar. Pruébalo otra vez.',
+    outcome_simulated: 'Simulado',
+    outcome_skipped: 'Omitido',
+    outcome_failed: 'Fallido',
+    why_manual: 'Un paso narrado: nada que comprobar en la página.',
+    why_hidden_element: 'Su elemento se ocultó en la revisión, así que no se puede buscar.',
+    why_unreadable_selector: 'Su elemento está descrito de una forma que esta comprobación no puede leer.',
+    why_missing: 'Su elemento no está en la página de muestra.',
+    why_label_changed: (a, b) => `La etiqueta cambió: se grabó «${a}», la muestra muestra «${b}».`,
+    why_submit: 'El elemento y la etiqueta coinciden. No se pulsó, así que el formulario no se envió.',
+    why_click: 'El elemento y la etiqueta coinciden. No se pulsó.',
+    why_secret_input: 'El campo está. Un valor oculto viene de la bóveda al reproducir; no se escribió nada.',
+    why_input: 'El campo está. No se escribió nada.',
+    why_enter: 'El elemento está. No se pulsó Intro, así que no se envió nada.',
+    why_navigate: 'Una página posterior: la muestra es una sola página de solo lectura y no se cargó nada.',
+    why_later_page: 'En una página posterior que la muestra no incluye.',
+    why_unknown: 'No se puede comprobar en una página de muestra.'
+  },
+  fr: {
+    sampleTitle: 'Essayer sur un exemple',
+    sampleHint:
+      'Avant de faire confiance à ce brouillon, vérifiez-le sur une copie enregistrée de la page de départ et indiquez à quoi ressemble la réussite. Seule cette copie est lue : rien n’est chargé, cliqué, saisi ni envoyé, même si l’enregistrement envoie un formulaire.',
+    samplePage: 'Page d’exemple (HTML)',
+    sampleFile: 'Charger une page enregistrée…',
+    sampleExpect: 'Vérification de réussite : la page affiche',
+    sampleRun: 'Essayer sur un exemple',
+    sampleRunning: 'Essai…',
+    sampleVerified: 'Vérifié sur l’exemple',
+    sampleUnverified: 'Non vérifié',
+    sampleNotTried: 'Pas encore essayé sur un exemple, ce brouillon n’est donc pas vérifié.',
+    sampleNoCheck: 'Ajoutez une vérification de réussite : sans elle le brouillon reste non vérifié.',
+    sampleCheckPassed: x => `Votre vérification a réussi : l’exemple affiche « ${x} ».`,
+    sampleCheckFailed: x => `Votre vérification a échoué : l’exemple n’affiche pas « ${x} ».`,
+    sampleCounts: (a, b, c) => `${a} simulées · ${b} ignorées · ${c} en échec`,
+    sampleNothingDone: 'Rien n’a été chargé, cliqué, saisi ni envoyé.',
+    sampleStale: 'Vous avez modifié les choix Masquer après l’essai, le brouillon n’est donc plus vérifié. Réessayez.',
+    outcome_simulated: 'Simulée',
+    outcome_skipped: 'Ignorée',
+    outcome_failed: 'En échec',
+    why_manual: 'Une étape décrite : rien à vérifier sur la page.',
+    why_hidden_element: 'Son élément a été masqué lors de la relecture, il ne peut donc pas être retrouvé.',
+    why_unreadable_selector: 'Son élément est décrit sous une forme que cette vérification ne sait pas lire.',
+    why_missing: 'Son élément n’est pas sur la page d’exemple.',
+    why_label_changed: (a, b) => `Le libellé a changé : enregistré « ${a} », l’exemple affiche « ${b} ».`,
+    why_submit: 'Élément et libellé correspondent. Pas cliqué, le formulaire n’a donc pas été envoyé.',
+    why_click: 'Élément et libellé correspondent. Pas cliqué.',
+    why_secret_input: 'Le champ est là. Une valeur masquée vient du coffre lors de la relecture ; rien saisi.',
+    why_input: 'Le champ est là. Rien saisi.',
+    why_enter: 'L’élément est là. Entrée non pressée, donc rien envoyé.',
+    why_navigate: 'Une page suivante : l’exemple est une seule page en lecture seule et rien n’a été chargé.',
+    why_later_page: 'Sur une page suivante que l’exemple n’inclut pas.',
+    why_unknown: 'Non vérifiable sur une page d’exemple.'
+  },
+  ja: {
+    sampleTitle: 'サンプルで試す',
+    sampleHint:
+      'この下書きを信頼する前に、開始ページの保存コピーで確認し、成功の条件を指定してください。読み取るのはそのコピーだけです。録画にフォーム送信が含まれていても、読み込み・クリック・入力・送信は一切行いません。',
+    samplePage: 'サンプルページ(HTML)',
+    sampleFile: '保存したページを読み込む…',
+    sampleExpect: '成功条件:ページに表示される文字',
+    sampleRun: 'サンプルで試す',
+    sampleRunning: '試しています…',
+    sampleVerified: 'サンプルで確認済み',
+    sampleUnverified: '未確認',
+    sampleNotTried: 'まだサンプルで試していないため、この下書きは未確認です。',
+    sampleNoCheck: '成功条件を追加してください。条件がないと下書きは未確認のままです。',
+    sampleCheckPassed: x => `条件を満たしました:サンプルに「${x}」が表示されています。`,
+    sampleCheckFailed: x => `条件を満たしていません:サンプルに「${x}」は表示されていません。`,
+    sampleCounts: (a, b, c) => `シミュレート ${a} · スキップ ${b} · 失敗 ${c}`,
+    sampleNothingDone: '読み込み・クリック・入力・送信は一切行っていません。',
+    sampleStale: '試した後に非表示の選択を変更したため、下書きは再び未確認です。もう一度試してください。',
+    outcome_simulated: 'シミュレート',
+    outcome_skipped: 'スキップ',
+    outcome_failed: '失敗',
+    why_manual: '説明だけのステップです。ページ上で確認するものはありません。',
+    why_hidden_element: '確認画面で要素を非表示にしたため、探せません。',
+    why_unreadable_selector: 'この確認では読めない形式で要素が記述されています。',
+    why_missing: '要素がサンプルページにありません。',
+    why_label_changed: (a, b) => `ラベルが変わりました:録画時は「${a}」、サンプルでは「${b}」です。`,
+    why_submit: '要素とラベルは一致。クリックしていないので、フォームは送信されていません。',
+    why_click: '要素とラベルは一致。クリックはしていません。',
+    why_secret_input: 'フィールドはあります。非表示の値は再生時に保管庫から入力されます。何も入力していません。',
+    why_input: 'フィールドはあります。何も入力していません。',
+    why_enter: '要素はあります。Enter は押していないので、何も送信されていません。',
+    why_navigate: '後続のページです。サンプルは読み取り専用の 1 ページで、何も読み込んでいません。',
+    why_later_page: 'サンプルに含まれない後続のページにあります。',
+    why_unknown: 'サンプルページでは確認できません。'
+  },
+  zh: {
+    sampleTitle: '用样例试一试',
+    sampleHint:
+      '在信任这份草稿之前,先用起始页的保存副本检查它,并说明成功的标准。只会读取该副本:不会加载、点击、输入或提交任何内容,即使录制中提交了表单。',
+    samplePage: '样例页面(HTML)',
+    sampleFile: '载入已保存的页面…',
+    sampleExpect: '成功检查:页面显示',
+    sampleRun: '用样例试一试',
+    sampleRunning: '正在试…',
+    sampleVerified: '已在样例上验证',
+    sampleUnverified: '未验证',
+    sampleNotTried: '尚未在样例上试过,因此这份草稿未验证。',
+    sampleNoCheck: '请添加成功检查:没有它,草稿将保持未验证。',
+    sampleCheckPassed: x => `你的检查已通过:样例显示“${x}”。`,
+    sampleCheckFailed: x => `你的检查未通过:样例未显示“${x}”。`,
+    sampleCounts: (a, b, c) => `模拟 ${a} · 跳过 ${b} · 失败 ${c}`,
+    sampleNothingDone: '没有加载、点击、输入或提交任何内容。',
+    sampleStale: '试过之后你更改了隐藏选项,因此草稿又变为未验证。请再试一次。',
+    outcome_simulated: '模拟',
+    outcome_skipped: '跳过',
+    outcome_failed: '失败',
+    why_manual: '叙述性步骤:页面上没有可检查的内容。',
+    why_hidden_element: '它的元素在审阅时被隐藏,无法查找。',
+    why_unreadable_selector: '它的元素以此检查无法读取的形式描述。',
+    why_missing: '样例页面上没有它的元素。',
+    why_label_changed: (a, b) => `标签已更改:录制时为“${a}”,样例显示“${b}”。`,
+    why_submit: '元素和标签一致。未点击,因此表单未提交。',
+    why_click: '元素和标签一致。未点击。',
+    why_secret_input: '字段存在。隐藏的值在回放时从保管库填入;未输入任何内容。',
+    why_input: '字段存在。未输入任何内容。',
+    why_enter: '元素存在。未按回车,因此未提交任何内容。',
+    why_navigate: '后续页面:样例是单个只读页面,未加载任何内容。',
+    why_later_page: '位于样例未包含的后续页面。',
+    why_unknown: '无法在样例页面上检查。'
+  },
+  'zh-hant': {
+    sampleTitle: '用範例試一試',
+    sampleHint:
+      '在信任這份草稿之前,先用起始頁的儲存副本檢查它,並說明成功的標準。只會讀取該副本:不會載入、點擊、輸入或送出任何內容,即使錄製中送出了表單。',
+    samplePage: '範例頁面(HTML)',
+    sampleFile: '載入已儲存的頁面…',
+    sampleExpect: '成功檢查:頁面顯示',
+    sampleRun: '用範例試一試',
+    sampleRunning: '正在試…',
+    sampleVerified: '已在範例上驗證',
+    sampleUnverified: '未驗證',
+    sampleNotTried: '尚未在範例上試過,因此這份草稿未驗證。',
+    sampleNoCheck: '請加入成功檢查:沒有它,草稿將保持未驗證。',
+    sampleCheckPassed: x => `你的檢查已通過:範例顯示「${x}」。`,
+    sampleCheckFailed: x => `你的檢查未通過:範例未顯示「${x}」。`,
+    sampleCounts: (a, b, c) => `模擬 ${a} · 略過 ${b} · 失敗 ${c}`,
+    sampleNothingDone: '沒有載入、點擊、輸入或送出任何內容。',
+    sampleStale: '試過之後你變更了隱藏選項,因此草稿又變為未驗證。請再試一次。',
+    outcome_simulated: '模擬',
+    outcome_skipped: '略過',
+    outcome_failed: '失敗',
+    why_manual: '敘述性步驟:頁面上沒有可檢查的內容。',
+    why_hidden_element: '它的元素在檢閱時被隱藏,無法尋找。',
+    why_unreadable_selector: '它的元素以此檢查無法讀取的形式描述。',
+    why_missing: '範例頁面上沒有它的元素。',
+    why_label_changed: (a, b) => `標籤已變更:錄製時為「${a}」,範例顯示「${b}」。`,
+    why_submit: '元素和標籤一致。未點擊,因此表單未送出。',
+    why_click: '元素和標籤一致。未點擊。',
+    why_secret_input: '欄位存在。隱藏的值在重播時從保管庫填入;未輸入任何內容。',
+    why_input: '欄位存在。未輸入任何內容。',
+    why_enter: '元素存在。未按 Enter,因此未送出任何內容。',
+    why_navigate: '後續頁面:範例是單一唯讀頁面,未載入任何內容。',
+    why_later_page: '位於範例未包含的後續頁面。',
+    why_unknown: '無法在範例頁面上檢查。'
+  },
+  ru: {
+    sampleTitle: 'Проверить на образце',
+    sampleHint:
+      'Прежде чем доверять этому черновику, проверьте его на сохранённой копии начальной страницы и укажите, как выглядит успех. Читается только эта копия: ничего не загружается, не нажимается, не вводится и не отправляется, даже если запись отправляет форму.',
+    samplePage: 'Страница-образец (HTML)',
+    sampleFile: 'Загрузить сохранённую страницу…',
+    sampleExpect: 'Проверка успеха: страница показывает',
+    sampleRun: 'Проверить на образце',
+    sampleRunning: 'Проверяем…',
+    sampleVerified: 'Проверено на образце',
+    sampleUnverified: 'Не проверено',
+    sampleNotTried: 'Ещё не проверено на образце, поэтому черновик не проверен.',
+    sampleNoCheck: 'Добавьте проверку успеха: без неё черновик остаётся непроверенным.',
+    sampleCheckPassed: x => `Ваша проверка пройдена: образец показывает «${x}».`,
+    sampleCheckFailed: x => `Ваша проверка не пройдена: образец не показывает «${x}».`,
+    sampleCounts: (a, b, c) => `смоделировано ${a} · пропущено ${b} · с ошибкой ${c}`,
+    sampleNothingDone: 'Ничего не загружено, не нажато, не введено и не отправлено.',
+    sampleStale: 'После проверки вы изменили выбор «Скрыть», поэтому черновик снова не проверен. Проверьте ещё раз.',
+    outcome_simulated: 'Смоделировано',
+    outcome_skipped: 'Пропущено',
+    outcome_failed: 'Ошибка',
+    why_manual: 'Описанный шаг: на странице нечего проверять.',
+    why_hidden_element: 'Его элемент скрыт при просмотре, поэтому его нельзя найти.',
+    why_unreadable_selector: 'Его элемент описан в форме, которую эта проверка не умеет читать.',
+    why_missing: 'Его элемента нет на странице-образце.',
+    why_label_changed: (a, b) => `Подпись изменилась: записано «${a}», образец показывает «${b}».`,
+    why_submit: 'Элемент и подпись совпадают. Не нажато, поэтому форма не отправлена.',
+    why_click: 'Элемент и подпись совпадают. Не нажато.',
+    why_secret_input: 'Поле на месте. Скрытое значение при воспроизведении берётся из хранилища; ничего не введено.',
+    why_input: 'Поле на месте. Ничего не введено.',
+    why_enter: 'Элемент на месте. Enter не нажат, поэтому ничего не отправлено.',
+    why_navigate: 'Следующая страница: образец — одна страница только для чтения, ничего не загружено.',
+    why_later_page: 'На следующей странице, которой нет в образце.',
+    why_unknown: 'Нельзя проверить на странице-образце.'
+  },
+  ar: {
+    sampleTitle: 'جرّب على عيّنة',
+    sampleHint:
+      'قبل الوثوق بهذه المسودة، تحقّق منها على نسخة محفوظة من صفحة البداية وحدّد شكل النجاح. تُقرأ تلك النسخة فقط: لا يُحمَّل شيء ولا يُنقر ولا يُكتب ولا يُرسل، حتى لو كان التسجيل يرسل نموذجًا.',
+    samplePage: 'صفحة العيّنة (HTML)',
+    sampleFile: 'تحميل صفحة محفوظة…',
+    sampleExpect: 'فحص النجاح: تعرض الصفحة',
+    sampleRun: 'جرّب على عيّنة',
+    sampleRunning: 'جارٍ التجربة…',
+    sampleVerified: 'تم التحقق على العيّنة',
+    sampleUnverified: 'غير مُتحقَّق منها',
+    sampleNotTried: 'لم تُجرَّب على عيّنة بعد، لذلك هذه المسودة غير مُتحقَّق منها.',
+    sampleNoCheck: 'أضف فحص نجاح: من دونه تبقى المسودة غير مُتحقَّق منها.',
+    sampleCheckPassed: x => `نجح فحصك: تعرض العيّنة «${x}».`,
+    sampleCheckFailed: x => `فشل فحصك: لا تعرض العيّنة «${x}».`,
+    sampleCounts: (a, b, c) => `${a} محاكاة · ${b} متخطّاة · ${c} فاشلة`,
+    sampleNothingDone: 'لم يُحمَّل شيء ولم يُنقر ولم يُكتب ولم يُرسل.',
+    sampleStale: 'غيّرت خيارات الإخفاء بعد التجربة، لذلك عادت المسودة غير مُتحقَّق منها. جرّبها مرة أخرى.',
+    outcome_simulated: 'محاكاة',
+    outcome_skipped: 'متخطّاة',
+    outcome_failed: 'فاشلة',
+    why_manual: 'خطوة موصوفة: لا شيء للتحقق منه في الصفحة.',
+    why_hidden_element: 'أُخفي عنصرها في المراجعة، لذلك لا يمكن البحث عنه.',
+    why_unreadable_selector: 'عنصرها موصوف بصيغة لا يستطيع هذا الفحص قراءتها.',
+    why_missing: 'عنصرها غير موجود في صفحة العيّنة.',
+    why_label_changed: (a, b) => `تغيّرت التسمية: سُجّلت «${a}»، وتعرض العيّنة «${b}».`,
+    why_submit: 'العنصر والتسمية متطابقان. لم يُنقر، لذلك لم يُرسل النموذج.',
+    why_click: 'العنصر والتسمية متطابقان. لم يُنقر.',
+    why_secret_input: 'الحقل موجود. تأتي القيمة المخفية من الخزنة عند الإعادة؛ لم يُكتب شيء.',
+    why_input: 'الحقل موجود. لم يُكتب شيء.',
+    why_enter: 'العنصر موجود. لم يُضغط Enter، لذلك لم يُرسل شيء.',
+    why_navigate: 'صفحة لاحقة: العيّنة صفحة واحدة للقراءة فقط ولم يُحمَّل شيء.',
+    why_later_page: 'في صفحة لاحقة لا تتضمنها العيّنة.',
+    why_unknown: 'لا يمكن التحقق منها في صفحة عيّنة.'
+  }
+}
+for (const [lang, strings] of Object.entries(SAMPLE_LOCALES)) LOCALES[lang] = { ...LOCALES[lang], ...strings }
+
 // One shared view of the backend session for the page and the titlebar chip.
 const BLANK = { id: '', rev: 0, instance: '', state: 'idle', tab: {}, events: 0, error: '' }
 const $teach = atom(BLANK)
@@ -1070,11 +1390,135 @@ export function reviewedView(preview, hide, review) {
   return { preview: { ...preview, url: scrubbed.url ?? preview.url, name: scrubbed.name || preview.name, steps }, ready }
 }
 
+// The sample verdict as the page should show it: a result tried with other Hide choices than the
+// ones on screen does not vouch for what Save would write.
+export function sampleVerdict(result, hideKey) {
+  if (!result) return { state: 'untried', verified: false }
+  if (result.key !== hideKey) return { state: 'stale', verified: false }
+  return { state: 'tried', verified: !!result.verified }
+}
+
+const OUTCOME_VARIANT = { simulated: 'success', skipped: 'muted', failed: 'destructive' }
+
+// "Try on sample": check the draft against a saved copy of the starting page and the user's own
+// success check. The backend reads that copy only; nothing is loaded, clicked, typed or submitted.
+function SampleTry({ t, ctx, status, choices, hideKey, steps, result, onResult }) {
+  const [page, setPage] = useState('')
+  const [expect, setExpect] = useState('')
+  const [busy, setBusy] = useState(false)
+  const verdict = sampleVerdict(result, hideKey)
+  const run = () => {
+    const gen = routeGen
+    setBusy(true)
+    teachRequest(ctx, '/sample', status, { ...choices, sample: page, expect })
+      .then(res => {
+        if (gen === routeGen && res?.id === status.id) onResult({ ...res, key: hideKey })
+      })
+      .catch(refusal(ctx, t, gen))
+      .finally(() => setBusy(false))
+  }
+  const loadFile = e => {
+    const file = e?.target?.files?.[0]
+    if (file && typeof file.text === 'function') file.text().then(setPage)
+  }
+  const byIndex = new Map((verdict.state === 'tried' ? result.steps || [] : []).map(s => [s.index, s]))
+  const why = s => (s.code === 'label_changed' ? t('why_label_changed', s.recorded, s.shown) : t(`why_${s.code}`))
+  return jsxs('div', {
+    'data-teach-sample': verdict.state,
+    'data-teach-verified': verdict.verified ? 'true' : 'false',
+    style: { ...card, display: 'flex', flexDirection: 'column', gap: 8 },
+    children: [
+      jsxs('div', {
+        style: row,
+        children: [
+          jsx('span', { className: 'font-medium', children: t('sampleTitle') }),
+          jsx(Badge, { variant: verdict.verified ? 'success' : 'warn', children: verdict.verified ? t('sampleVerified') : t('sampleUnverified') })
+        ]
+      }),
+      jsx('p', { className: 'text-sm', style: muted, children: t('sampleHint') }),
+      jsxs('label', {
+        style: { display: 'flex', flexDirection: 'column', gap: 4 },
+        className: 'text-xs',
+        children: [
+          t('samplePage'),
+          jsx('textarea', {
+            'data-teach-sample-page': true,
+            rows: 4,
+            value: page,
+            spellCheck: false,
+            onChange: e => setPage(e.target.value),
+            style: { fontFamily: 'var(--font-mono, monospace)', fontSize: 12, width: '100%' }
+          })
+        ]
+      }),
+      jsxs('label', { className: 'text-xs', style: { ...row, ...muted }, children: [t('sampleFile'), jsx('input', { type: 'file', accept: '.html,.htm,text/html', onChange: loadFile })] }),
+      jsxs('label', {
+        style: { display: 'flex', flexDirection: 'column', gap: 4 },
+        className: 'text-xs',
+        children: [
+          t('sampleExpect'),
+          jsx('input', { 'data-teach-sample-expect': true, type: 'text', value: expect, onChange: e => setExpect(e.target.value) })
+        ]
+      }),
+      jsx('div', {
+        style: row,
+        children: jsx(Button, { variant: 'secondary', disabled: busy || !page.trim() || steps.length === 0, onClick: run, children: busy ? t('sampleRunning') : t('sampleRun') })
+      }),
+      verdict.state === 'untried' ? jsx('p', { className: 'text-xs', style: muted, children: t('sampleNotTried') }) : null,
+      verdict.state === 'stale' ? jsx('p', { className: 'text-xs', 'data-teach-sample-stale': true, children: t('sampleStale') }) : null,
+      verdict.state === 'tried'
+        ? jsxs('div', {
+            'data-teach-sample-result': true,
+            style: { display: 'flex', flexDirection: 'column', gap: 6 },
+            children: [
+              jsx('p', {
+                className: 'text-sm',
+                'data-teach-sample-check': result.check?.passed ? 'passed' : 'failed',
+                children: !result.check?.expect
+                  ? t('sampleNoCheck')
+                  : result.check.passed
+                    ? t('sampleCheckPassed', result.check.expect)
+                    : t('sampleCheckFailed', result.check.expect)
+              }),
+              jsx('p', {
+                className: 'text-xs',
+                style: muted,
+                children: `${t('sampleCounts', result.counts?.simulated ?? 0, result.counts?.skipped ?? 0, result.counts?.failed ?? 0)} · ${t('sampleNothingDone')}`
+              }),
+              jsx('ol', {
+                style: { display: 'flex', flexDirection: 'column', gap: 4, margin: 0, paddingLeft: 18 },
+                children: steps.map(step => {
+                  const s = byIndex.get(step.index)
+                  if (!s) return null
+                  return jsxs(
+                    'li',
+                    {
+                      'data-teach-sample-step': s.outcome,
+                      className: 'text-sm',
+                      style: { ...row, alignItems: 'baseline', flexWrap: 'wrap' },
+                      children: [
+                        jsx(Badge, { variant: OUTCOME_VARIANT[s.outcome] || 'muted', children: t(`outcome_${s.outcome}`) }),
+                        jsx('span', { className: 'font-medium', children: stepLabel(t, step) }),
+                        jsx('span', { className: 'text-xs', style: muted, children: why(s) })
+                      ]
+                    },
+                    step.index
+                  )
+                })
+              })
+            ]
+          })
+        : null
+    ]
+  })
+}
+
 function Preview({ t, ctx, status, onChange, onSaved }) {
   // Hide keys: "url" (starting page), "name" (file name), "<index>.<url|selector|text|value>".
   const [hide, setHide] = useState(() => new Set())
   const [busy, setBusy] = useState(false)
   const [review, setReview] = useState(null)
+  const [sample, setSample] = useState(null)
   const base = status.preview || {}
   const hideKey = reviewKey(hide)
   useEffect(() => {
@@ -1174,6 +1618,7 @@ function Preview({ t, ctx, status, onChange, onSaved }) {
               )
             )
           }),
+      jsx(SampleTry, { t, ctx, status, choices: saveChoices(base, hide), hideKey, steps, result: sample, onResult: setSample }),
       jsxs('div', {
         style: row,
         children: [

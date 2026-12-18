@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -45,8 +48,7 @@ SAMPLE = """<!doctype html><title>Orders</title>
 def _session(home: Path) -> TeachSession:
     session = TeachSession(profile=lambda: ("home-a", "default"))
     session._target_dir = home / "recordings"
-    session.id = "rec1"
-    session.state = "preview"
+    session.id, session.state, session.rev, session.instance = "rec1", "preview", 5, "I1"
     session.tab = {"id": "t1", "title": "Orders", "url": RECORDING["url"]}
     session.preview = json.loads(json.dumps(RECORDING))
     return session
@@ -114,3 +116,93 @@ def test_sample_route_runs_on_the_preview_and_writes_nothing(hermes_home):
         assert not (hermes_home / "recordings").exists()
     finally:
         session_mod.SESSION = module_session
+
+
+# The real desktop/plugin.js under node (the review screen's hook harness from
+# test_teach_review_matches_saved.py), every request answered by the real Python session.
+DRIVER = r"""
+import importlib.util, json, sys
+from pathlib import Path
+root, test_file, home, path = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]), sys.argv[4]
+body = json.loads(sys.argv[5] or "{}")
+spec = importlib.util.spec_from_file_location("workflow_record_plugin", root / "__init__.py",
+                                              submodule_search_locations=[str(root)])
+pkg = importlib.util.module_from_spec(spec); sys.modules["workflow_record_plugin"] = pkg; spec.loader.exec_module(pkg)
+spec = importlib.util.spec_from_file_location("wr_sample_test", test_file)
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+s = mod._session(home)
+args = (body.get("recording", ""), body.get("slug", ""), body.get("redact", []), body.get("hide", []))
+if path == "/status":
+    out = s.status()
+elif path == "/sample":
+    out = s.sample(*args, body.get("sample", ""), body.get("expect", ""))
+else:
+    out = {"/review": s.review, "/save": s.save}[path](*args)
+print(json.dumps(out))
+"""
+
+SCREEN = r"""
+const settleAll = async () => { await settle() }
+const byAttr = a => find(n => n.props && a in n.props)
+const press = label => find(n => n.type === 'Button' && text(n) === label)[0].props.onClick()
+const shot = () => ({
+  sample: byAttr('data-teach-sample')[0]?.props['data-teach-sample'],
+  verified: byAttr('data-teach-sample')[0]?.props['data-teach-verified'],
+  rows: byAttr('data-teach-sample-step').map(n => [n.props['data-teach-sample-step'], text(n)]),
+  check: byAttr('data-teach-sample-check')[0]?.props['data-teach-sample-check'] ?? null,
+  stale: byAttr('data-teach-sample-stale').length
+})
+const fill = (attr, value) => byAttr(attr)[0].props.onChange({ target: { value } })
+await settleAll()
+const out = { before: shot() }
+fill('data-teach-sample-page', process.env.WR_CHANGED)
+fill('data-teach-sample-expect', 'Order lookup')
+await settleAll()
+press('sampleRun'); await settleAll()
+out.changed = shot()
+fill('data-teach-sample-page', process.env.WR_SAMPLE)
+await settleAll()
+press('sampleRun'); await settleAll()
+out.matching = shot()
+// Tick Hide on the first typed value: the verdict no longer covers what Save would write.
+const box = []; walk(find(n => n.type === 'div' && kids(n).some(c => c.type === 'code' && 'data-teach-value' in c.props))[0], n => n.type === 'input' && n.props.type === 'checkbox' && box.push(n))
+box[0].props.onChange(); await settleAll()
+out.afterHide = shot()
+out.paths = requests.map(r => r.path)
+console.log(JSON.stringify(out))
+"""
+
+NODE = shutil.which("node")
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_review_screen_tries_the_draft_on_a_sample_and_shows_each_outcome(tmp_path):
+    spec = importlib.util.spec_from_file_location("wr_review_harness", Path(__file__).with_name("test_teach_review_matches_saved.py"))
+    review = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(review)
+    prefix = review.HARNESS.split("\nawait settle()\nconst out")[0]
+    assert "['/status', '/review', '/save']" in prefix
+    harness = tmp_path / "harness.mjs"
+    harness.write_text(prefix.replace("['/status', '/review', '/save']", "['/status', '/review', '/save', '/sample']")
+                       + SCREEN, encoding="utf-8")
+    driver = tmp_path / "driver.py"
+    driver.write_text(DRIVER, encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"PATH": "/usr/bin:/bin", "WR_SAMPLE": SAMPLE, "WR_CHANGED": SAMPLE.replace("Check status", "Track order")}
+    run = subprocess.run([NODE, str(harness), (PLUGIN_ROOT / "desktop" / "plugin.js").as_uri(), sys.executable,
+                          str(driver), str(PLUGIN_ROOT), __file__, str(home)],
+                         check=False, capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
+    assert run.returncode == 0, run.stderr[-4000:]
+    out = json.loads(run.stdout)
+    assert out["before"]["sample"] == "untried" and out["before"]["verified"] == "false"
+    changed = out["changed"]
+    assert changed["verified"] == "false" and changed["check"] == "passed"
+    assert [o for o, _ in changed["rows"]] == ["simulated", "simulated", "simulated", "failed", "skipped", "skipped"]
+    assert "why_label_changed" in changed["rows"][3][1] and "outcome_failed" in changed["rows"][3][1]
+    assert out["matching"]["verified"] == "true" and out["matching"]["sample"] == "tried"
+    # Hide changed after the try: back to unverified, the old rows no longer shown as the verdict.
+    assert out["afterHide"]["sample"] == "stale" and out["afterHide"]["verified"] == "false"
+    # Read-only: nothing was saved, and the only actions were reviews and sample tries.
+    assert "/save" not in out["paths"] and out["paths"].count("/sample") == 2
+    assert not (home / "recordings").exists()

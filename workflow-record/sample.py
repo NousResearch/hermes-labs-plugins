@@ -26,6 +26,24 @@ _HIDDEN_TEXT = {"script", "style", "template", "head", "title", "noscript"}
 _SUBMIT_INPUT_TYPES = {"submit", "image"}
 
 
+#: English text for each step ``code`` (the Desktop page shows its own translation of the code).
+REASONS = {
+    "manual": "a narrated step: nothing on the page to check",
+    "hidden_element": "its element was hidden in review, so it cannot be looked up",
+    "unreadable_selector": "its element is described in a form this check cannot read",
+    "missing": "its element is not on the sample page",
+    "label_changed": "the label changed: recorded \u201c{recorded}\u201d, the sample shows \u201c{shown}\u201d",
+    "submit": "the element and its label match; not clicked, so the form was not submitted",
+    "click": "the element and its label match; not clicked",
+    "secret_input": "the field is there; a hidden value is filled from the vault at replay, nothing typed",
+    "input": "the field is there; nothing typed",
+    "enter": "the element is there; Enter not pressed, so nothing was submitted",
+    "navigate": "a later page: the sample is one read-only page, nothing was loaded",
+    "later_page": "on a later page the sample does not include",
+    "unknown": "not checkable on a sample page",
+}
+
+
 class _Node:
     __slots__ = ("tag", "attrs", "parent", "children", "text")
 
@@ -185,34 +203,34 @@ def _is_submit(node: _Node) -> bool:
     return node.tag == "input" and node.attrs.get("type", "").lower() in _SUBMIT_INPUT_TYPES
 
 
-def _check_step(tree: _Tree, step: Dict[str, Any]) -> Tuple[str, str]:
+def _check_step(tree: _Tree, step: Dict[str, Any]) -> Tuple[str, str, Dict[str, str]]:
     kind = step.get("type")
     if kind == "manual":
-        return "skipped", "a narrated step: nothing on the page to check"
+        return "skipped", "manual", {}
     selector = str(step.get("selector") or "")
     if is_secret_placeholder(selector):
-        return "skipped", "its element was hidden in review, so it cannot be looked up"
+        return "skipped", "hidden_element", {}
     chain = parse_selector(selector)
     if chain is None:
-        return "skipped", "its element is described in a form this check cannot read"
+        return "skipped", "unreadable_selector", {}
     found = _select(tree, chain)
     if not found:
-        return "failed", "its element is not on the sample page"
+        return "failed", "missing", {}
     node = found[0]
     if kind == "click":
         want = str(step.get("text") or "")
         if want and not is_secret_placeholder(want) and " ".join(want.split()) != node.label():
-            return "failed", f"the label changed: recorded \u201c{want}\u201d, the sample shows \u201c{node.label()}\u201d"
+            return "failed", "label_changed", {"recorded": want, "shown": node.label()}
         if _is_submit(node):
-            return "simulated", "the element and its label match; not clicked, so the form was not submitted"
-        return "simulated", "the element and its label match; not clicked"
+            return "simulated", "submit", {}
+        return "simulated", "click", {}
     if kind == "input":
         if is_secret_placeholder(step.get("value")):
-            return "simulated", "the field is there; a hidden value is filled from the vault at replay, nothing typed"
-        return "simulated", "the field is there; nothing typed"
+            return "simulated", "secret_input", {}
+        return "simulated", "input", {}
     if kind == "enter":
-        return "simulated", "the element is there; Enter not pressed, so nothing was submitted"
-    return "skipped", "not checkable on a sample page"
+        return "simulated", "enter", {}
+    return "skipped", "unknown", {}
 
 
 def try_on_sample(recording: Dict[str, Any], sample_html: str, expect: str) -> Dict[str, Any]:
@@ -224,13 +242,14 @@ def try_on_sample(recording: Dict[str, Any], sample_html: str, expect: str) -> D
     steps, left_page = [], False
     for index, step in enumerate(recording.get("steps") or []):
         if step.get("type") == "navigate":
-            outcome, reason = "skipped", "a later page: the sample is one read-only page, nothing was loaded"
+            outcome, code, extra = "skipped", "navigate", {}
             left_page = True
         elif left_page:
-            outcome, reason = "skipped", "on a later page the sample does not include"
+            outcome, code, extra = "skipped", "later_page", {}
         else:
-            outcome, reason = _check_step(tree, step)
-        steps.append({"index": index, "type": step.get("type"), "outcome": outcome, "reason": reason})
+            outcome, code, extra = _check_step(tree, step)
+        steps.append({"index": index, "type": step.get("type"), "outcome": outcome, "code": code,
+                      "reason": REASONS[code].format(**extra), **extra})
     counts = {k: sum(1 for s in steps if s["outcome"] == k) for k in ("simulated", "skipped", "failed")}
     expect = " ".join((expect or "").split())
     page_text = tree.root.inner_text()
