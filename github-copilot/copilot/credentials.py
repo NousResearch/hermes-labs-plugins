@@ -104,7 +104,10 @@ def _read_copilot_auth_body(resp) -> dict:
         raise ValueError(
             f"Copilot auth response exceeds {_COPILOT_AUTH_MAX_RESPONSE_BYTES} bytes"
         )
-    return json.loads(raw.decode())
+    data = json.loads(raw.decode())
+    if not isinstance(data, dict):
+        raise ValueError("Copilot auth response must be a JSON object")
+    return data
 
 
 def _post_form(url: str, fields: dict, timeout: float) -> dict:
