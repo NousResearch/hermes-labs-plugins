@@ -525,9 +525,9 @@ def _account_api_host(raw_token: str) -> Optional[str]:
             candidate = str(endpoints.get("api") or "").strip().rstrip("/")
             if candidate.startswith("https://"):
                 host = candidate
+        _account_host_cache[fp] = host
     except Exception as exc:
         logger.debug("Copilot account host lookup failed: %s", exc)
-    _account_host_cache[fp] = host
     return host
 
 
