@@ -52,6 +52,7 @@ Run `hermes gateway setup` and pick WeCom, or set the variables below in your pr
 | `WECOM_ALLOWED_USERS` | no | Comma-separated user IDs allowed to talk to the bot |
 | `WECOM_ALLOW_ALL_USERS` | no | `true` lets anyone talk to the bot |
 | `WECOM_DM_POLICY` / `WECOM_GROUP_POLICY` | no | `open`, `allowlist`, `pairing` (default) or `disabled` |
+| `HERMES_WECOM_VOICE_TRANSCODE` | no | Best-effort ffmpeg transcode of non-AMR `send_voice` audio to AMR so WeCom renders a native voice bubble; on by default when `ffmpeg` is on `PATH` (set `0`/`false` to keep the file-attachment downgrade) |
 
 The platform enables once both `WECOM_BOT_ID` and `WECOM_SECRET` are set. Per-group sender
 allowlists live in config.yaml under `platforms.wecom.extra.groups.<group_id>.allow_from`.
