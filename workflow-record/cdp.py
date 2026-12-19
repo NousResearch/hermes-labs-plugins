@@ -43,7 +43,10 @@ def _http_get_json(url: str, timeout: float) -> Dict[str, Any]:
     handlers = [urllib.request.ProxyHandler({})] if _is_loopback(url) else []
     opener = urllib.request.build_opener(*handlers)
     with opener.open(url, timeout=timeout) as resp:  # noqa: S310 - http(s) only, checked by caller
-        return json.loads(resp.read().decode("utf-8"))
+        data = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("expected JSON object from CDP endpoint")
+    return data
 
 
 def discovery_url(raw: str) -> Optional[str]:
