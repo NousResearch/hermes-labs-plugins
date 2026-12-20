@@ -249,8 +249,7 @@ class DingTalkAdapter(BasePlatformAdapter):
                 logger.warning("[%s] " + problem, self.name)
                 return False
         try:
-            from gateway.platforms._http_client_limits import platform_httpx_limits  # tighter keepalive: idle CLOSE_WAIT drains promptly
-            self._http_client = httpx.AsyncClient(timeout=30.0, limits=platform_httpx_limits())
+            self._http_client = self._create_http_client()
             self._stream_client = dingtalk_stream.DingTalkStreamClient(dingtalk_stream.Credential(self._client_id, self._client_secret))
             _offload_open_connection(self._stream_client)
             if CARD_SDK_AVAILABLE:
@@ -355,6 +354,27 @@ class DingTalkAdapter(BasePlatformAdapter):
         task = getattr(self, "_sdk_loop_task", None)
         if cancel and task is not None and not task.done():
             task.cancel()  # SDK's own retry loop never exits; lands on its next await
+
+    @staticmethod
+    def _create_http_client():
+        from gateway.platforms._http_client_limits import platform_httpx_limits  # tighter keepalive: idle CLOSE_WAIT drains promptly
+        return httpx.AsyncClient(timeout=30.0, limits=platform_httpx_limits())
+
+    async def _recycle_http_client(self, failed_client: Any = None) -> Any:
+        """Swap in a fresh httpx.AsyncClient so macOS/env proxy or network changes take effect.
+
+        If *failed_client* is given and ``self._http_client`` has already been replaced by a
+        concurrent caller (or cleared by ``disconnect()``), return the current reference instead
+        of closing a healthy replacement or allocating a client after shutdown.
+        """
+        current = self._http_client
+        if failed_client is not None and current is not failed_client:
+            return current
+        fresh = self._create_http_client()
+        self._http_client = fresh
+        if current is not None:
+            await self._quiet(current.aclose(), "[%s] old HTTP client close failed: %s")
+        return fresh
 
     async def _quiet(self, coro, debug_fmt: str = "", *args) -> None:
         """Await *coro*, swallowing any exception (logged at debug as ``debug_fmt % (name, *args, exc)`` when given)."""
@@ -550,7 +570,20 @@ class DingTalkAdapter(BasePlatformAdapter):
         logger.debug("[%s] Sending via webhook", self.name)
         payload = {"msgtype": "markdown", "markdown": {"title": "Hermes", "text": self._normalize_markdown(content[: self.MAX_MESSAGE_LENGTH])}}
         try:
-            resp = await self._http_client.post(session_webhook, json=payload, timeout=15.0)
+            client = self._http_client
+            if not client:
+                return SendResult(success=False, error="HTTP client not initialized")
+            try:
+                resp = await client.post(session_webhook, json=payload, timeout=15.0)
+            except (httpx.ConnectError, httpx.ProxyError) as exc:
+                detail = _redact_access_token(
+                    describe_proxy_error(exc, env_proxy_for_redaction(session_webhook)) or str(exc)
+                )
+                logger.warning("[%s] Send connection error (%s); recycling HTTP client and retrying once", self.name, detail)
+                client = await self._recycle_http_client(failed_client=client)
+                if not client:
+                    return SendResult(success=False, error="HTTP client not initialized")
+                resp = await client.post(session_webhook, json=payload, timeout=15.0)
             if resp.status_code < 300:
                 if is_final_reply:
                     self._fire_done_reaction(chat_id)
