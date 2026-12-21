@@ -1,0 +1,15 @@
+name: focus-modes
+label: Focus Modes
+version: "0.1.0"
+manifest_version: 2
+author: NousResearch
+license: MIT
+requires_hermes: ">=1.0.8"
+description: >
+  iOS/Android-style focus modes for Hermes Desktop: each named mode keeps only
+  the selected agents, machines and plugins visible in the sidebar, while a
+  No mode state shows everything. A Hermes Labs plugin: built by Nous Research,
+  not supported.
+provides_tools: []
+provides_hooks: []
+capabilities: []

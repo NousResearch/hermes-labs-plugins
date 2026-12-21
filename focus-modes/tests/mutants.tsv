@@ -1,0 +1,6 @@
+drop plugin whitelist check	s/return Array\.isArray\(mode\.plugins\) && mode\.plugins\.includes\(pluginId\)/return true/
+exempt own nav row	s/if \(!pluginId \|\| pluginId === ownId\) \{\n    return true/if (!pluginId) {\n    return true/
+allow different non-local connections	s/if \(a\.connectionId === b\.connectionId\)/if (true)/
+keep deleted mode active	s/activeModeId: safe\.activeModeId === id \? null : safe\.activeModeId/activeModeId: safe.activeModeId/
+drop name preservation while typing	s/name: typeof patch\.name === 'string' \? patch\.name : mode\.name \|\| 'Untitled mode'/name: mode.name/
+bare profile defaults to an empty connection	s/connectionId: 'legacy', profile: raw/connectionId: '', profile: raw/
