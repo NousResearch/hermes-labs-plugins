@@ -784,7 +784,7 @@ async function refreshAgentsNow() {
 
   for (const mode of $state.get().modes) {
     for (const key of mode.agents) {
-      if (rows.some(row => row.key === key)) {
+      if (rows.some(row => sameAgent(row.key, key))) {
         continue
       }
 
@@ -995,12 +995,6 @@ function machinesForExactLabel(ariaLabel, machines) {
   return machines.filter(machine =>
     uniqueLabels([...(machine.labels || []), machine.label, machine.id]).includes(label)
   )
-}
-
-/** The redesigned ("portal") sidebar wraps each machine's agents in a
- *  `data-slot="gateway-group"` whose heading carries the machine label. */
-function directoryLabelForMachine(ariaLabel, machines) {
-  return machinesForExactLabel(ariaLabel, machines)[0] || null
 }
 
 function agentMachineMatches(agent, machine) {
