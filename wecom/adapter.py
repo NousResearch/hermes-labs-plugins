@@ -158,6 +158,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         self._stream_keepalive_interval_seconds = _extra_float("stream_keepalive_interval_seconds", STREAM_KEEPALIVE_INTERVAL_SECONDS)
         self._device_id = uuid.uuid4().hex
         self._last_chat_req_ids: dict[str, str] = {}
+        # 846609 force-reconnect guards (see _force_reconnect_on_stale_subscription): 0.0 = never.
+        self._last_forced_reconnect_at, self._kicked_at = 0.0, 0.0
         # Turns keyed f"{chat_id}:{req_id|turn_id}"; expired chats clear on the next inbound req_id.
         self._stream_turns: dict[str, StreamTurn] = {}
         self._stream_expired_chats, self._group_chat_ids = set(), set()  # groups can't receive proactive APP_CMD_SEND
@@ -582,10 +584,10 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         self._last_chat_req_ids.clear()
         self._reply_req_ids.clear()
         now = time.monotonic()
-        last_forced = getattr(self, "_last_forced_reconnect_at", 0.0)
+        last_forced = self._last_forced_reconnect_at
         if last_forced and now - last_forced < 60.0:
             return  # cooldown: a forced reconnect is already in flight or just happened
-        kicked_at = getattr(self, "_kicked_at", 0.0)
+        kicked_at = self._kicked_at
         if kicked_at and now - kicked_at < 300.0:
             logger.warning("[%s] 846609 shortly after a server kick — not forcing reconnect (duplicate instance guard)", self.name)
             return

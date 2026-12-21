@@ -38,6 +38,7 @@ def _adapter(ws) -> WeComAdapter:
     a._last_chat_req_ids = {"chat": "req-old"}
     a._reply_req_ids = {"msg": "req-old"}
     a._running = True
+    a._last_forced_reconnect_at, a._kicked_at = 0.0, 0.0  # mirrors __init__ (see nit on PR #140)
     return a
 
 
