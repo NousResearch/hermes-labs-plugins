@@ -495,6 +495,82 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     gatewayRemoteHeading.setAttribute('aria-label', 'Server')
     portalResearch.setAttribute('aria-label', 'research · Server')
 
+    // Duplicate gateway labels: whitelist and card filtering fail closed.
+    const originalAgentsForStudio = sdk.host.agents
+    const originalProfilesForStudio = sdk.host.profiles.list
+    sdk.host.agents = async () => ({
+      agents: [
+        { connectionId: 'local', profile: 'work', handle: 'work', connectionLabel: 'Studio', profileMetadata: { display_name: 'Work' } },
+        { connectionId: 'remote', profile: 'work', handle: 'work', connectionLabel: 'Studio', profileMetadata: { display_name: 'Work · Studio' } }
+      ],
+      sources: [
+        { connectionId: 'local', label: 'Studio', kind: 'local', reachable: true },
+        { connectionId: 'remote', label: 'Studio', kind: 'ssh', reachable: true }
+      ]
+    })
+    sdk.host.profiles.list = async () => ({ profiles: [] })
+    gatewayLocalHeading.setAttribute('aria-label', 'Studio')
+    gatewayRemoteHeading.setAttribute('aria-label', 'Studio')
+    portalWork.setAttribute('aria-label', 'Work · Studio')
+    portalResearch.setAttribute('aria-label', 'Work · Studio · Studio')
+    store.set('state', {
+      modes: [
+        {
+          id: 'mode-1',
+          name: 'Work',
+          icon: 'target',
+          machines: ['local'],
+          agents: ['local::work', 'remote::work'],
+          plugins: []
+        }
+      ],
+      activeModeId: 'mode-1'
+    })
+    plugin.register(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    check('duplicate gateway whitelist hides both matching groups', gatewayLocal.getAttribute(attr) === 'true' && gatewayRemote.getAttribute(attr) === 'true')
+
+    store.set('state', {
+      modes: [
+        {
+          id: 'mode-1',
+          name: 'Work',
+          icon: 'target',
+          machines: ['local', 'remote'],
+          agents: ['local::work', 'remote::work'],
+          plugins: []
+        }
+      ],
+      activeModeId: 'mode-1'
+    })
+    plugin.register(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    check('duplicate gateway whitelist allows both groups when both are selected', gatewayLocal.getAttribute(attr) === null && gatewayRemote.getAttribute(attr) === null)
+
+    store.set('state', {
+      modes: [
+        {
+          id: 'mode-1',
+          name: 'Work',
+          icon: 'target',
+          machines: ['local', 'remote'],
+          agents: ['remote::work'],
+          plugins: []
+        }
+      ],
+      activeModeId: 'mode-1'
+    })
+    plugin.register(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    check('ambiguous duplicate gateway card hides when any matching profile is unselected', portalWork.getAttribute(attr) === 'true')
+
+    sdk.host.agents = originalAgentsForStudio
+    sdk.host.profiles.list = originalProfilesForStudio
+    gatewayLocalHeading.setAttribute('aria-label', 'This device')
+    gatewayRemoteHeading.setAttribute('aria-label', 'Server')
+    portalWork.setAttribute('aria-label', 'Work · This device')
+    portalResearch.setAttribute('aria-label', 'research · Server')
+
     store.set('state', {
       modes: [
         {

@@ -1046,25 +1046,7 @@ function agentLabelMatch(agent, ariaLabel) {
 }
 
 function agentsForLabel(ariaLabel, agents) {
-  let bestScore = 0
-  let best = []
-
-  for (const agent of agents) {
-    const score = agentLabelMatch(agent, ariaLabel)
-
-    if (score === 0) {
-      continue
-    }
-
-    if (score > bestScore) {
-      bestScore = score
-      best = [agent]
-    } else if (score === bestScore) {
-      best.push(agent)
-    }
-  }
-
-  return best
+  return agents.filter(agent => agentLabelMatch(agent, ariaLabel) > 0)
 }
 
 export function machineAllowedForHeading(mode, headingMatches) {
