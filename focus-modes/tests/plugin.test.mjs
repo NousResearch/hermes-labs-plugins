@@ -67,6 +67,19 @@ export default async function run(plugin, { check, mod, contributions, locales, 
   check('agentSelected finds an exact member', mod.agentSelected('remote::work', ['remote::work']))
   check('agentSelected tolerates a legacy profile key', mod.agentSelected('local::work', ['legacy::work']))
   check('agentSelected is false for an empty whitelist', !mod.agentSelected('legacy::work', []))
+  check('toggleAgentSelection unchecks a legacy selection from its local row', JSON.stringify(mod.toggleAgentSelection(['legacy::work', 'remote::research'], 'local::work', false)) === JSON.stringify(['remote::research']))
+  check('toggleAgentSelection checks a local row canonically', JSON.stringify(mod.toggleAgentSelection(['legacy::work'], 'local::work', true)) === JSON.stringify(['local::work']))
+  check('button matcher handles the inactive-gateway separator', mod.directoryLabelForButton('work · North', [{ key: 'local::work', label: 'work', labels: ['work'], detail: '' }])?.key === 'local::work')
+
+  const studioAgents = [
+    { key: 'studio-a::work', label: 'Work', labels: ['Work'], detail: 'Studio' },
+    { key: 'studio-b::work', label: 'Work', labels: ['Work'], detail: 'Studio' }
+  ]
+  const studioMachines = [
+    { id: 'studio-a', label: 'Studio', labels: ['Studio'] },
+    { id: 'studio-b', label: 'Studio', labels: ['Studio'] }
+  ]
+  check('portal matcher rejects a same-detail agent from another connection', mod.directoryLabelForAgentGroup('Work · Studio', studioAgents, studioMachines, studioMachines[1])?.key === 'studio-b::work')
 
   const mode = { id: 'm', name: 'Work', icon: 'target', agents: [], plugins: ['kanban'] }
   check('core nav rows are never filtered', mod.isNavRowVisible('capabilities', mode))
@@ -184,7 +197,12 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
   const railWork = node({ 'aria-label': 'Work, 2 unread sessions' })
   const railPersonal = node({ 'aria-label': 'Personal' })
   const railManage = node({ 'aria-label': 'Manage profiles' })
-  const rail = { querySelectorAll: () => [railWork, railPersonal, railManage] }
+  const railRemoteResearch = node({
+    'aria-label': 'unlabeled · Elsewhere',
+    'data-profile': 'research',
+    'data-connection-id': 'remote'
+  })
+  const rail = { querySelectorAll: () => [railWork, railPersonal, railManage, railRemoteResearch] }
   const portalWork = node({ 'aria-label': 'Work · This device' })
   const portalPersonal = node({ 'aria-label': 'Personal · This device' })
   const portalOther = node({ 'aria-label': 'Something else · This device' })
@@ -213,6 +231,7 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     railWork,
     railPersonal,
     railManage,
+    railRemoteResearch,
     portalWork,
     portalPersonal,
     portalOther,
@@ -365,6 +384,7 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     check('selected agent profile rail square stays visible', railWork.getAttribute(attr) === null)
     check('unselected agent profile rail square is marked hidden', railPersonal.getAttribute(attr) === 'true')
     check('unrelated profile rail button is untouched', railManage.getAttribute(attr) === null)
+    check('inactive gateway rail square is hidden via its profile attributes', railRemoteResearch.getAttribute(attr) === 'true')
     check('selected portal agent group stays visible', portalWork.getAttribute(attr) === null)
     check('unselected portal agent group is marked hidden', portalPersonal.getAttribute(attr) === 'true')
     check('unrelated portal agent group is untouched', portalOther.getAttribute(attr) === null)

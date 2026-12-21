@@ -38,6 +38,7 @@ After reload, open **Focus modes** from the sidebar or command palette, create a
 - Plugin discovery reads sidebar entries currently rendered plus the plugin-decisions map; a plugin with no sidebar entry can be added by id in the editor.
 - Agent filtering covers the Bot Mode roster, the profile rail and the redesigned portal sidebar's `data-slot="agent-group"` cards. The classic Sessions list is not filtered per profile.
 - Portal plugin rail rows currently have no stable plugin id attribute; plugin filtering there needs a follow-up hook.
+- Portal cards and machine headings are matched by accessible labels; gateways that share one display label are disambiguated by DOM order, since the portal does not expose their connection ids.
 - Profile-rail squares are matched by their accessible label, so a profile whose display name changes needs the page/rail refresh (the editor refreshes agents on open).
 
 ## Development

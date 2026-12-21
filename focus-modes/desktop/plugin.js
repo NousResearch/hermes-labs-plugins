@@ -390,6 +390,16 @@ export function sameAgent(left, right) {
   return false
 }
 
+export function toggleAgentSelection(selected, key, checked) {
+  const withoutEquivalent = cleanStrings(selected).filter(existing => !sameAgent(existing, key))
+
+  if (checked !== true) {
+    return withoutEquivalent
+  }
+
+  return withoutEquivalent.includes(key) ? withoutEquivalent : [...withoutEquivalent, key]
+}
+
 export function agentSelected(key, selected) {
   const list = selected instanceof Set ? [...selected] : Array.isArray(selected) ? selected : []
 
@@ -624,6 +634,7 @@ async function refreshAgentsNow() {
   }
 
   const rosterConnections = new Set()
+  const sourceLabelByConnection = new Map()
 
   for (const agent of roster?.agents || []) {
     if (agent.connectionId) {
@@ -634,6 +645,9 @@ async function refreshAgentsNow() {
   for (const source of roster?.sources || []) {
     if (source?.connectionId) {
       rosterConnections.add(source.connectionId)
+      if (source.label) {
+        sourceLabelByConnection.set(source.connectionId, source.label)
+      }
     }
   }
 
@@ -655,9 +669,10 @@ async function refreshAgentsNow() {
 
   if (profileConnectionId && typeof host.profiles?.list === 'function') {
     try {
-      const response = active
-        ? await host.profiles.list({ connectionId: active })
-        : await host.profiles.list()
+      const response =
+        hasRosterApi && profileConnectionId
+          ? await host.profiles.list({ connectionId: profileConnectionId })
+          : await host.profiles.list()
       const fetched = Array.isArray(response)
         ? response
         : Array.isArray(response?.profiles)
@@ -682,12 +697,18 @@ async function refreshAgentsNow() {
     const connectionId = agent.connectionId || profileConnectionId || 'legacy'
     const key = `${connectionId}::${profile}`
     const profileRow = sameConnection(connectionId, profileConnectionId) ? profileByName.get(profile) : null
+    const machineLabel =
+      sourceLabelByConnection.get(connectionId) ||
+      agent.connectionLabel ||
+      (connectionId !== 'legacy' && connectionId !== 'local' ? connectionId : '')
+    const defaultAlias = profile === 'default' ? machineLabel : ''
     const labels = uniqueLabels([
       profileRow?.bot_title,
       agent.profileMetadata?.title,
       profileRow?.display_name,
       agent.profileMetadata?.display_name,
       agent.handle,
+      defaultAlias,
       defaultAgentDisplay(profile),
       profile
     ])
@@ -892,7 +913,7 @@ function directoryLabels(agent) {
   return uniqueLabels([...(agent.labels || []), agent.label, agent.profile])
 }
 
-function directoryLabelForButton(ariaLabel, agents) {
+export function directoryLabelForButton(ariaLabel, agents) {
   if (!ariaLabel) {
     return null
   }
@@ -901,6 +922,8 @@ function directoryLabelForButton(ariaLabel, agents) {
     for (const label of directoryLabels(agent)) {
       if (
         ariaLabel === label ||
+        ariaLabel.startsWith(`${label} ·`) ||
+        ariaLabel.startsWith(`${label}·`) ||
         ariaLabel.startsWith(`${label},`) ||
         ariaLabel.startsWith(`${label} —`) ||
         ariaLabel.startsWith(`${label} -`)
@@ -947,22 +970,22 @@ function machineLabelMatch(ariaLabel, machines) {
   return best
 }
 
-/** The redesigned ("portal") sidebar wraps each machine's agents in a
- *  `data-slot="gateway-group"` whose heading carries the machine label. */
-function directoryLabelForMachine(ariaLabel, machines) {
+function machinesForExactLabel(ariaLabel, machines) {
   const label = String(ariaLabel || '').trim()
 
   if (!label) {
-    return null
+    return []
   }
 
-  for (const machine of machines) {
-    if (uniqueLabels([...(machine.labels || []), machine.label, machine.id]).includes(label)) {
-      return machine
-    }
-  }
+  return machines.filter(machine =>
+    uniqueLabels([...(machine.labels || []), machine.label, machine.id]).includes(label)
+  )
+}
 
-  return null
+/** The redesigned ("portal") sidebar wraps each machine's agents in a
+ *  `data-slot="gateway-group"` whose heading carries the machine label. */
+function directoryLabelForMachine(ariaLabel, machines) {
+  return machinesForExactLabel(ariaLabel, machines)[0] || null
 }
 
 function agentMachineMatches(agent, machine) {
@@ -974,9 +997,13 @@ function agentMachineMatches(agent, machine) {
     return true
   }
 
+  if (machineId) {
+    return false
+  }
+
   return Boolean(
     agent.detail &&
-      uniqueLabels([machineId, machine?.label, ...(machine?.labels || [])]).includes(agent.detail)
+      uniqueLabels([machine?.label, ...(machine?.labels || [])]).includes(agent.detail)
   )
 }
 
@@ -1127,7 +1154,16 @@ function applyVisibility() {
 
   if (rail) {
     for (const button of rail.querySelectorAll('button[aria-label]')) {
-      const agent = directoryLabelForButton(button.getAttribute('aria-label') || '', agents)
+      const profile = button.getAttribute('data-profile') || ''
+      const connectionId = button.getAttribute('data-connection-id') || ''
+      let agent = null
+
+      if (profile && connectionId) {
+        const railKey = `${connectionId}::${profile}`
+        agent = agents.find(row => sameAgent(row.key, railKey)) || { key: railKey }
+      } else {
+        agent = directoryLabelForButton(button.getAttribute('aria-label') || '', agents)
+      }
 
       if (agent) {
         markHidden(button, !agentSelected(agent.key, selectedAgents))
@@ -1140,13 +1176,17 @@ function applyVisibility() {
   const hasMachineWhitelist = Array.isArray(mode.machines)
   const unknownMachineLabels = new Set()
   const handledAgentCards = new Set()
+  const machineHeadingOccurrences = new Map()
 
   for (const machine of document.querySelectorAll(SEL.gatewayGroup)) {
     const cards = typeof machine.querySelectorAll === 'function' ? [...machine.querySelectorAll(SEL.agentGroup)] : []
     const heading =
       typeof machine.querySelector === 'function' ? machine.querySelector(SEL.gatewayHeading) : null
     const headingLabel = heading?.getAttribute('aria-label') || machine.getAttribute('aria-label') || ''
-    const directoryMachine = directoryLabelForMachine(headingLabel, machines)
+    const headingMatches = machinesForExactLabel(headingLabel, machines)
+    const occurrence = machineHeadingOccurrences.get(headingLabel) || 0
+    machineHeadingOccurrences.set(headingLabel, occurrence + 1)
+    const directoryMachine = headingMatches.length === 1 ? headingMatches[0] : headingMatches[occurrence] || null
     const ownerMachine =
       directoryMachine || (headingLabel ? { id: null, label: headingLabel, labels: [headingLabel] } : null)
 
@@ -1820,7 +1860,7 @@ function FocusModesPage() {
   }
 
   const toggleAgent = (mode, key, checked) => {
-    updateModeFromUi(mode.id, { agents: toggleInList(mode.agents, key, checked === true) })
+    updateModeFromUi(mode.id, { agents: toggleAgentSelection(mode.agents, key, checked === true) })
   }
 
   const togglePlugin = (mode, pluginId, checked) => {
