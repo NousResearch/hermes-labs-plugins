@@ -100,6 +100,19 @@ export default async function run(plugin, { check, mod, contributions, locales, 
   check('portal matcher uses the gateway suffix to pick the local duplicate', mod.directoryLabelForAgentGroup('Work · North', duplicateAgents, duplicateMachines)?.key === 'local::work')
   check('portal matcher uses the gateway suffix to pick the remote duplicate', mod.directoryLabelForAgentGroup('Work · South', duplicateAgents, duplicateMachines)?.key === 'remote::work')
   check('portal matcher ignores an unknown gateway suffix', mod.directoryLabelForAgentGroup('Work · Unknown', duplicateAgents, duplicateMachines) === null)
+
+  const overlapAgents = [
+    { key: 'north::work', label: 'Work', labels: ['Work'], detail: 'North' },
+    { key: 'lab::work', label: 'Work', labels: ['Work'], detail: 'North · Lab' }
+  ]
+  const overlapMachines = [
+    { id: 'north', label: 'North', labels: ['North'] },
+    { id: 'lab', label: 'North · Lab', labels: ['North · Lab'] }
+  ]
+  check('portal matcher prefers the longest gateway label', mod.directoryLabelForAgentGroup('Work · North · Lab', overlapAgents, overlapMachines)?.key === 'lab::work')
+  check('portal matcher handles an agent title containing a separator', mod.directoryLabelForAgentGroup('Work · Special · This device', [
+    { key: 'local::special', label: 'Work · Special', labels: ['Work · Special'], detail: 'This device' }
+  ], [{ id: 'local', label: 'This device', labels: ['This device'] }])?.key === 'local::special')
   check('unchecking one machine from unrestricted leaves the others selected', JSON.stringify(mod.machinesPatchAfterToggle({ machines: null }, 'local', false, ['local', 'remote'])) === JSON.stringify(['remote']))
   check('re-checking the last machine collapses to unrestricted', mod.machinesPatchAfterToggle({ machines: ['remote'] }, 'local', true, ['local', 'remote']) === null)
   check('unchecking the final machine stores an empty whitelist', JSON.stringify(mod.machinesPatchAfterToggle({ machines: ['local'] }, 'local', false, ['local', 'remote'])) === JSON.stringify([]))
@@ -258,6 +271,21 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     }
   }
 
+  let mutationCallback = null
+  let mutationOptions = null
+
+  globalThis.MutationObserver = class {
+    constructor(callback) {
+      mutationCallback = callback
+    }
+
+    observe(_target, options) {
+      mutationOptions = options
+    }
+
+    disconnect() {}
+  }
+
   globalThis.window = {
     requestAnimationFrame(callback) {
       callback()
@@ -364,10 +392,18 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     check('selected remote profile would stay visible', portalResearch.getAttribute(attr) === null)
     check('explicit machine whitelist hides the remote machine', gatewayRemote.getAttribute(attr) === 'true')
     check('explicit machine whitelist keeps the local machine', gatewayLocal.getAttribute(attr) === null)
+    check('observer watches aria-label changes', mutationOptions?.attributes === true && mutationOptions?.attributeFilter?.includes('aria-label'))
+
+    // An aria-label-only change reaches the observer and re-applies visibility.
+    gatewayRemoteHeading.setAttribute('aria-label', 'This device')
+    mutationCallback()
+    check('observer reveals a machine whose heading now matches the whitelist', gatewayRemote.getAttribute(attr) === null)
+    gatewayRemoteHeading.setAttribute('aria-label', 'Server')
+    mutationCallback()
+    check('observer hides the machine again after its heading changes back', gatewayRemote.getAttribute(attr) === 'true')
 
     // An unmatched machine heading must not slip past an explicit whitelist.
     gatewayRemoteHeading.setAttribute('aria-label', 'Renamed tower')
-    store.set('state', { ...store.get('state'), activeModeId: null })
     store.set('state', {
       modes: [
         {
@@ -381,12 +417,45 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
       ],
       activeModeId: 'mode-1'
     })
+    mutationCallback()
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    check('empty machine whitelist hides an unmatched machine heading', gatewayRemote.getAttribute(attr) === 'true')
+
+    // Profile-list fallback belongs to the active connection, not localhost.
+    const originalAgents = sdk.host.agents
+    const originalProfiles = sdk.host.profiles.list
+    sdk.host.state.connectionId = { get: () => 'south' }
+    sdk.host.agents = async () => ({ agents: [], sources: [] })
+    sdk.host.profiles.list = async () => ({
+      profiles: [{ name: 'work', display_name: 'Work', is_default: false }]
+    })
+    gatewayRemoteHeading.setAttribute('aria-label', 'south')
+    portalResearch.setAttribute('aria-label', 'Work · south')
+    store.set('state', {
+      modes: [
+        {
+          id: 'mode-1',
+          name: 'Work',
+          icon: 'target',
+          machines: null,
+          agents: ['other::x'],
+          plugins: []
+        }
+      ],
+      activeModeId: 'mode-1'
+    })
 
     plugin.register(ctx)
     await new Promise(resolve => setTimeout(resolve, 0))
 
-    check('empty machine whitelist hides an unmatched machine heading', gatewayRemote.getAttribute(attr) === 'true')
+    check('fallback profile rows use the active connection', portalResearch.getAttribute(attr) === 'true')
+
+    delete sdk.host.state.connectionId
+    sdk.host.agents = originalAgents
+    sdk.host.profiles.list = originalProfiles
     gatewayRemoteHeading.setAttribute('aria-label', 'Server')
+    portalResearch.setAttribute('aria-label', 'research · Server')
 
     store.set('state', {
       modes: [
@@ -426,5 +495,6 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
 
     delete globalThis.window
     delete globalThis.document
+    delete globalThis.MutationObserver
   }
 }
