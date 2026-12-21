@@ -80,6 +80,11 @@ export default async function run(plugin, { check, mod, contributions, locales, 
     { id: 'studio-b', label: 'Studio', labels: ['Studio'] }
   ]
   check('portal matcher rejects a same-detail agent from another connection', mod.directoryLabelForAgentGroup('Work · Studio', studioAgents, studioMachines, studioMachines[1])?.key === 'studio-b::work')
+  check('duplicate gateway labels stay hidden unless every matching gateway is selected', !mod.machineAllowedForHeading({ machines: ['a'] }, [{ id: 'a' }, { id: 'b' }]) && mod.machineAllowedForHeading({ machines: ['a', 'b'] }, [{ id: 'a' }, { id: 'b' }]))
+  check('duplicate gateway labels are allowed without a whitelist', mod.machineAllowedForHeading({ machines: null }, [{ id: 'a' }, { id: 'b' }]))
+  check('untitled default profile gets the machine alias', mod.agentDefaultAlias('default', { handle: 'default' }, null, 'North') === 'North')
+  check('default profile titled through profiles list keeps its title', mod.agentDefaultAlias('default', { handle: 'default' }, { display_name: 'Custom' }, 'North') === '')
+  check('named profile never gets the default alias', mod.agentDefaultAlias('studio', { handle: 'studio' }, { display_name: 'Studio' }, 'Studio') === '')
 
   const mode = { id: 'm', name: 'Work', icon: 'target', agents: [], plugins: ['kanban'] }
   check('core nav rows are never filtered', mod.isNavRowVisible('capabilities', mode))

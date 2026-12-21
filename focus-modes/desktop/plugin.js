@@ -577,6 +577,21 @@ function profileLabels(profile) {
   return uniqueLabels([profile.bot_title, profile.display_name, defaultAgentDisplay(profile.name), profile.name])
 }
 
+export function agentDefaultAlias(profile, agent, profileRow, machineLabel) {
+  if (profile !== 'default' || !machineLabel) {
+    return ''
+  }
+
+  const handle = String(agent.handle || '').toLowerCase()
+  const rowTitle = String(profileRow?.bot_title || profileRow?.display_name || '').toLowerCase()
+  const titled =
+    Boolean(agent.profileMetadata?.title || agent.profileMetadata?.display_name) ||
+    Boolean(handle && handle !== 'default' && handle !== 'hermes') ||
+    Boolean(rowTitle && rowTitle !== 'default' && rowTitle !== 'hermes')
+
+  return titled ? '' : machineLabel
+}
+
 function activeConnectionId() {
   try {
     const value = host.state?.connectionId?.get?.()
@@ -701,11 +716,7 @@ async function refreshAgentsNow() {
       sourceLabelByConnection.get(connectionId) ||
       agent.connectionLabel ||
       (connectionId !== 'legacy' && connectionId !== 'local' ? connectionId : '')
-    const defaultHandle = String(agent.handle || '').toLowerCase()
-    const titledDefault =
-      Boolean(agent.profileMetadata?.title || agent.profileMetadata?.display_name) ||
-      Boolean(defaultHandle && defaultHandle !== 'default' && defaultHandle !== 'hermes')
-    const defaultAlias = profile === 'default' && !titledDefault ? machineLabel : ''
+    const defaultAlias = agentDefaultAlias(profile, agent, profileRow, machineLabel)
     const labels = uniqueLabels([
       profileRow?.bot_title,
       agent.profileMetadata?.title,
@@ -1034,6 +1045,42 @@ function agentLabelMatch(agent, ariaLabel) {
   return best
 }
 
+function agentsForLabel(ariaLabel, agents) {
+  let bestScore = 0
+  let best = []
+
+  for (const agent of agents) {
+    const score = agentLabelMatch(agent, ariaLabel)
+
+    if (score === 0) {
+      continue
+    }
+
+    if (score > bestScore) {
+      bestScore = score
+      best = [agent]
+    } else if (score === bestScore) {
+      best.push(agent)
+    }
+  }
+
+  return best
+}
+
+export function machineAllowedForHeading(mode, headingMatches) {
+  if (!mode || !Array.isArray(mode.machines)) {
+    return true
+  }
+
+  const matches = Array.isArray(headingMatches) ? headingMatches : []
+
+  if (matches.length === 0) {
+    return false
+  }
+
+  return matches.every(machine => machineVisibleForMode(machine.id, mode))
+}
+
 /** The redesigned ("portal") sidebar renders one `data-slot="agent-group"` card
  *  per agent, labelled `${agent.label} · ${gateway}`. There is no profile id on
  *  the node, so match complete agent labels plus the owning gateway label,
@@ -1187,9 +1234,11 @@ function applyVisibility() {
       typeof machine.querySelector === 'function' ? machine.querySelector(SEL.gatewayHeading) : null
     const headingLabel = heading?.getAttribute('aria-label') || machine.getAttribute('aria-label') || ''
     const headingMatches = machinesForExactLabel(headingLabel, machines)
+    const ambiguousHeading = headingMatches.length > 1
     const directoryMachine = headingMatches.length === 1 ? headingMatches[0] : null
     const ownerMachine =
-      directoryMachine || (headingLabel ? { id: null, label: headingLabel, labels: [headingLabel] } : null)
+      directoryMachine ||
+      (headingLabel && !ambiguousHeading ? { id: null, label: headingLabel, labels: [headingLabel] } : null)
 
     if (!directoryMachine && hasMachineWhitelist && headingLabel) {
       unknownMachineLabels.add(headingLabel)
@@ -1197,20 +1246,28 @@ function applyVisibility() {
 
     for (const card of cards) {
       handledAgentCards.add(card)
-      const agent = directoryLabelForAgentGroup(card.getAttribute('aria-label') || '', agents, machines, ownerMachine)
+      const ariaLabel = card.getAttribute('aria-label') || ''
 
-      if (agent) {
-        markHidden(card, !agentSelected(agent.key, selectedAgents))
+      if (ambiguousHeading) {
+        const candidates = agentsForLabel(ariaLabel, agents)
+
+        if (candidates.length > 0) {
+          markHidden(card, !candidates.every(agent => agentSelected(agent.key, selectedAgents)))
+        } else {
+          card.removeAttribute(HIDE_ATTR)
+        }
       } else {
-        card.removeAttribute(HIDE_ATTR)
+        const agent = directoryLabelForAgentGroup(ariaLabel, agents, machines, ownerMachine)
+
+        if (agent) {
+          markHidden(card, !agentSelected(agent.key, selectedAgents))
+        } else {
+          card.removeAttribute(HIDE_ATTR)
+        }
       }
     }
 
-    const allowed = directoryMachine
-      ? machineVisibleForMode(directoryMachine.id, mode)
-      : hasMachineWhitelist
-        ? headingMatches.length > 1 && headingMatches.every(machineMatch => machineVisibleForMode(machineMatch.id, mode))
-        : true
+    const allowed = machineAllowedForHeading(mode, headingMatches)
     const hide = !allowed || machineHiddenByFocus(cards.map(card => card.getAttribute(HIDE_ATTR) === 'true'))
 
     markHidden(machine, hide)
