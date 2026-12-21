@@ -1045,8 +1045,14 @@ function agentLabelMatch(agent, ariaLabel) {
   return best
 }
 
-function agentsForLabel(ariaLabel, agents) {
-  return agents.filter(agent => agentLabelMatch(agent, ariaLabel) > 0)
+export function agentsForAmbiguousHeading(ariaLabel, agents, headingMatches) {
+  const matches = Array.isArray(headingMatches) ? headingMatches : []
+
+  return agents.filter(
+    agent =>
+      agentLabelMatch(agent, ariaLabel) > 0 &&
+      matches.some(machine => agentMachineMatches(agent, machine))
+  )
 }
 
 export function machineAllowedForHeading(mode, headingMatches) {
@@ -1231,7 +1237,7 @@ function applyVisibility() {
       const ariaLabel = card.getAttribute('aria-label') || ''
 
       if (ambiguousHeading) {
-        const candidates = agentsForLabel(ariaLabel, agents)
+        const candidates = agentsForAmbiguousHeading(ariaLabel, agents, headingMatches)
 
         if (candidates.length > 0) {
           markHidden(card, !candidates.every(agent => agentSelected(agent.key, selectedAgents)))

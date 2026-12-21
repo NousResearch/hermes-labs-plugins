@@ -80,6 +80,8 @@ export default async function run(plugin, { check, mod, contributions, locales, 
     { id: 'studio-b', label: 'Studio', labels: ['Studio'] }
   ]
   check('portal matcher rejects a same-detail agent from another connection', mod.directoryLabelForAgentGroup('Work · Studio', studioAgents, studioMachines, studioMachines[1])?.key === 'studio-b::work')
+  const outsideStudio = [...studioAgents, { key: 'outside::work', label: 'Work', labels: ['Work'], detail: 'Outside' }]
+  check('ambiguous gateway check excludes profiles on unrelated gateways', mod.agentsForAmbiguousHeading('Work · Studio', outsideStudio, studioMachines).length === 2)
   check('duplicate gateway labels stay hidden unless every matching gateway is selected', !mod.machineAllowedForHeading({ machines: ['a'] }, [{ id: 'a' }, { id: 'b' }]) && mod.machineAllowedForHeading({ machines: ['a', 'b'] }, [{ id: 'a' }, { id: 'b' }]))
   check('duplicate gateway labels are allowed without a whitelist', mod.machineAllowedForHeading({ machines: null }, [{ id: 'a' }, { id: 'b' }]))
   check('untitled default profile gets the machine alias', mod.agentDefaultAlias('default', { handle: 'default' }, null, 'North') === 'North')
