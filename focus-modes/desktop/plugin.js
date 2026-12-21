@@ -137,6 +137,7 @@ let observer = null
 let applyPending = false
 let mounted = false
 let directoryRefresh = null
+let unknownMachineRefreshAt = 0
 let retryTimers = []
 
 function cx(...parts) {
@@ -571,11 +572,14 @@ async function refreshAgentsNow() {
 
   try {
     if (typeof host.profiles?.list === 'function') {
-      const rows = await host.profiles.list()
+      const response = await host.profiles.list()
+      const rows = Array.isArray(response)
+        ? response
+        : Array.isArray(response?.profiles)
+          ? response.profiles
+          : []
 
-      if (Array.isArray(rows)) {
-        profiles.push(...rows)
-      }
+      profiles.push(...rows)
     }
   } catch {
     // The gateway may still be dialing; the roster route below is the fallback.
@@ -867,17 +871,55 @@ function directoryLabelForMachine(ariaLabel, machines) {
   return null
 }
 
+function agentMachineMatches(agent, machine) {
+  const parsed = parseAgentKey(agent.key || '')
+  const connection = parsed.connectionId
+  const machineId = machine?.id
+
+  if (connection === machineId || (localConnection(connection) && localConnection(machineId))) {
+    return true
+  }
+
+  return Boolean(
+    agent.detail &&
+      uniqueLabels([machineId, machine?.label, ...(machine?.labels || [])]).includes(agent.detail)
+  )
+}
+
 /** The redesigned ("portal") sidebar renders one `data-slot="agent-group"` card
  *  per agent, labelled `${agent.label} · ${gateway}`. There is no profile id on
- *  the node, so match its accessible label against the roster's display aliases. */
-function directoryLabelForAgentGroup(ariaLabel, agents) {
+ *  the node, so match its accessible label against the roster's display aliases
+ *  and use the gateway suffix to disambiguate identical names on two machines. */
+export function directoryLabelForAgentGroup(ariaLabel, agents, machines = []) {
   if (!ariaLabel) {
     return null
   }
 
-  for (const agent of agents) {
+  const separator = ' · '
+  const separatorIndex = ariaLabel.indexOf(separator)
+  const cardLabel = separatorIndex >= 0 ? ariaLabel.slice(0, separatorIndex).trim() : ariaLabel.trim()
+  const gatewaySuffix = separatorIndex >= 0 ? ariaLabel.slice(separatorIndex + separator.length).trim() : ''
+  let candidates = agents
+
+  if (gatewaySuffix) {
+    const machine = directoryLabelForMachine(gatewaySuffix, machines)
+    const matched = agents.filter(
+      agent =>
+        (machine && agentMachineMatches(agent, machine)) ||
+        (agent.detail && uniqueLabels([agent.detail]).some(label => gatewaySuffix === label))
+    )
+
+    if (matched.length === 0) {
+      return null
+    }
+
+    candidates = matched
+  }
+
+  for (const agent of candidates) {
     for (const label of directoryLabels(agent)) {
       if (
+        cardLabel === label ||
         ariaLabel === label ||
         ariaLabel.startsWith(`${label} ·`) ||
         ariaLabel.startsWith(`${label}·`) ||
@@ -911,6 +953,7 @@ function applyVisibility() {
   root.setAttribute('data-focus-mode', mode.id)
   const selectedAgents = new Set(mode.agents)
   const agents = $agents.get()
+  const machines = $machines.get()
 
   for (const row of document.querySelectorAll(SEL.rosterRow)) {
     const key = row.getAttribute('data-roster-key') || ''
@@ -933,7 +976,7 @@ function applyVisibility() {
   }
 
   for (const group of document.querySelectorAll(SEL.agentGroup)) {
-    const agent = directoryLabelForAgentGroup(group.getAttribute('aria-label') || '', agents)
+    const agent = directoryLabelForAgentGroup(group.getAttribute('aria-label') || '', agents, machines)
 
     if (agent) {
       markHidden(group, !agentSelected(agent.key, selectedAgents))
@@ -942,7 +985,7 @@ function applyVisibility() {
     }
   }
 
-  const machines = $machines.get()
+  const hasMachineWhitelist = Array.isArray(mode.machines)
 
   for (const machine of document.querySelectorAll(SEL.gatewayGroup)) {
     const cards = typeof machine.querySelectorAll === 'function' ? [...machine.querySelectorAll(SEL.agentGroup)] : []
@@ -950,7 +993,19 @@ function applyVisibility() {
       typeof machine.querySelector === 'function' ? machine.querySelector(SEL.gatewayHeading) : null
     const headingLabel = heading?.getAttribute('aria-label') || machine.getAttribute('aria-label') || ''
     const directoryMachine = directoryLabelForMachine(headingLabel, machines)
-    const allowed = directoryMachine ? machineVisibleForMode(directoryMachine.id, mode) : true
+
+    if (!directoryMachine && hasMachineWhitelist) {
+      const now = Date.now()
+
+      if (now - unknownMachineRefreshAt > 2000) {
+        unknownMachineRefreshAt = now
+        void refreshAgents()
+      }
+    }
+
+    const allowed = directoryMachine
+      ? machineVisibleForMode(directoryMachine.id, mode)
+      : !hasMachineWhitelist
     const hide = !allowed || machineHiddenByFocus(cards.map(card => card.getAttribute(HIDE_ATTR) === 'true'))
 
     markHidden(machine, hide)

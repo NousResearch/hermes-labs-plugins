@@ -14,7 +14,7 @@ def test_manifest_matches_bundle():
     manifest = (ROOT / 'plugin.yaml').read_text(encoding='utf-8')
     bundle = BUNDLE.read_text(encoding='utf-8')
     assert 'name: focus-modes' in manifest.splitlines()
-    assert "id: 'focus-modes'" in bundle
+    assert "const ID = 'focus-modes'" in bundle
     assert len(bundle.encode('utf-8')) < 16 * 1024 * 1024
 
 

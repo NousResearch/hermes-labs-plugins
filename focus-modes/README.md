@@ -16,9 +16,9 @@ A focus mode is a named whitelist of **agents** (Hermes profiles and bots), **pl
 
 ## Data and permissions
 
-The plugin runs in the Desktop renderer. It reads the local gateway roster (`host.agents()`), plugin decisions and rendered sidebar markup, and writes its mode settings to local plugin storage. It observes DOM mutations to keep filtered rows hidden as the sidebar re-renders.
+The plugin runs in the Desktop renderer. It reads the configured Desktop gateway roster (`host.agents()` and `host.profiles.list()`), plugin decisions and rendered sidebar markup, and writes its mode settings to local plugin storage. It observes DOM mutations to keep filtered rows hidden as the sidebar re-renders.
 
-It makes **no external network requests**, uses **no credentials, telemetry or shell commands**, starts **no background processes**, and ships **no agent tools or Python runtime**. Filtering is presentation-only and relies on stable Desktop markup (`data-roster-key`, `data-slot="profile-rail"`, `data-slot="agent-group"`, `data-slot="gateway-group"` and sidebar nav hooks); a Desktop layout change can break those selectors.
+It makes **no direct third-party network requests**; the SDK roster calls enumerate configured gateways through Desktop. It uses **no credentials, telemetry or shell commands**, starts **no background processes**, and ships **no agent tools or Python runtime**. Filtering is presentation-only and relies on stable Desktop markup (`data-roster-key`, `data-slot="profile-rail"`, `data-slot="agent-group"`, `data-slot="gateway-group"` and sidebar nav hooks); a Desktop layout change can break those selectors.
 
 ## Install
 

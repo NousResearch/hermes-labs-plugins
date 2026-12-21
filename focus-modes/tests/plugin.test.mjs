@@ -1,6 +1,7 @@
 export default async function run(plugin, { check, mod, contributions, locales, store, sdk }) {
   const empty = mod.createDefaultState()
 
+  check('plugin id matches package', plugin.id === 'focus-modes')
   check('default state has no modes and no active mode', empty.modes.length === 0 && empty.activeModeId === null)
 
   const normalized = mod.normalizeState({
@@ -87,6 +88,18 @@ export default async function run(plugin, { check, mod, contributions, locales, 
   check('machineVisibleForMode allows all when unrestricted', mod.machineVisibleForMode('remote', { machines: null }))
   check('machineVisibleForMode enforces a whitelist', mod.machineVisibleForMode('local', { machines: ['local'] }) && !mod.machineVisibleForMode('remote', { machines: ['local'] }))
   check('machineVisibleForMode hides all for an empty whitelist', !mod.machineVisibleForMode('local', { machines: [] }))
+
+  const duplicateAgents = [
+    { key: 'local::work', label: 'Work', labels: ['Work', 'work'], detail: 'North' },
+    { key: 'remote::work', label: 'Work', labels: ['Work', 'work'], detail: 'South' }
+  ]
+  const duplicateMachines = [
+    { id: 'local', label: 'North', labels: ['North', 'local'] },
+    { id: 'remote', label: 'South', labels: ['South', 'remote'] }
+  ]
+  check('portal matcher uses the gateway suffix to pick the local duplicate', mod.directoryLabelForAgentGroup('Work · North', duplicateAgents, duplicateMachines)?.key === 'local::work')
+  check('portal matcher uses the gateway suffix to pick the remote duplicate', mod.directoryLabelForAgentGroup('Work · South', duplicateAgents, duplicateMachines)?.key === 'remote::work')
+  check('portal matcher ignores an unknown gateway suffix', mod.directoryLabelForAgentGroup('Work · Unknown', duplicateAgents, duplicateMachines) === null)
   check('unchecking one machine from unrestricted leaves the others selected', JSON.stringify(mod.machinesPatchAfterToggle({ machines: null }, 'local', false, ['local', 'remote'])) === JSON.stringify(['remote']))
   check('re-checking the last machine collapses to unrestricted', mod.machinesPatchAfterToggle({ machines: ['remote'] }, 'local', true, ['local', 'remote']) === null)
   check('unchecking the final machine stores an empty whitelist', JSON.stringify(mod.machinesPatchAfterToggle({ machines: ['local'] }, 'local', false, ['local', 'remote'])) === JSON.stringify([]))
@@ -265,10 +278,12 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
       ]
     }),
     profiles: {
-      list: async () => [
-        { name: 'work', display_name: 'Work', has_env: false, is_default: false, model: null, path: '', provider: null, skill_count: 0 },
-        { name: 'personal', display_name: 'Personal', has_env: false, is_default: true, model: null, path: '', provider: null, skill_count: 0 }
-      ]
+      list: async () => ({
+        profiles: [
+          { name: 'work', display_name: 'Work', has_env: false, is_default: false, model: null, path: '', provider: null, skill_count: 0 },
+          { name: 'personal', display_name: 'Personal', has_env: false, is_default: true, model: null, path: '', provider: null, skill_count: 0 }
+        ]
+      })
     }
   })
 
@@ -349,6 +364,29 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     check('selected remote profile would stay visible', portalResearch.getAttribute(attr) === null)
     check('explicit machine whitelist hides the remote machine', gatewayRemote.getAttribute(attr) === 'true')
     check('explicit machine whitelist keeps the local machine', gatewayLocal.getAttribute(attr) === null)
+
+    // An unmatched machine heading must not slip past an explicit whitelist.
+    gatewayRemoteHeading.setAttribute('aria-label', 'Renamed tower')
+    store.set('state', { ...store.get('state'), activeModeId: null })
+    store.set('state', {
+      modes: [
+        {
+          id: 'mode-1',
+          name: 'Work',
+          icon: 'target',
+          machines: [],
+          agents: [],
+          plugins: []
+        }
+      ],
+      activeModeId: 'mode-1'
+    })
+
+    plugin.register(ctx)
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    check('empty machine whitelist hides an unmatched machine heading', gatewayRemote.getAttribute(attr) === 'true')
+    gatewayRemoteHeading.setAttribute('aria-label', 'Server')
 
     store.set('state', {
       modes: [
