@@ -110,6 +110,8 @@ export default async function run(plugin, { check, mod, contributions, locales, 
     { id: 'lab', label: 'North · Lab', labels: ['North · Lab'] }
   ]
   check('portal matcher prefers the longest gateway label', mod.directoryLabelForAgentGroup('Work · North · Lab', overlapAgents, overlapMachines)?.key === 'lab::work')
+  check('portal matcher uses owning gateway over visible suffix', mod.directoryLabelForAgentGroup('Work · North', overlapAgents, overlapMachines, overlapMachines[1])?.key === 'lab::work')
+  check('portal matcher uses owning gateway when card has no suffix', mod.directoryLabelForAgentGroup('Work', overlapAgents, overlapMachines, overlapMachines[1])?.key === 'lab::work')
   check('portal matcher handles an agent title containing a separator', mod.directoryLabelForAgentGroup('Work · Special · This device', [
     { key: 'local::special', label: 'Work · Special', labels: ['Work · Special'], detail: 'This device' }
   ], [{ id: 'local', label: 'This device', labels: ['This device'] }])?.key === 'local::special')
@@ -296,9 +298,9 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
   Object.assign(sdk.host, {
     agents: async () => ({
       agents: [
-        { connectionId: 'local', profile: 'work', handle: 'work', connectionLabel: 'This device' },
-        { connectionId: 'local', profile: 'personal', handle: 'personal', connectionLabel: 'This device' },
-        { connectionId: 'remote', profile: 'research', handle: 'research', connectionLabel: 'Server' }
+        { connectionId: 'local', profile: 'work', handle: 'work', connectionLabel: 'This device', profileMetadata: { display_name: 'Work' } },
+        { connectionId: 'local', profile: 'personal', handle: 'personal', connectionLabel: 'This device', profileMetadata: { display_name: 'Personal' } },
+        { connectionId: 'remote', profile: 'research', handle: 'research', connectionLabel: 'Server', profileMetadata: { display_name: 'Research' } }
       ],
       sources: [
         { connectionId: 'local', label: 'This device', kind: 'local', reachable: true },
@@ -401,6 +403,9 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     gatewayRemoteHeading.setAttribute('aria-label', 'Server')
     mutationCallback()
     check('observer hides the machine again after its heading changes back', gatewayRemote.getAttribute(attr) === 'true')
+    gatewayRemoteHeading.setAttribute('aria-label', 'This device — Backup')
+    mutationCallback()
+    check('whitelist does not match an ambiguous heading prefix', gatewayRemote.getAttribute(attr) === 'true')
 
     // An unmatched machine heading must not slip past an explicit whitelist.
     gatewayRemoteHeading.setAttribute('aria-label', 'Renamed tower')
@@ -430,8 +435,8 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     sdk.host.profiles.list = async () => ({
       profiles: [{ name: 'work', display_name: 'Work', is_default: false }]
     })
-    gatewayRemoteHeading.setAttribute('aria-label', 'south')
-    portalResearch.setAttribute('aria-label', 'Work · south')
+    gatewayRemoteHeading.setAttribute('aria-label', 'South gateway')
+    portalResearch.setAttribute('aria-label', 'Work · South gateway')
     store.set('state', {
       modes: [
         {

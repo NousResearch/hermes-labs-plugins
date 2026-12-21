@@ -44,6 +44,7 @@ if (!pluginPath) {
 const src = readFileSync(pluginPath, 'utf8')
 const work = join(tmpdir(), `hermes-plugin-harness-${process.pid}`)
 mkdirSync(work, { recursive: true })
+writeFileSync(join(work, 'package.json'), '{"type":"module"}')
 
 // ---------------------------------------------------------------------------
 // Stub SDK. Deliberately minimal and honest: these fakes implement the

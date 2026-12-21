@@ -578,31 +578,11 @@ function activeConnectionId() {
 }
 
 async function refreshAgentsNow() {
-  const profiles = []
-  let profileConnectionId = activeConnectionId() || 'local'
-
-  try {
-    if (typeof host.profiles?.list === 'function') {
-      const active = activeConnectionId()
-      const response = active
-        ? await host.profiles.list({ connectionId: active })
-        : await host.profiles.list()
-      const rows = Array.isArray(response)
-        ? response
-        : Array.isArray(response?.profiles)
-          ? response.profiles
-          : []
-
-      profiles.push(...rows)
-    }
-  } catch {
-    // The gateway may still be dialing; the roster route below is the fallback.
-  }
-
-  const profileByName = new Map(profiles.map(profile => [profile.name, profile]))
   const rows = []
   const seen = new Set()
   const machineMap = new Map()
+  const sameConnection = (left, right) =>
+    left === right || (localConnection(left) && localConnection(right))
 
   const addMachine = (rawId, label, aliases = []) => {
     const id = !rawId || rawId === 'legacy' || rawId === 'local' ? 'local' : String(rawId)
@@ -625,58 +605,110 @@ async function refreshAgentsNow() {
     machineMap.set(id, existing)
   }
 
+  const hasRosterApi = typeof host.agents === 'function'
+  let roster = null
+
   try {
-    if (typeof host.agents === 'function') {
-      const roster = await host.agents()
-
-      for (const source of roster?.sources || []) {
-        if (source?.connectionId) {
-          addMachine(source.connectionId, source.label || source.connectionId, [source.label, source.connectionId])
-        }
-      }
-
-      for (const agent of roster?.agents || []) {
-        const profile = agent.targetProfile || agent.profile || agent.name
-
-        if (!profile) {
-          continue
-        }
-
-        const connectionId = agent.connectionId || 'legacy'
-        const key = `${connectionId}::${profile}`
-        const profileRow = profileByName.get(profile)
-        const labels = uniqueLabels([
-          profileRow?.bot_title,
-          agent.profileMetadata?.title,
-          profileRow?.display_name,
-          agent.profileMetadata?.display_name,
-          agent.handle,
-          defaultAgentDisplay(profile),
-          profile
-        ])
-
-        addMachine(connectionId, agent.connectionLabel || connectionId, [agent.connectionLabel, connectionId])
-
-        if (seen.has(key)) {
-          continue
-        }
-
-        seen.add(key)
-        rows.push({
-          key,
-          profile,
-          label: labels[0] || profile,
-          labels,
-          detail: agent.connectionLabel || (agent.connectionId && agent.connectionId !== 'legacy' ? agent.connectionId : '')
-        })
-      }
+    if (hasRosterApi) {
+      roster = await host.agents()
     }
   } catch {
     // Older Desktop builds or a transiently unavailable roster fall through to
-    // the active connection's profile list.
+    // a connection-scoped profile list when the owner is known.
   }
 
-  if (profiles.length > 0) {
+  for (const source of roster?.sources || []) {
+    if (source?.connectionId) {
+      addMachine(source.connectionId, source.label || source.connectionId, [source.label, source.connectionId])
+    }
+  }
+
+  const rosterConnections = new Set()
+
+  for (const agent of roster?.agents || []) {
+    if (agent.connectionId) {
+      rosterConnections.add(agent.connectionId)
+    }
+  }
+
+  for (const source of roster?.sources || []) {
+    if (source?.connectionId) {
+      rosterConnections.add(source.connectionId)
+    }
+  }
+
+  const active = activeConnectionId()
+  const rosterIds = [...rosterConnections]
+  let profileConnectionId = active
+
+  if (!profileConnectionId) {
+    if (!hasRosterApi) {
+      profileConnectionId = 'local'
+    } else if (rosterIds.length === 1) {
+      profileConnectionId = rosterIds[0]
+    } else {
+      profileConnectionId = null
+    }
+  }
+
+  const profiles = []
+
+  if (profileConnectionId && typeof host.profiles?.list === 'function') {
+    try {
+      const response = active
+        ? await host.profiles.list({ connectionId: active })
+        : await host.profiles.list()
+      const fetched = Array.isArray(response)
+        ? response
+        : Array.isArray(response?.profiles)
+          ? response.profiles
+          : []
+
+      profiles.push(...fetched)
+    } catch {
+      // The gateway may still be dialing; the roster route below is the fallback.
+    }
+  }
+
+  const profileByName = new Map(profiles.map(profile => [profile.name, profile]))
+
+  for (const agent of roster?.agents || []) {
+    const profile = agent.targetProfile || agent.profile || agent.name
+
+    if (!profile) {
+      continue
+    }
+
+    const connectionId = agent.connectionId || profileConnectionId || 'legacy'
+    const key = `${connectionId}::${profile}`
+    const profileRow = sameConnection(connectionId, profileConnectionId) ? profileByName.get(profile) : null
+    const labels = uniqueLabels([
+      profileRow?.bot_title,
+      agent.profileMetadata?.title,
+      profileRow?.display_name,
+      agent.profileMetadata?.display_name,
+      agent.handle,
+      defaultAgentDisplay(profile),
+      profile
+    ])
+
+    addMachine(connectionId, agent.connectionLabel || connectionId, [agent.connectionLabel, connectionId])
+
+    if (seen.has(key)) {
+      continue
+    }
+
+    seen.add(key)
+    rows.push({
+      key,
+      profile,
+      label: labels[0] || profile,
+      labels,
+      detail: agent.connectionLabel || (agent.connectionId && agent.connectionId !== 'legacy' ? agent.connectionId : '')
+    })
+  }
+
+  if (profiles.length > 0 && profileConnectionId) {
     addMachine(
       profileConnectionId,
       profileConnectionId === 'local' ? 'This device' : profileConnectionId,
@@ -685,17 +717,17 @@ async function refreshAgentsNow() {
   }
 
   for (const profile of profiles) {
+    if (!profileConnectionId) {
+      break
+    }
+
     const key = `${profileConnectionId}::${profile.name}`
 
     if (
       rows.some(row => {
         const existingConnection = parseAgentKey(row.key).connectionId
 
-        return (
-          row.profile === profile.name &&
-          (existingConnection === profileConnectionId ||
-            (localConnection(existingConnection) && localConnection(profileConnectionId)))
-        )
+        return row.profile === profile.name && sameConnection(existingConnection, profileConnectionId)
       })
     ) {
       continue
@@ -712,10 +744,6 @@ async function refreshAgentsNow() {
         detail: profileConnectionId === 'local' ? '' : profileConnectionId
       })
     }
-  }
-
-  if (rows.length > 0) {
-    addMachine('local', 'This device', ['This device'])
   }
 
   for (const mode of $state.get().modes) {
@@ -902,7 +930,11 @@ function machineLabelMatch(ariaLabel, machines) {
 
       if (ariaLabel === label || ariaLabel.startsWith(`${label},`)) {
         score = label.length * 2
-      } else if (ariaLabel.startsWith(`${label} ·`) || ariaLabel.startsWith(`${label} —`) || ariaLabel.startsWith(`${label} -`)) {
+      } else if (
+        ariaLabel.startsWith(`${label} ·`) ||
+        ariaLabel.startsWith(`${label} —`) ||
+        ariaLabel.startsWith(`${label} -`)
+      ) {
         score = label.length
       }
 
@@ -918,7 +950,19 @@ function machineLabelMatch(ariaLabel, machines) {
 /** The redesigned ("portal") sidebar wraps each machine's agents in a
  *  `data-slot="gateway-group"` whose heading carries the machine label. */
 function directoryLabelForMachine(ariaLabel, machines) {
-  return machineLabelMatch(ariaLabel, machines)?.machine || null
+  const label = String(ariaLabel || '').trim()
+
+  if (!label) {
+    return null
+  }
+
+  for (const machine of machines) {
+    if (uniqueLabels([...(machine.labels || []), machine.label, machine.id]).includes(label)) {
+      return machine
+    }
+  }
+
+  return null
 }
 
 function agentMachineMatches(agent, machine) {
@@ -936,14 +980,67 @@ function agentMachineMatches(agent, machine) {
   )
 }
 
+function agentLabelMatch(agent, ariaLabel) {
+  let best = 0
+
+  for (const label of directoryLabels(agent)) {
+    if (!label) {
+      continue
+    }
+
+    if (
+      ariaLabel === label ||
+      ariaLabel.startsWith(`${label} ·`) ||
+      ariaLabel.startsWith(`${label}·`) ||
+      ariaLabel.startsWith(`${label},`) ||
+      ariaLabel.startsWith(`${label} —`) ||
+      ariaLabel.startsWith(`${label} -`)
+    ) {
+      best = Math.max(best, label.length)
+    }
+  }
+
+  return best
+}
+
 /** The redesigned ("portal") sidebar renders one `data-slot="agent-group"` card
  *  per agent, labelled `${agent.label} · ${gateway}`. There is no profile id on
  *  the node, so match complete agent labels plus the owning gateway label,
  *  preferring the longest exact combination instead of splitting on the first
- *  separator. */
-export function directoryLabelForAgentGroup(ariaLabel, agents, machines = []) {
+ *  separator. When the card sits inside a known gateway group, that parent
+ *  machine is authoritative over the visible suffix. */
+export function directoryLabelForAgentGroup(ariaLabel, agents, machines = [], ownerMachine = null) {
   if (!ariaLabel) {
     return null
+  }
+
+  if (ownerMachine) {
+    let bestOwned = null
+    let bestAny = null
+
+    for (const agent of agents) {
+      const score = agentLabelMatch(agent, ariaLabel)
+
+      if (score === 0) {
+        continue
+      }
+
+      if (agentMachineMatches(agent, ownerMachine)) {
+        if (!bestOwned || score > bestOwned.score) {
+          bestOwned = { agent, score }
+        }
+      }
+
+      if (!bestAny || score > bestAny.score) {
+        bestAny = { agent, score }
+      }
+    }
+
+    if (bestOwned) {
+      return bestOwned.agent
+    }
+
+    return ownerMachine.id ? null : bestAny?.agent || null
   }
 
   const matches = []
@@ -1040,18 +1137,9 @@ function applyVisibility() {
     }
   }
 
-  for (const group of document.querySelectorAll(SEL.agentGroup)) {
-    const agent = directoryLabelForAgentGroup(group.getAttribute('aria-label') || '', agents, machines)
-
-    if (agent) {
-      markHidden(group, !agentSelected(agent.key, selectedAgents))
-    } else {
-      group.removeAttribute(HIDE_ATTR)
-    }
-  }
-
   const hasMachineWhitelist = Array.isArray(mode.machines)
   const unknownMachineLabels = new Set()
+  const handledAgentCards = new Set()
 
   for (const machine of document.querySelectorAll(SEL.gatewayGroup)) {
     const cards = typeof machine.querySelectorAll === 'function' ? [...machine.querySelectorAll(SEL.agentGroup)] : []
@@ -1059,9 +1147,22 @@ function applyVisibility() {
       typeof machine.querySelector === 'function' ? machine.querySelector(SEL.gatewayHeading) : null
     const headingLabel = heading?.getAttribute('aria-label') || machine.getAttribute('aria-label') || ''
     const directoryMachine = directoryLabelForMachine(headingLabel, machines)
+    const ownerMachine =
+      directoryMachine || (headingLabel ? { id: null, label: headingLabel, labels: [headingLabel] } : null)
 
     if (!directoryMachine && hasMachineWhitelist && headingLabel) {
       unknownMachineLabels.add(headingLabel)
+    }
+
+    for (const card of cards) {
+      handledAgentCards.add(card)
+      const agent = directoryLabelForAgentGroup(card.getAttribute('aria-label') || '', agents, machines, ownerMachine)
+
+      if (agent) {
+        markHidden(card, !agentSelected(agent.key, selectedAgents))
+      } else {
+        card.removeAttribute(HIDE_ATTR)
+      }
     }
 
     const allowed = directoryMachine
@@ -1070,6 +1171,20 @@ function applyVisibility() {
     const hide = !allowed || machineHiddenByFocus(cards.map(card => card.getAttribute(HIDE_ATTR) === 'true'))
 
     markHidden(machine, hide)
+  }
+
+  for (const group of document.querySelectorAll(SEL.agentGroup)) {
+    if (handledAgentCards.has(group)) {
+      continue
+    }
+
+    const agent = directoryLabelForAgentGroup(group.getAttribute('aria-label') || '', agents, machines)
+
+    if (agent) {
+      markHidden(group, !agentSelected(agent.key, selectedAgents))
+    } else {
+      group.removeAttribute(HIDE_ATTR)
+    }
   }
 
   // Refresh the directory once per distinct set of unmatched headings. Repeating
