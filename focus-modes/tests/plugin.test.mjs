@@ -314,6 +314,8 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     }
   }
 
+  const profileListCalls = []
+
   Object.assign(sdk.host, {
     agents: async () => ({
       agents: [
@@ -327,12 +329,15 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
       ]
     }),
     profiles: {
-      list: async () => ({
-        profiles: [
-          { name: 'work', display_name: 'Work', has_env: false, is_default: false, model: null, path: '', provider: null, skill_count: 0 },
-          { name: 'personal', display_name: 'Personal', has_env: false, is_default: true, model: null, path: '', provider: null, skill_count: 0 }
-        ]
-      })
+      list: async (...args) => {
+        profileListCalls.push(args)
+        return {
+          profiles: [
+            { name: 'work', display_name: 'Work', has_env: false, is_default: false, model: null, path: '', provider: null, skill_count: 0 },
+            { name: 'personal', display_name: 'Personal', has_env: false, is_default: true, model: null, path: '', provider: null, skill_count: 0 }
+          ]
+        }
+      }
     }
   })
 
@@ -391,6 +396,7 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     check('machine with a selected profile stays visible', gatewayLocal.getAttribute(attr) === null)
     check('machine with only unselected profiles is hidden', gatewayRemote.getAttribute(attr) === 'true')
     check('style element is mounted', !!styleNode && styleNode.id === 'focus-modes-style')
+    check('ambiguous roster does not request unscoped profiles', profileListCalls.length === 0)
 
     // Explicit machine whitelist: remote's research profile is selected, but
     // the machine itself is not, so its group is filtered out.
@@ -452,9 +458,10 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     const originalProfiles = sdk.host.profiles.list
     sdk.host.state.connectionId = { get: () => 'south' }
     sdk.host.agents = async () => ({ agents: [], sources: [] })
-    sdk.host.profiles.list = async () => ({
-      profiles: [{ name: 'work', display_name: 'Work', is_default: false }]
-    })
+    sdk.host.profiles.list = async (...args) => {
+      profileListCalls.push(args)
+      return { profiles: [{ name: 'work', display_name: 'Work', is_default: false }] }
+    }
     gatewayRemoteHeading.setAttribute('aria-label', 'South gateway')
     portalResearch.setAttribute('aria-label', 'Work · South gateway')
     store.set('state', {
@@ -475,6 +482,7 @@ async function domApplicationTests(plugin, { check, mod, store, sdk, contributio
     await new Promise(resolve => setTimeout(resolve, 0))
 
     check('fallback profile rows use the active connection', portalResearch.getAttribute(attr) === 'true')
+    check('fallback profile request is scoped to the active connection', JSON.stringify(profileListCalls.at(-1)) === JSON.stringify([{ connectionId: 'south' }]))
 
     delete sdk.host.state.connectionId
     sdk.host.agents = originalAgents

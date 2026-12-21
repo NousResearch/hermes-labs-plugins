@@ -701,7 +701,11 @@ async function refreshAgentsNow() {
       sourceLabelByConnection.get(connectionId) ||
       agent.connectionLabel ||
       (connectionId !== 'legacy' && connectionId !== 'local' ? connectionId : '')
-    const defaultAlias = profile === 'default' ? machineLabel : ''
+    const defaultHandle = String(agent.handle || '').toLowerCase()
+    const titledDefault =
+      Boolean(agent.profileMetadata?.title || agent.profileMetadata?.display_name) ||
+      Boolean(defaultHandle && defaultHandle !== 'default' && defaultHandle !== 'hermes')
+    const defaultAlias = profile === 'default' && !titledDefault ? machineLabel : ''
     const labels = uniqueLabels([
       profileRow?.bot_title,
       agent.profileMetadata?.title,
@@ -1176,7 +1180,6 @@ function applyVisibility() {
   const hasMachineWhitelist = Array.isArray(mode.machines)
   const unknownMachineLabels = new Set()
   const handledAgentCards = new Set()
-  const machineHeadingOccurrences = new Map()
 
   for (const machine of document.querySelectorAll(SEL.gatewayGroup)) {
     const cards = typeof machine.querySelectorAll === 'function' ? [...machine.querySelectorAll(SEL.agentGroup)] : []
@@ -1184,9 +1187,7 @@ function applyVisibility() {
       typeof machine.querySelector === 'function' ? machine.querySelector(SEL.gatewayHeading) : null
     const headingLabel = heading?.getAttribute('aria-label') || machine.getAttribute('aria-label') || ''
     const headingMatches = machinesForExactLabel(headingLabel, machines)
-    const occurrence = machineHeadingOccurrences.get(headingLabel) || 0
-    machineHeadingOccurrences.set(headingLabel, occurrence + 1)
-    const directoryMachine = headingMatches.length === 1 ? headingMatches[0] : headingMatches[occurrence] || null
+    const directoryMachine = headingMatches.length === 1 ? headingMatches[0] : null
     const ownerMachine =
       directoryMachine || (headingLabel ? { id: null, label: headingLabel, labels: [headingLabel] } : null)
 
@@ -1207,7 +1208,9 @@ function applyVisibility() {
 
     const allowed = directoryMachine
       ? machineVisibleForMode(directoryMachine.id, mode)
-      : !hasMachineWhitelist
+      : hasMachineWhitelist
+        ? headingMatches.length > 1 && headingMatches.every(machineMatch => machineVisibleForMode(machineMatch.id, mode))
+        : true
     const hide = !allowed || machineHiddenByFocus(cards.map(card => card.getAttribute(HIDE_ATTR) === 'true'))
 
     markHidden(machine, hide)
