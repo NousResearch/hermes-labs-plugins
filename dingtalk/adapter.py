@@ -49,12 +49,12 @@ except Exception:
     open_api_models = tea_util_models = None
 
 from gateway.config import Platform, PlatformConfig
-from gateway.platforms.helpers import MessageDeduplicator, compile_mention_patterns
+from gateway.platforms.helpers import MessageDeduplicator, compile_mention_patterns, strip_markdown
 from gateway.platforms.base import (
     BasePlatformAdapter, SendResult, cache_media_bytes_async, describe_proxy_error,
     env_proxy_for_redaction, read_httpx_body_with_limit, ssrf_redirect_guard,
 )
-from gateway.platforms.event import MessageEvent
+from gateway.platforms.event import MessageEvent, ProcessingOutcome
 from gateway.platforms._shared import (
     apply_yaml_bridge as _apply_yaml_bridge, decode_json_list_literal as _decode_json_list_literal,
     extra_or_secret as _extra_or_secret, get_scoped_secret as _get_scoped_secret, send_error
@@ -235,6 +235,9 @@ class DingTalkAdapter(BasePlatformAdapter):
         self._message_contexts: dict[str, Any] = {}  # chat_id -> last inbound ChatbotMessage (per-chat: no clobber)
         self._card_template_id: Optional[str] = extra.get("card_template_id")
         self._done_emoji_fired: set[str] = set()  # chats whose Done reaction fired this turn; reset per inbound
+        self._processing_reactions: dict[str, tuple[str, str, str]] = {}  # chat_id -> (msg_id, conversation_id, emoji) awaiting clear
+        self._use_markdown_title_preview: bool = self._extra_bool(
+            "markdown_title_preview", "DINGTALK_MARKDOWN_TITLE_PREVIEW", False)
         # Open streaming cards: chat_id -> {out_track_id: last_content}. ``edit_message(finalize=False)``
         # re-opens a finalized card, so we track them and auto-close as siblings on the next ``send()``.
         self._streaming_cards: dict[str, dict[str, str]] = {}
@@ -392,7 +395,7 @@ class DingTalkAdapter(BasePlatformAdapter):
         if self._http_client:
             await self._http_client.aclose()
         self._http_client = self._stream_client = None
-        for store in (self._session_webhooks, self._message_contexts, self._streaming_cards, self._done_emoji_fired, self._dedup, self._bg_tasks):
+        for store in (self._session_webhooks, self._message_contexts, self._streaming_cards, self._done_emoji_fired, self._processing_reactions, self._dedup, self._bg_tasks):
             store.clear()
         logger.info("[%s] Disconnected", self.name)
 
@@ -404,6 +407,29 @@ class DingTalkAdapter(BasePlatformAdapter):
         """Whether group chats require an explicit bot trigger."""
         configured = _extra_or_secret(self.config.extra, "require_mention", "DINGTALK_REQUIRE_MENTION", "false", blank_is_unset=False)
         return configured.lower() in _TRUTHY if isinstance(configured, str) else bool(configured)
+
+    def _extra_bool(self, key: str, env_name: str, default: bool = False) -> bool:
+        """Boolean extra/env setting; explicit YAML false/0 stays false."""
+        configured = _extra_or_secret(self.config.extra, key, env_name, default, blank_is_unset=False)
+        return configured.lower() in _TRUTHY if isinstance(configured, str) else bool(configured)
+
+    def _typing_indicator_enabled(self) -> bool:
+        """Honour ``platforms.dingtalk.typing_indicator`` (typed field, extra spelling wins)."""
+        extra = self.config.extra or {}
+        if "typing_indicator" in extra:
+            configured = extra["typing_indicator"]
+            return configured.lower() in _TRUTHY if isinstance(configured, str) else bool(configured)
+        return bool(getattr(self.config, "typing_indicator", True))
+
+    def _typing_status_text(self) -> Optional[str]:
+        """Custom processing-status label; setting one opts into a temporary (cleared) reaction."""
+        extra = self.config.extra or {}
+        value = extra.get("typing_status_text") if extra.get("typing_status_text") is not None else getattr(self.config, "typing_status_text", None)
+        text = str(value).strip() if value is not None else ""
+        return text or None
+
+    def _processing_reaction_emoji(self) -> str:
+        return self._typing_status_text() or t("platform.dingtalk.emotion.thinking")
 
     def _dingtalk_allowed_chats(self) -> set[str]:
         """Group chat whitelist; non-empty = hard gate even when @mentioned. DMs never filtered."""
@@ -462,13 +488,70 @@ class DingTalkAdapter(BasePlatformAdapter):
             except Exception as e:
                 logger.debug("[%s] Sibling close failed for %s: %s", self.name, out_track_id, e)
 
+    def _resolve_reaction_target(self, chat_id: str, event: Optional[MessageEvent] = None) -> tuple[str, str]:
+        """``(open_msg_id, open_conversation_id)`` for a reaction; prefers the raw inbound message."""
+        msg = getattr(event, "raw_message", None) if event is not None else None
+        if msg is None:
+            msg = self._message_contexts.get(chat_id)
+        if msg is not None:
+            msg_id = getattr(msg, "message_id", None) or ""
+        elif event is not None:
+            msg_id = getattr(event, "message_id", None) or ""
+        else:
+            msg_id = ""
+        conversation_id = (getattr(msg, "conversation_id", None) if msg is not None else None) or chat_id or ""
+        return str(msg_id), str(conversation_id)
+
+    async def _start_processing_reaction(self, chat_id: str, msg_id: str, conversation_id: str) -> None:
+        """Add the processing reaction once (refresh ticks and the start hook share the guard)."""
+        if not self._typing_indicator_enabled() or not (chat_id and msg_id and conversation_id):
+            return
+        active = (str(msg_id), str(conversation_id), self._processing_reaction_emoji())
+        if self._processing_reactions.get(chat_id) == active:
+            return
+        # Reserve before awaiting so a concurrent refresh tick cannot double-send.
+        self._processing_reactions[chat_id] = active
+        await self._send_emotion(active[0], active[1], active[2], recall=False)
+
+    async def on_processing_start(self, event: MessageEvent) -> None:
+        """Processing began for an accepted message: show the (optionally custom) reaction."""
+        chat_id = getattr(getattr(event, "source", None), "chat_id", None)
+        if not chat_id:
+            return
+        msg_id, conversation_id = self._resolve_reaction_target(str(chat_id), event)
+        await self._start_processing_reaction(str(chat_id), msg_id, conversation_id)
+
+    async def on_processing_complete(self, event: MessageEvent, outcome: ProcessingOutcome) -> None:
+        """Clear the indicator on every outcome; legacy mode keeps Done only via the final send."""
+        chat_id = getattr(getattr(event, "source", None), "chat_id", None)
+        if not chat_id:
+            return
+        active = self._processing_reactions.pop(str(chat_id), None)
+        if active is None or not self._typing_indicator_enabled():
+            return
+        await self._send_emotion(active[0], active[1], active[2], recall=True)
+
     def _fire_done_reaction(self, chat_id: str) -> None:
-        """Swap 🤔Thinking → 🥳Done on the original user message; idempotent per chat_id."""
-        if chat_id in self._done_emoji_fired:
+        """Final reply sent: legacy mode swaps 🤔Thinking → 🥳Done; temporary mode just clears.
+
+        Idempotent per chat_id. With ``typing_status_text`` set there is no persistent Done.
+        """
+        if not self._typing_indicator_enabled() or chat_id in self._done_emoji_fired:
+            return
+        active = self._processing_reactions.pop(chat_id, None)
+        if self._typing_status_text() is not None:
+            if active is None:
+                return
+            self._done_emoji_fired.add(chat_id)
+            async def _clear_temporary() -> None:
+                await self._send_emotion(active[0], active[1], active[2], recall=True)
+            self._spawn_bg(_clear_temporary())
             return
         self._done_emoji_fired.add(chat_id)
-        msg = self._message_contexts.get(chat_id)
-        msg_id, conversation_id = (getattr(msg, "message_id", None) or "", getattr(msg, "conversation_id", None) or "") if msg else ("", "")
+        if active is not None:
+            msg_id, conversation_id = active[0], active[1]
+        else:
+            msg_id, conversation_id = self._resolve_reaction_target(chat_id)
         if not (msg_id and conversation_id):
             return
         async def _swap() -> None:
@@ -493,6 +576,7 @@ class DingTalkAdapter(BasePlatformAdapter):
         if chat_id:
             self._message_contexts[chat_id] = message
             self._done_emoji_fired.discard(chat_id)
+            self._processing_reactions.pop(chat_id, None)
         session_webhook = getattr(message, "session_webhook", None) or ""
         if session_webhook and chat_id and _DINGTALK_WEBHOOK_RE.match(session_webhook):
             if len(self._session_webhooks) >= _SESSION_WEBHOOKS_MAX:
@@ -548,7 +632,8 @@ class DingTalkAdapter(BasePlatformAdapter):
                 return result
             logger.warning("[%s] AI Card send failed, falling back to webhook", self.name)
         logger.debug("[%s] Sending via webhook", self.name)
-        payload = {"msgtype": "markdown", "markdown": {"title": "Hermes", "text": self._normalize_markdown(content[: self.MAX_MESSAGE_LENGTH])}}
+        title = self._preview_title(content) if self._use_markdown_title_preview else "Hermes"
+        payload = {"msgtype": "markdown", "markdown": {"title": title, "text": self._normalize_markdown(content[: self.MAX_MESSAGE_LENGTH])}}
         try:
             resp = await self._http_client.post(session_webhook, json=payload, timeout=15.0)
             if resp.status_code < 300:
@@ -564,7 +649,18 @@ class DingTalkAdapter(BasePlatformAdapter):
             return SendResult(success=False, error=str(e))
 
     async def send_typing(self, chat_id: str, metadata=None) -> None:
-        """DingTalk does not support typing indicators."""
+        """Show the processing reaction on the last accepted inbound message (idempotent)."""
+        if not self._typing_indicator_enabled():
+            return
+        msg_id, conversation_id = self._resolve_reaction_target(chat_id)
+        await self._start_processing_reaction(chat_id, msg_id, conversation_id)
+
+    async def stop_typing(self, chat_id: str, metadata=None) -> None:
+        """Clear the processing reaction if one is still up (failure/cancel safety net)."""
+        active = self._processing_reactions.pop(chat_id, None)
+        if active is None or not self._typing_indicator_enabled():
+            return
+        await self._send_emotion(active[0], active[1], active[2], recall=True)
 
     async def send_image(self, chat_id: str, image_url: str, caption: Optional[str] = None, reply_to: Optional[str] = None, metadata=None) -> SendResult:
         """Render a remote image inline via markdown (session webhook has no native attachments)."""
@@ -790,6 +886,28 @@ class DingTalkAdapter(BasePlatformAdapter):
         return [r[0] for r in results], [r[1] for r in results]
 
     @staticmethod
+    def _preview_title(content: str, *, fallback: str = "Hermes", limit: int = 40) -> str:
+        """Short plain-text preview of the first meaningful line, for the webhook markdown title.
+
+        Formatting, link targets, images and bare URLs are stripped; lines that clean up to
+        nothing (image-only replies, fences, table rules) fall through to ``fallback``.
+        """
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("```"):
+                continue
+            line = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", line)
+            line = re.sub(r"<[^>]+>", " ", line)
+            line = strip_markdown(line)
+            line = re.sub(r"https?://\S+", " ", line)
+            line = re.sub(r"^\s*(?:>\s*|[-*+]\s+|\d+[.)]\s+)+", "", line)
+            line = " ".join(line.strip(" \t*#>`~|").split())
+            if not line or re.fullmatch(r"[\-|:.\s]+", line):
+                continue
+            return line[:limit].strip() or fallback
+        return fallback
+
+    @staticmethod
     def _normalize_markdown(text: str) -> str:
         """Work around DingTalk renderer quirks: blank line before numbered lists, dedent ``` fences."""
         lines = text.split("\n")
@@ -853,9 +971,9 @@ class _IncomingHandler(dingtalk_stream.ChatbotHandler if DINGTALK_STREAM_AVAILAB
                 chatbot_msg.session_webhook = webhook
             if not getattr(chatbot_msg, "is_in_at_list", False) and data.get("isInAtList"):
                 chatbot_msg.is_in_at_list = True
-            msg_id, conversation_id = getattr(chatbot_msg, "message_id", None) or "", getattr(chatbot_msg, "conversation_id", None) or ""
-            if msg_id and conversation_id:
-                self._adapter._spawn_bg(self._adapter._send_emotion(msg_id, conversation_id, t("platform.dingtalk.emotion.thinking"), recall=False))
+            # No reaction here: duplicates, non-allowlisted senders and unmentioned group
+            # messages are dropped in _on_message; the processing hooks react only to
+            # accepted messages (issue #155).
             asyncio.create_task(self._safe_on_message(chatbot_msg))  # surfaces exceptions in logs instead of losing them
         except Exception:
             logger.exception("[%s] Error preparing incoming message", self._adapter.name)

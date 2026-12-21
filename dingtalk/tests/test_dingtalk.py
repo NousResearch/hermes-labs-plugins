@@ -903,5 +903,222 @@ class TestCacheInboundMedia:
 
 
 # ---------------------------------------------------------------------------
+# Markdown preview titles + processing reactions (issue #155)
+# ---------------------------------------------------------------------------
+
+def _emotion_recorder(adapter):
+    calls = []
+
+    async def _record(open_msg_id, open_conversation_id, emoji_name, *, recall=False):
+        calls.append((open_msg_id, open_conversation_id, emoji_name, recall))
+
+    adapter._send_emotion = _record
+    return calls
+
+
+def _processing_event(chat_id="chat-1", msg_id="msg-1"):
+    raw = _FakeChatbotMessage.from_dict({
+        "msgId": msg_id,
+        "conversationId": chat_id,
+        "conversationType": "1",
+        "senderId": "u-1",
+        "senderStaffId": "staff-1",
+        "senderNick": "Alice",
+    })
+    return SimpleNamespace(
+        source=SimpleNamespace(chat_id=chat_id),
+        message_id=msg_id,
+        raw_message=raw,
+    )
+
+
+class TestMarkdownPreviewTitle:
+    def _adapter(self, extra=None):
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True, extra=extra or {}))
+        mock_response = MagicMock(status_code=200, text="OK")
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=mock_response)
+        adapter._http_client = mock_client
+        return adapter, mock_client
+
+    @pytest.mark.asyncio
+    async def test_preview_title_uses_first_meaningful_line_stripped(self):
+        adapter, mock_client = self._adapter({"markdown_title_preview": True})
+        result = await adapter.send(
+            "chat-123",
+            "**订单已完成**，请查收 [详情](https://example.com/x) https://example.com/y\n\n第二行",
+            metadata={"session_webhook": "https://dingtalk.example/webhook"},
+        )
+        assert result.success is True
+        payload = mock_client.post.call_args.kwargs["json"]
+        assert payload["markdown"]["title"] == "订单已完成，请查收 详情"
+        assert payload["markdown"]["text"].startswith("**订单已完成**")
+
+    @pytest.mark.asyncio
+    async def test_default_title_stays_hermes_without_opt_in(self):
+        adapter, mock_client = self._adapter()
+        await adapter.send(
+            "chat-123", "**订单已完成**",
+            metadata={"session_webhook": "https://dingtalk.example/webhook"},
+        )
+        payload = mock_client.post.call_args.kwargs["json"]
+        assert payload["markdown"]["title"] == "Hermes"
+
+    @pytest.mark.asyncio
+    async def test_image_only_reply_falls_back_to_hermes_title(self):
+        adapter, mock_client = self._adapter({"markdown_title_preview": True})
+        await adapter.send(
+            "chat-123", "![截图](https://example.com/a.png)",
+            metadata={"session_webhook": "https://dingtalk.example/webhook"},
+        )
+        payload = mock_client.post.call_args.kwargs["json"]
+        assert payload["markdown"]["title"] == "Hermes"
+
+    @pytest.mark.asyncio
+    async def test_preview_skips_images_and_quote_markers(self):
+        adapter, mock_client = self._adapter({"markdown_title_preview": True})
+        await adapter.send(
+            "chat-123", "![截图](https://example.com/a.png)\n\n> **已完成**\n正文",
+            metadata={"session_webhook": "https://dingtalk.example/webhook"},
+        )
+        payload = mock_client.post.call_args.kwargs["json"]
+        assert payload["markdown"]["title"] == "已完成"
+
+
+class TestProcessingReactions:
+    @pytest.mark.asyncio
+    async def test_handler_process_adds_no_reaction_before_acceptance(self):
+        from dingtalk_plugin.adapter import DingTalkAdapter, _IncomingHandler
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        calls = _emotion_recorder(adapter)
+        adapter._on_message = AsyncMock()
+        handler = _IncomingHandler(adapter, asyncio.get_running_loop())
+        callback = MagicMock()
+        callback.data = {
+            "msgtype": "text",
+            "text": {"content": "test"},
+            "senderId": "u",
+            "conversationId": "c",
+            "conversationType": "2",
+            "sessionWebhook": "https://oapi.dingtalk.com/x",
+            "msgId": "m-group-no-mention",
+        }
+        result = await handler.process(callback)
+        assert result[0] == 200
+        await asyncio.sleep(0.05)
+        assert calls == []
+
+    @pytest.mark.asyncio
+    async def test_dropped_group_message_gets_no_reaction(self):
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        adapter = DingTalkAdapter(PlatformConfig(
+            enabled=True, extra={"require_mention": True},
+        ))
+        calls = _emotion_recorder(adapter)
+        adapter.handle_message = AsyncMock()
+        msg = _FakeChatbotMessage.from_dict({
+            "msgId": "msg-group-1",
+            "conversationId": "cid-group-1",
+            "conversationType": "2",
+            "senderId": "u-1",
+            "senderStaffId": "staff-1",
+            "senderNick": "Alice",
+            "text": {"content": "hello without mention"},
+        })
+        await adapter._on_message(msg)
+        await asyncio.sleep(0)
+        assert calls == []
+        adapter.handle_message.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_custom_status_text_is_temporary_and_cleared_without_done(self):
+        from dingtalk_plugin._i18n import t
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        from gateway.platforms.event import ProcessingOutcome
+        adapter = DingTalkAdapter(PlatformConfig(
+            enabled=True, typing_status_text="🤔 处理中",
+        ))
+        calls = _emotion_recorder(adapter)
+        event = _processing_event()
+        await adapter.on_processing_start(event)
+        await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+        assert calls == [
+            ("msg-1", "chat-1", "🤔 处理中", False),
+            ("msg-1", "chat-1", "🤔 处理中", True),
+        ]
+        assert all(emoji != t("platform.dingtalk.emotion.done") for _, _, emoji, _ in calls)
+
+    @pytest.mark.asyncio
+    async def test_legacy_failure_clears_thinking_without_done(self):
+        from dingtalk_plugin._i18n import t
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        from gateway.platforms.event import ProcessingOutcome
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        calls = _emotion_recorder(adapter)
+        event = _processing_event()
+        thinking = t("platform.dingtalk.emotion.thinking")
+        await adapter.on_processing_start(event)
+        await adapter.on_processing_complete(event, ProcessingOutcome.FAILURE)
+        assert calls == [
+            ("msg-1", "chat-1", thinking, False),
+            ("msg-1", "chat-1", thinking, True),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_typing_indicator_false_sends_no_reactions(self):
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True, typing_indicator=False))
+        calls = _emotion_recorder(adapter)
+        event = _processing_event()
+        adapter._message_contexts["chat-1"] = event.raw_message
+        await adapter.on_processing_start(event)
+        await adapter.send_typing("chat-1")
+        adapter._fire_done_reaction("chat-1")
+        await asyncio.sleep(0.05)
+        assert calls == []
+
+    @pytest.mark.asyncio
+    async def test_send_typing_is_idempotent_and_stop_typing_clears(self):
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        adapter = DingTalkAdapter(PlatformConfig(
+            enabled=True, typing_status_text="🤔 处理中",
+        ))
+        calls = _emotion_recorder(adapter)
+        event = _processing_event()
+        adapter._message_contexts["chat-1"] = event.raw_message
+        await adapter.send_typing("chat-1")
+        await adapter.send_typing("chat-1")
+        await adapter.stop_typing("chat-1")
+        assert calls == [
+            ("msg-1", "chat-1", "🤔 处理中", False),
+            ("msg-1", "chat-1", "🤔 处理中", True),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_final_send_in_temporary_mode_never_adds_done(self):
+        from dingtalk_plugin._i18n import t
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        adapter = DingTalkAdapter(PlatformConfig(
+            enabled=True, typing_status_text="🤔 处理中",
+        ))
+        calls = _emotion_recorder(adapter)
+        event = _processing_event()
+        adapter._message_contexts["chat-1"] = event.raw_message
+        mock_response = MagicMock(status_code=200, text="OK")
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=mock_response)
+        adapter._http_client = mock_client
+        await adapter.on_processing_start(event)
+        result = await adapter.send(
+            "chat-1", "**订单已完成**", reply_to="msg-1",
+            metadata={"session_webhook": "https://dingtalk.example/webhook"},
+        )
+        assert result.success is True
+        await asyncio.sleep(0.05)
+        assert all(emoji != t("platform.dingtalk.emotion.done") for _, _, emoji, _ in calls)
+
+
+# ---------------------------------------------------------------------------
 # AI Card Tests
 # ---------------------------------------------------------------------------
