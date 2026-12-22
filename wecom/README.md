@@ -28,6 +28,15 @@ names, env vars and config keys. **If you already used WeCom with Hermes, you do
 anything:** homes that used WeCom get the plugin installed automatically on `hermes update` or the
 first start after updating. New users install it themselves; it is not installed by default.
 
+## Native exec-approval cards
+
+In AI Bot mode, exec approvals render as a WeCom `button_interaction` template card alongside the
+text prompt. The buttons are the approval choices Hermes offers for that request; clicking one
+resolves exactly that request and updates the card in place (or reports that the approval has
+expired). WeCom lays the button list out in two columns.
+
+<p align="center"><img src="../assets/wecom-approval-card.png" alt="WeCom native exec-approval card" width="360"></p>
+
 ## Install
 
 From the Hermes plugin catalog:
