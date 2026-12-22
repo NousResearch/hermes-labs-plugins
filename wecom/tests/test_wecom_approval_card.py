@@ -1,6 +1,7 @@
 """WeCom native exec-approval button cards (template_card + template_card_event)."""
 
 import asyncio
+import re
 import time
 from unittest.mock import AsyncMock
 
@@ -8,6 +9,7 @@ import pytest
 
 from gateway.config import PlatformConfig
 from gateway.platforms.base import ExecApprovalPrompt, SendResult
+from wecom_plugin.adapter import APPROVAL_CARD_ACTION_URL
 
 
 def _adapter(**extra):
@@ -78,8 +80,12 @@ class TestApprovalPromptCard:
         assert card["card_type"] == "button_interaction"
         assert [button["key"] for button in card["button_list"]] == ["once", "deny"]
         assert [button["text"] for button in card["button_list"]] == ["Allow Once", "Deny"]
-        assert [button["style"] for button in card["button_list"]] == [1, 4]
+        # WeCom button styles: 1 solid blue (primary), 3 red text (danger).
+        assert [button["style"] for button in card["button_list"]] == [1, 3]
         assert card["task_id"].startswith("appr-")
+        assert re.fullmatch(r"appr-[0-9a-f]{32}", card["task_id"])  # [0-9A-Za-z_-@], <=128 bytes
+        # card_action is optional on button_interaction; a type-1 action without url fails the send (42028).
+        assert "card_action" not in card
         assert card_kwargs["is_control"] is True
         state = adapter._approval_cards[card["task_id"]]
         assert state["session_key"] == "wecom:user-1"
@@ -160,6 +166,8 @@ class TestApprovalCardClicks:
         req_id, card, userids = updates[0]
         assert req_id == "event-req-1"
         assert card["card_type"] == "text_notice"
+        # card_action is required on text_notice and its type must be 1 or 2 (url then mandatory).
+        assert card["card_action"] == {"type": 1, "url": APPROVAL_CARD_ACTION_URL}
         assert card["main_title"]["title"] == "Allow Once"
         assert "approved" in card["sub_title_text"].lower()
         assert userids is None

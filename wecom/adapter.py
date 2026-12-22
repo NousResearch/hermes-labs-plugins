@@ -68,6 +68,18 @@ RECONNECT_BACKOFF = [2, 5, 10, 30, 60]
 
 DEDUP_MAX_SIZE = 1000
 APPROVAL_CARD_TTL_SECONDS = 24 * 60 * 60
+# WeCom's template_card spec (document/path/101032, CardAction): ``type`` 0 = not a link,
+# 1 = open ``url`` (then ``url`` is required), 2 = mini program. ``card_action`` is OPTIONAL on a
+# ``button_interaction`` card but REQUIRED on a ``text_notice`` card with ``type`` in [1, 2], so the
+# result card that replaces a clicked approval card must carry a link: without it WeCom rejects
+# update_template_card with errcode 42045 "card_action Missing or Invalid". A ``type: 1`` action
+# without ``url`` is rejected on send with 42028 "Template_Card Missing Url".
+APPROVAL_CARD_ACTION_URL = "https://work.weixin.qq.com"
+
+
+def _approval_card_action() -> dict[str, Any]:
+    """The ``card_action`` the ``text_notice`` result card carries (see APPROVAL_CARD_ACTION_URL)."""
+    return {"type": 1, "url": APPROVAL_CARD_ACTION_URL}
 
 
 def _env_float(key: str, default: float) -> float:
@@ -804,15 +816,21 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         return result
 
     def _approval_prompt_card(self, prompt, task_id: str) -> dict[str, Any]:
+        """The ``button_interaction`` card. Its ``card_action`` is optional in the spec and is left
+        out on purpose: a button tap never navigates, and an action that is present but invalid
+        (``type: 1`` without ``url``) fails the whole send with errcode 42028."""
         buttons = [{
             "text": self._fit_card_text(self._approval_action_label(choice, label), 24) or choice,
             "key": choice,
-            "style": {"primary": 1, "danger": 4}.get(style, 2),
+            # WeCom button styles: 1 solid blue, 2 blue text, 3 red text, 4 black text.
+            "style": {"primary": 1, "danger": 3}.get(style, 2),
         } for label, choice, style in prompt.actions]
         card: dict[str, Any] = {
             "card_type": "button_interaction",
             "main_title": {"title": self._fit_card_text(wecom_t("platform.wecom.approval.title"), 26)},
             "button_list": buttons,
+            # Top-level task_id: [0-9A-Za-z_-@], <=128 bytes, unique per bot; template_card_event
+            # echoes it back on a button click and the update must carry the same value.
             "task_id": task_id,
         }
         description = self._fit_card_text(prompt.description, 30)
@@ -831,6 +849,9 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
             "card_type": "text_notice",
             "main_title": {"title": self._fit_card_text(title, 26)},
             "task_id": task_id,
+            # Required on text_notice (unlike button_interaction): without a valid card_action
+            # update_template_card is rejected with 42045.
+            "card_action": _approval_card_action(),
         }
         subtitle = self._fit_card_text(subtitle, 112)
         if subtitle:
@@ -851,6 +872,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                 self._approval_cards.pop(task_id, None)
 
     def _schedule_approval_card_update(self, req_id: str, card: dict[str, Any], userids: Optional[list[str]] = None) -> None:
+        """Replace the clicked card in the background: the approval is already settled, and WeCom
+        only honors update_template_card within 5 s of the template_card_event (delivered once)."""
         if not req_id:
             return
         task = asyncio.create_task(self._update_template_card(req_id, card, userids))
