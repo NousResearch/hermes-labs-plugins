@@ -786,15 +786,17 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         if not getattr(text_result, "success", False):
             return text_result
         task_id = f"appr-{uuid.uuid4().hex}"
+        card = self._approval_prompt_card(prompt, task_id)
+        labels = {button["key"]: button["text"] for button in card["button_list"]}
         self._approval_cards[task_id] = {
             "session_key": prompt.session_key,
             "request_id": request_id,
             "chat_id": prompt.chat_id,
             "choices": tuple(choice for _, choice, _ in prompt.actions),
-            "labels": {choice: label for label, choice, _ in prompt.actions},
+            "labels": labels,
             "created_at": time.monotonic(),
         }
-        result = await self._send_template_card(prompt.chat_id, self._approval_prompt_card(prompt, task_id), is_control=True)
+        result = await self._send_template_card(prompt.chat_id, card, is_control=True)
         if not getattr(result, "success", False):
             self._approval_cards.pop(task_id, None)
             return result
@@ -802,24 +804,14 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         return result
 
     def _approval_prompt_card(self, prompt, task_id: str) -> dict[str, Any]:
-        from agent.i18n import t as core_t
-        from gateway.platforms.base_exec_approval import approval_timeout_seconds, format_approval_deadline_line
-
-        sub_title = format_approval_deadline_line(approval_timeout_seconds())
-        if prompt.smart_denied:
-            extra = core_t("gateway.exec_approval.smart_deny_line")
-            if len(sub_title) + 1 + len(extra) <= 112:
-                sub_title = f"{sub_title}\n{extra}"
         buttons = [{
-            "text": self._fit_card_text(label, 24) or choice,
+            "text": self._fit_card_text(self._approval_action_label(choice, label), 24) or choice,
             "key": choice,
             "style": {"primary": 1, "danger": 4}.get(style, 2),
         } for label, choice, style in prompt.actions]
         card: dict[str, Any] = {
             "card_type": "button_interaction",
-            "source": {"desc": "Hermes"},
             "main_title": {"title": self._fit_card_text(wecom_t("platform.wecom.approval.title"), 26)},
-            "sub_title_text": self._fit_card_text(sub_title, 112),
             "button_list": buttons,
             "task_id": task_id,
         }
@@ -828,10 +820,15 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
             card["main_title"]["desc"] = description
         return card
 
+    @staticmethod
+    def _approval_action_label(choice: str, fallback: str) -> str:
+        key = f"platform.wecom.approval.action_{choice}"
+        text = wecom_t(key)
+        return fallback if text == key else text
+
     def _approval_result_card(self, task_id: str, title: str, subtitle: str = "") -> dict[str, Any]:
         card: dict[str, Any] = {
             "card_type": "text_notice",
-            "source": {"desc": "Hermes"},
             "main_title": {"title": self._fit_card_text(title, 26)},
             "task_id": task_id,
         }

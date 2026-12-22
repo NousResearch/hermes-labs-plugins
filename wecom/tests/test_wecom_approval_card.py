@@ -77,6 +77,7 @@ class TestApprovalPromptCard:
         card = card_args[1]
         assert card["card_type"] == "button_interaction"
         assert [button["key"] for button in card["button_list"]] == ["once", "deny"]
+        assert [button["text"] for button in card["button_list"]] == ["Allow Once", "Deny"]
         assert [button["style"] for button in card["button_list"]] == [1, 4]
         assert card["task_id"].startswith("appr-")
         assert card_kwargs["is_control"] is True
@@ -124,6 +125,7 @@ class TestApprovalPromptCard:
         assert result.success is True
         card = adapter._send_template_card.await_args.args[1]
         assert [button["key"] for button in card["button_list"]] == ["once", "session", "deny"]
+        assert [button["text"] for button in card["button_list"]] == ["Allow Once", "Session", "Deny"]
         assert adapter._approval_cards[card["task_id"]]["request_id"] == "req-int"
 
 
