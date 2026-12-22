@@ -34,6 +34,7 @@ from gateway.platforms.base import gateway_trust_env, BasePlatformAdapter, SendR
 from gateway.platforms.event import MessageEvent, MessageType
 
 from gateway.platforms._shared import get_scoped_secret as _get_scoped_secret, send_error
+from ._i18n import t as wecom_t
 from .send_queue import ChatSendQueueMixin
 from .media import WeComMediaMixin, APP_CMD_SEND
 from .streaming import (
@@ -53,6 +54,7 @@ APP_CMD_SUBSCRIBE = "aibot_subscribe"
 APP_CMD_CALLBACK = "aibot_msg_callback"
 APP_CMD_LEGACY_CALLBACK = "aibot_callback"
 APP_CMD_EVENT_CALLBACK = "aibot_event_callback"
+APP_CMD_UPDATE = "aibot_respond_update_msg"
 APP_CMD_PING = "ping"
 
 CALLBACK_COMMANDS = {APP_CMD_CALLBACK, APP_CMD_LEGACY_CALLBACK}
@@ -65,6 +67,7 @@ HEARTBEAT_INTERVAL_SECONDS = 30.0
 RECONNECT_BACKOFF = [2, 5, 10, 30, 60]
 
 DEDUP_MAX_SIZE = 1000
+APPROVAL_CARD_TTL_SECONDS = 24 * 60 * 60
 
 
 def _env_float(key: str, default: float) -> float:
@@ -163,6 +166,9 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         self._stream_expired_chats, self._group_chat_ids = set(), set()  # groups can't receive proactive APP_CMD_SEND
         # Per-chat FIFO send queues (normal + control lanes) + token buckets — see send_queue.py.
         self._chat_queues, self._chat_workers, self._control_queues, self._control_workers, self._chat_token_usage = {}, {}, {}, {}, {}
+        # Native exec-approval cards: task_id -> pending click state, plus in-flight card updates.
+        self._approval_cards: dict[str, dict[str, Any]] = {}
+        self._approval_update_tasks: set[asyncio.Task] = set()
 
     def _startup_failure(self, code: str, message: str, log_msg: str, *args: Any) -> bool:
         self._set_fatal_error(code, message, retryable=True)
@@ -209,6 +215,9 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                     pass
             setattr(self, attr, None)
         self._fail_all(RuntimeError("WeCom adapter disconnected"))
+        for task in list(self._approval_update_tasks):
+            task.cancel()
+        self._approval_update_tasks.clear()
         await self._teardown()
         self._dedup.clear()
         logger.info("[%s] Disconnected", self.name)
@@ -357,12 +366,120 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         if cmd in CALLBACK_COMMANDS:
             await self._on_message(payload)
         elif cmd == APP_CMD_EVENT_CALLBACK:
-            # Kicked by server (another connection exists): suppress reconnect like the official SDK.
-            if str((payload.get("body") or {}).get("event_type") or "") == "disconnected_event":
-                logger.warning("[%s] Kicked by server (another WS connection established). Suppressing reconnect to avoid mutual kicking. Check for duplicate gateway instances.", self.name)
-                self._running = False
+            await self._on_event(payload)
         elif cmd != APP_CMD_PING:
             logger.info("[%s] Unrouted websocket payload dropped: cmd=%r req_id=%s body_keys=%s", self.name, cmd or "(empty)", req_id or "(none)", list(body_dict.keys()) if body_dict is not None else None)
+
+    async def _on_event(self, payload: dict[str, Any]) -> None:
+        """Dispatch a WeCom event callback (``aibot_event_callback``)."""
+        body = payload.get("body") if isinstance(payload.get("body"), dict) else {}
+        event = body.get("event") if isinstance(body.get("event"), dict) else {}
+        event_type = str(
+            body.get("event_type") or body.get("eventtype")
+            or event.get("eventtype") or event.get("event_type") or ""
+        ).strip().lower()
+        if event_type == "disconnected_event":
+            # Kicked by server (another connection exists): suppress reconnect like the official SDK.
+            logger.warning("[%s] Kicked by server (another WS connection established). Suppressing reconnect to avoid mutual kicking. Check for duplicate gateway instances.", self.name)
+            self._running = False
+            return
+        if event_type == "template_card_event" or isinstance(event.get("template_card_event"), dict) or isinstance(body.get("template_card_event"), dict):
+            update = self._handle_template_card_event(payload, body, event)
+            if update:
+                req_id, card, userids = update
+                self._schedule_approval_card_update(req_id, card, userids)
+            return
+        if event_type:
+            logger.debug("[%s] Unhandled WeCom event type: %r", self.name, event_type)
+
+    def _handle_template_card_event(
+        self, payload: dict[str, Any], body: dict[str, Any], event: dict[str, Any],
+    ) -> Optional[tuple[str, dict[str, Any], Optional[list[str]]]]:
+        """Resolve one exec approval from a template-card button click.
+
+        Returns ``(req_id, card, userids)`` when the card should be updated in place. The
+        approval itself is settled synchronously here; the card update is sent as a background
+        task so the WebSocket read loop that delivered this event stays free for its ack.
+        """
+        req_id = self._payload_req_id(payload)
+        card_event = event.get("template_card_event") if isinstance(event.get("template_card_event"), dict) else event
+        if not card_event:
+            card_event = body.get("template_card_event") if isinstance(body.get("template_card_event"), dict) else {}
+        event_key = str(card_event.get("event_key") or card_event.get("eventkey") or "").strip().lower()
+        task_id = str(card_event.get("task_id") or event.get("task_id") or body.get("task_id") or "").strip()
+        sender = _dict_or_empty(body, "from")
+        user_id = str(sender.get("userid") or "").strip()
+        chat_id = str(body.get("chatid") or user_id).strip()
+        is_group = str(body.get("chattype") or "").strip().lower() == "group"
+        logger.info("[%s] Template card event: task_id=%r event_key=%r chat=%r user=%r req_id=%s",
+                    self.name, task_id, event_key, chat_id, user_id, req_id or "(none)")
+        if not event_key or not task_id or not user_id or not chat_id:
+            logger.warning("[%s] Incomplete template card event ignored: keys=%s", self.name, sorted(card_event.keys()))
+            return None
+        self._prune_approval_cards()
+        state = self._approval_cards.get(task_id)
+        if not state:
+            logger.info("[%s] Template card click for unknown or already-resolved task_id=%r ignored", self.name, task_id)
+            return None
+        expected_chat = str(state.get("chat_id") or "").strip()
+        if expected_chat and expected_chat != chat_id:
+            logger.warning("[%s] Refused template card click from unexpected chat: task_id=%r expected=%r got=%r", self.name, task_id, expected_chat, chat_id)
+            return None
+        choices = state.get("choices") or ()
+        if event_key not in choices:
+            logger.warning("[%s] Refused template card choice %r not offered by request: task_id=%r", self.name, event_key, task_id)
+            return None
+        admitted = self._is_group_allowed(chat_id, user_id) if is_group else self._is_dm_intake_allowed(user_id)
+        if not admitted:
+            logger.info("[%s] Refused template card click from unrecognized sender: task_id=%r user=%r", self.name, task_id, user_id)
+            card = self._approval_result_card(task_id, wecom_t("platform.wecom.approval.action_not_allowed"))
+            return (req_id, card, [user_id]) if req_id else None
+        session_key = str(state.get("session_key") or "")
+        request_id = state.get("request_id")
+        try:
+            from gateway.approval_actor import approval_refusal, refusal_text
+            requester = approval_refusal(
+                session_key, user_id, extra=self.config.extra, request_id=request_id, choice=event_key)
+        except Exception:
+            logger.exception("[%s] Failed to authorize template card click: task_id=%r", self.name, task_id)
+            return None
+        if requester:
+            logger.info("[%s] Refused template card click by %s: task_id=%r", self.name, user_id, task_id)
+            card = self._approval_result_card(task_id, wecom_t("platform.wecom.approval.action_not_allowed"), refusal_text(requester))
+            return (req_id, card, [user_id]) if req_id else None
+        if not self._approval_cards.pop(task_id, None):
+            return None
+        try:
+            from approval.gate import resolve_gateway_approval_card
+            count = resolve_gateway_approval_card(
+                session_key, event_key, request_id, actor_id=user_id, extra=self.config.extra)
+        except Exception:
+            logger.exception("[%s] Failed to resolve approval from template card: task_id=%r", self.name, task_id)
+            count = 0
+        if count:
+            from agent.i18n import t as core_t
+            labels = state.get("labels") or {}
+            title = str(labels.get(event_key) or event_key)
+            status_key = {
+                "once": "gateway.approve.once_singular",
+                "session": "gateway.approve.session_singular",
+                "always": "gateway.approve.always_singular",
+                "deny": "gateway.deny.denied_singular",
+            }.get(event_key)
+            subtitle = core_t(status_key) if status_key else ""
+            by = wecom_t("platform.wecom.approval.by", user=user_id)
+            subtitle = f"{subtitle}\n{by}" if subtitle else by
+            self.resume_typing_for_chat(chat_id)
+            logger.info("[%s] Template card resolved %d approval(s): task_id=%r choice=%s user=%s",
+                        self.name, count, task_id, event_key, user_id)
+        else:
+            from agent.i18n import t as core_t
+            title = wecom_t("platform.wecom.approval.expired")
+            subtitle = core_t("gateway.approve.no_pending")
+            logger.info("[%s] Template card click no longer pending: task_id=%r choice=%s user=%s",
+                        self.name, task_id, event_key, user_id)
+        card = self._approval_result_card(task_id, title, subtitle)
+        return (req_id, card, None) if req_id else None
 
     def _fail_pending_responses(self, exc: Exception) -> None:
         for req_id, future in list(self._pending_responses.items()):
@@ -622,22 +739,23 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         return await send_chunks(self.truncate_message(content, self.MAX_MESSAGE_LENGTH), lambda chunk: self._enqueue_chat_send(
             chat_id, lambda: self._send_inner(chat_id, chunk, reply_to, force_proactive=force_proactive), is_control=is_control))
 
-    async def _send_inner(self, chat_id: str, content: str, reply_to: Optional[str] = None, *, force_proactive: bool = False) -> SendResult:
-        """Send under the per-chat queue; force_proactive skips passive reply except in groups."""
+    async def _send_body_inner(self, chat_id: str, body: dict[str, Any], reply_to: Optional[str] = None, *, force_proactive: bool = False) -> SendResult:
+        """Send one raw message body under the per-chat queue; force_proactive skips passive reply except in groups."""
         try:
             reply_req_id = None if force_proactive and chat_id not in self._group_chat_ids else self._cached_reply_req_id(chat_id, reply_to)
             if reply_req_id:
                 try:
-                    response = await self._send_reply_markdown(reply_req_id, content)
+                    response = await self._send_reply_request(reply_req_id, body)
+                    self._raise_for_wecom_error(response, "send reply message")
                 except (TimeoutError, RuntimeError) as passive_err:
                     # req_id may be stale after a reconnect — proactive send needs none.
                     logger.warning("[%s] Passive reply failed (%s), falling back to proactive send", self.name, passive_err)
-                    response = await self._send_proactive_markdown(chat_id, content)
+                    response = await self._send_request(APP_CMD_SEND, {"chatid": chat_id, **body})
             elif chat_id in self._group_chat_ids:
                 logger.warning("[%s] No cached req_id for group chat %s — cannot send (groups require passive reply via req_id)", self.name, chat_id)
                 return SendResult(success=False, error="No req_id available for group chat (passive reply required)")
             else:
-                response = await self._send_proactive_markdown(chat_id, content)
+                response = await self._send_request(APP_CMD_SEND, {"chatid": chat_id, **body})
         except TimeoutError:
             return SendResult(success=False, error="Timeout sending message to WeCom")
         except Exception as exc:
@@ -646,6 +764,112 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         if error := self._response_error(response):
             return self._send_failure(error, response.get("errcode", 0) == STREAM_NOT_SUBSCRIBED_ERRCODE)
         return SendResult(success=True, message_id=self._payload_req_id(response) or uuid.uuid4().hex[:12], raw_response=response)
+
+    async def _send_inner(self, chat_id: str, content: str, reply_to: Optional[str] = None, *, force_proactive: bool = False) -> SendResult:
+        """Send under the per-chat queue; force_proactive skips passive reply except in groups."""
+        return await self._send_body_inner(chat_id, self._markdown_body(content), reply_to, force_proactive=force_proactive)
+
+    async def _send_template_card(self, chat_id: str, card: dict[str, Any], *, is_control: bool = False) -> SendResult:
+        body = {"msgtype": "template_card", "template_card": card}
+        return await self._enqueue_chat_send(chat_id, lambda: self._send_body_inner(chat_id, body), is_control=is_control)
+
+    async def _send_exec_approval_prompt(self, prompt) -> SendResult:
+        """Render an exec approval as the normal WeCom text prompt plus a native button card."""
+        request_id = getattr(prompt, "request_id", None)
+        if not request_id:
+            return SendResult(success=False, error="WeCom approval card requires a request_id")
+        if not getattr(prompt, "actions", None):
+            return SendResult(success=False, error="No approval actions to render")
+        self._prune_approval_cards()
+        metadata = {**(prompt.metadata or {}), "is_approval_prompt": True}
+        text_result = await self.send(prompt.chat_id, prompt.text, metadata=metadata)
+        if not getattr(text_result, "success", False):
+            return text_result
+        task_id = f"appr-{uuid.uuid4().hex}"
+        self._approval_cards[task_id] = {
+            "session_key": prompt.session_key,
+            "request_id": request_id,
+            "chat_id": prompt.chat_id,
+            "choices": tuple(choice for _, choice, _ in prompt.actions),
+            "labels": {choice: label for label, choice, _ in prompt.actions},
+            "created_at": time.monotonic(),
+        }
+        result = await self._send_template_card(prompt.chat_id, self._approval_prompt_card(prompt, task_id), is_control=True)
+        if not getattr(result, "success", False):
+            self._approval_cards.pop(task_id, None)
+            return result
+        logger.info("[%s] Native approval card sent: request_id=%s task_id=%s chat=%s", self.name, request_id, task_id, prompt.chat_id)
+        return result
+
+    def _approval_prompt_card(self, prompt, task_id: str) -> dict[str, Any]:
+        from agent.i18n import t as core_t
+        from gateway.platforms.base_exec_approval import approval_timeout_seconds, format_approval_deadline_line
+
+        sub_title = format_approval_deadline_line(approval_timeout_seconds())
+        if prompt.smart_denied:
+            extra = core_t("gateway.exec_approval.smart_deny_line")
+            if len(sub_title) + 1 + len(extra) <= 112:
+                sub_title = f"{sub_title}\n{extra}"
+        buttons = [{
+            "text": self._fit_card_text(label, 24) or choice,
+            "key": choice,
+            "style": {"primary": 1, "danger": 4}.get(style, 2),
+        } for label, choice, style in prompt.actions]
+        card: dict[str, Any] = {
+            "card_type": "button_interaction",
+            "source": {"desc": "Hermes"},
+            "main_title": {"title": self._fit_card_text(wecom_t("platform.wecom.approval.title"), 26)},
+            "sub_title_text": self._fit_card_text(sub_title, 112),
+            "button_list": buttons,
+            "task_id": task_id,
+        }
+        description = self._fit_card_text(prompt.description, 30)
+        if description:
+            card["main_title"]["desc"] = description
+        return card
+
+    def _approval_result_card(self, task_id: str, title: str, subtitle: str = "") -> dict[str, Any]:
+        card: dict[str, Any] = {
+            "card_type": "text_notice",
+            "source": {"desc": "Hermes"},
+            "main_title": {"title": self._fit_card_text(title, 26)},
+            "task_id": task_id,
+        }
+        subtitle = self._fit_card_text(subtitle, 112)
+        if subtitle:
+            card["sub_title_text"] = subtitle
+        return card
+
+    @staticmethod
+    def _fit_card_text(value: Any, limit: int) -> str:
+        text = str(value or "").strip()
+        if not text:
+            return ""
+        return text if len(text) <= limit else text[: max(0, limit - 1)].rstrip() + "…"
+
+    def _prune_approval_cards(self) -> None:
+        now = time.monotonic()
+        for task_id, state in list(self._approval_cards.items()):
+            if now - float(state.get("created_at", now)) > APPROVAL_CARD_TTL_SECONDS:
+                self._approval_cards.pop(task_id, None)
+
+    def _schedule_approval_card_update(self, req_id: str, card: dict[str, Any], userids: Optional[list[str]] = None) -> None:
+        if not req_id:
+            return
+        task = asyncio.create_task(self._update_template_card(req_id, card, userids))
+        self._approval_update_tasks.add(task)
+        task.add_done_callback(self._approval_update_tasks.discard)
+
+    async def _update_template_card(self, req_id: str, card: dict[str, Any], userids: Optional[list[str]] = None) -> None:
+        body: dict[str, Any] = {"response_type": "update_template_card", "template_card": card}
+        if userids:
+            body["userids"] = list(userids)
+        try:
+            response = await self._send_reply_request(req_id, body, cmd=APP_CMD_UPDATE)
+            self._raise_for_wecom_error(response, "update template card")
+            logger.info("[%s] Approval card updated: task_id=%s", self.name, card.get("task_id"))
+        except Exception as exc:
+            logger.warning("[%s] Failed to update approval card: %s", self.name, exc)
 
     def _send_failure(self, error: str, subscription_lost: bool) -> SendResult:
         """Failed SendResult; on 846609 schedule the stale-req_id purge so later sends recover."""

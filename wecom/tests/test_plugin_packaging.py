@@ -212,7 +212,7 @@ def test_every_language_carries_every_key():
     from wecom_plugin._i18n import _MESSAGES
 
     keys = set(_MESSAGES["en"])
-    assert len(keys) == 6 and all(set(table) == keys for table in _MESSAGES.values())
+    assert len(keys) == 10 and all(set(table) == keys for table in _MESSAGES.values())
 
 
 def test_media_notice_uses_the_local_strings(monkeypatch):

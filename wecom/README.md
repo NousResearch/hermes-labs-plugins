@@ -14,7 +14,9 @@ carries its full history.
 1. **`wecom`: AI Bot mode.** Hermes connects out to WeCom's `openws` WebSocket gateway with a bot ID
    and secret, so no public endpoint is needed. Replies stream natively (WeCom's `stream` message
    type gives a typing animation and cumulative updates), images, files, video and AMR voice send as
-   native media, and long inbound messages split by the client are merged back together.
+   native media, and long inbound messages split by the client are merged back together. Exec
+   approvals render as native `template_card` button cards (Allow Once / Session / Always / Deny)
+   and update in place after a click; typed `/approve` remains available as a fallback.
    `hermes gateway setup` can fetch the bot credentials by scanning a QR code in the WeCom app.
 2. **`wecom_callback`: self-built app mode.** Hermes serves an HTTP callback endpoint
    (`/wecom/callback`, port `8645` by default) that WeCom POSTs encrypted XML to; it verifies and
