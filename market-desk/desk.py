@@ -12,6 +12,7 @@ import json
 import os
 import queue
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -73,6 +74,98 @@ def save_settings(email: str | None = None, watchlist: list | None = None) -> di
         now["watchlist"] = symbols
     atomic_json_write(data_dir() / "settings.json", now)
     return now
+
+
+# ---- the Board page ----------------------------------------------------------------------------------------------------
+
+PANELS = {"price_chart": "candles for one symbol", "watchlist": "the watchlist with today's candles",
+          "market_map": "every company of an index as a block: size is market value, colour is today's move",
+          "money_flow": "one company's revenue down to net income", "monthly_returns": "every month since 1999",
+          "headlines": "news about one company", "yields": "Treasury yields",
+          "filing_search": "ranked passages for some words", "filing_page": "a company's income statement as filed",
+          "compare": "one figure across companies", "query": "a SQL query as bars or a table",
+          "answer": "the last sourced answer", "run_timing": "how long each step of the last answer took",
+          "tool_calls": "the tools the last answer used", "code": "code and SQL the last answer ran"}
+_board_lock = threading.Lock()
+
+
+def _board_file() -> Path:
+    return data_dir() / "board.json"
+
+
+def _read_board() -> dict:
+    try:
+        saved = json.loads(_board_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    layout = saved.get("layout")
+    return {"layout": layout if isinstance(layout, dict) else None, "pending": list(saved.get("pending") or []),
+            "rev": int(saved.get("rev") or 0), "gone": list(saved.get("gone") or [])}
+
+
+def board() -> dict:
+    with _board_lock:
+        return _read_board()
+
+
+def save_board(layout: dict, placed: list, rev: int) -> dict:
+    """Save the page's layout, unless another window saved since it read revision ``rev``: then the page must read again.
+
+    ``placed`` names the panels Hermes asked for that the page has now put somewhere. One Hermes removed stays removed."""
+    from utils import atomic_json_write
+
+    boards = layout.get("boards") if isinstance(layout, dict) else None
+    if not isinstance(boards, list) or not 1 <= len(boards) <= 20 or len(json.dumps(layout)) > 400_000:
+        raise DeskError("That board layout cannot be saved.")
+    with _board_lock:
+        now = _read_board()
+        if rev != now["rev"]:
+            return {"ok": False}
+        for b in boards:
+            b["p"] = [p for p in b["p"] if p["id"] not in now["gone"]]
+        left = [p for p in now["pending"] if p["id"] not in placed]
+        atomic_json_write(_board_file(), {**now, "layout": layout, "pending": left, "rev": rev + 1})
+    return {"ok": True, "rev": rev + 1}
+
+
+def add_panel(kind: str, options: dict) -> dict:
+    """Queue a panel for the page to place in the first gap it fits."""
+    from utils import atomic_json_write
+
+    panel = {"id": secrets.token_hex(5), "t": kind, "cfg": options}
+    with _board_lock:
+        now = _read_board()
+        if len(now["pending"]) >= 24:
+            raise DeskError("24 panels are already waiting. Ask the user to open Market Desk's Board first.")
+        atomic_json_write(_board_file(), {**now, "pending": [*now["pending"], panel]})
+    return panel
+
+
+def panels() -> list[dict]:
+    """Every panel as the user sees it now: a company panel shows its lock, or the company its board follows."""
+    now, placed = board(), []
+    for b in (now["layout"] or {}).get("boards", []):
+        for p in b.get("p", []):
+            cfg = dict(p.get("cfg") or {})
+            if p["t"] in ("price_chart", "money_flow", "headlines", "filing_page", "filing_search"):
+                cfg["symbol"] = p.get("pin") or (p["t"] == "price_chart" and b.get("look")) or b.get("sym")
+            placed.append({**p, "cfg": cfg, "board": b.get("n", "")})
+    return [{"id": p["id"], "panel": p["t"], "board": p.get("board", "waiting to be placed"),
+             **{k: v for k, v in (p.get("cfg") or {}).items() if k in ("symbol", "symbols", "title", "query", "figure")}}
+            for p in placed + now["pending"]]
+
+
+def remove_panel(key: str) -> None:
+    from utils import atomic_json_write
+
+    with _board_lock:
+        now = _read_board()
+        lists = [b["p"] for b in (now["layout"] or {}).get("boards", [])] + [now["pending"]]
+        if not any(p["id"] == key for held in lists for p in held):
+            raise DeskError(f"There is no panel {key!r}. Use action list to see them.")
+        for held in lists:
+            held[:] = [p for p in held if p["id"] != key]
+        atomic_json_write(_board_file(), {**now, "gone": [*now["gone"], key][-200:]})
 
 
 # ---- the worker's environment ----------------------------------------------------------------------------------------
