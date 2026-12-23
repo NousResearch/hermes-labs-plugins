@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runtime"))
-from worker import Desk, Refused  # noqa: E402
+from worker import Desk, Refused, company_name  # noqa: E402
 
 
 def refused(call, *args, **kwargs):
@@ -56,6 +56,7 @@ with tempfile.TemporaryDirectory() as folder:
     began = time.monotonic()
     desk.load_prices([f"S{i}" for i in range(20)])
     assert time.monotonic() - began < 10 and desk.op_sql(sql="select count(*) from prices")["rows"] == [[6000]]
+    assert company_name("Advanced Micro Devices, Inc.") == "Advanced Micro Devices" and company_name("JP Morgan Chase & Co.") == "JP Morgan Chase"
     assert desk.currency("S1") == "JPY" and desk.currency("S2") is None
 
     # A foreign company can tag its own currency and a dollar translation: each figure keeps the one it was tagged with.

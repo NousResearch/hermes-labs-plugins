@@ -23,7 +23,9 @@ from pathlib import Path
 
 REPORTS = ("10-K", "10-Q", "20-F", "40-F")
 EVENTS = ("8-K", "6-K")
+# Used only when treasury.gov does not answer.
 YIELDS = {"^IRX": "3m", "^FVX": "5y", "^TNX": "10y", "^TYX": "30y"}
+CURVE = ("1 Mo", "3 Mo", "6 Mo", "1 Yr", "2 Yr", "3 Yr", "5 Yr", "7 Yr", "10 Yr", "20 Yr", "30 Yr")
 SCHEMA = """
 create table if not exists prices(symbol text, date date, open double, high double, low double, close double,
   volume double, primary key(symbol, date));
@@ -41,12 +43,14 @@ create table if not exists passages(doc text, n int, section text, body text);
 create table if not exists queries(ref text primary key, sql text);
 create table if not exists boards(id text primary key, created text, question text, payload text);
 create table if not exists currencies(symbol text primary key, currency text);
+create table if not exists names(symbol text primary key, name text);
+create table if not exists yields(date text, term text, rate double, position int);
 create table if not exists files(tbl text primary key, name text, digest text);
 create table if not exists fetched(key text primary key, loaded double);
 """
 
 
-INTERNAL = ("fetched", "boards", "queries", "docs", "passages", "files")
+INTERNAL = ("fetched", "boards", "queries", "docs", "passages", "files", "names", "yields")
 
 
 class Refused(Exception):
@@ -73,6 +77,13 @@ def symbol_of(text) -> str:
     if not re.fullmatch(r"\^?[A-Z0-9][A-Z0-9.=\-]{0,14}", symbol):
         raise Refused(f"{text!r} is not a ticker symbol")
     return symbol
+
+
+def company_name(text: str) -> str:
+    """"NVIDIA Corporation" is NVIDIA on a page that shows it as a heading."""
+    short = re.sub(r"[,\s]+(?:&\s+)?(?:Incorporated|Inc|Corporation|Corp|Company|Co|Limited|Ltd|plc|N\.?V|S\.?A|SE|AG)\b\.?", "",
+                   str(text), flags=re.I).strip(" ,&.")
+    return short or str(text)
 
 
 def flat(text: str) -> str:
@@ -200,9 +211,33 @@ class Desk:
             write(con, "prices", out, "insert or replace")
             for name, q in quotes.items():
                 con.execute("insert or replace into currencies values (?, ?)", [name, q.get("currency")])
+                con.execute("insert or replace into names values (?, ?)", [name, company_name(q.get("name") or name)])
 
     def prices(self, symbols: list[str]) -> None:
         self.refresh("prices:" + ",".join(sorted(symbols)), 600, lambda: self.load_prices(symbols))
+
+    def curve(self) -> list[dict]:
+        """The Treasury's own daily curve. Early January has no rows for the new year yet, so last year is asked too."""
+        def load():
+            import csv
+            import httpx
+
+            for year in (date.today().year, date.today().year - 1):
+                got = httpx.get("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+                                f"daily-treasury-rates.csv/{year}/all", timeout=15, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"},
+                                params={"type": "daily_treasury_yield_curve", "field_tdr_date_value": year, "_format": "csv"})
+                got.raise_for_status()
+                newest = next(csv.DictReader(got.text.splitlines()), None)
+                if newest:
+                    day = datetime.strptime(newest["Date"], "%m/%d/%Y").date().isoformat()
+                    self.replace("yields", "true", [], [(day, t.replace(" Mo", "m").replace(" Yr", "y"), float(newest[t]), i)
+                                                        for i, t in enumerate(CURVE) if newest.get(t)])
+                    return
+        try:
+            self.refresh("yields", 3600, load)
+        except Exception as exc:  # the page has Yahoo's four points to fall back on
+            print(f"treasury.gov: {type(exc).__name__}: {str(exc)[:160]}", file=sys.stderr)
+        return self.rows("select date, term, rate from yields order by position")
 
     def currency(self, symbol: str) -> str | None:
         found = self.rows("select currency from currencies where symbol = ?", [symbol])
@@ -378,7 +413,8 @@ class Desk:
                 line.append(held)
             out[s] = line
         return {"dates": days, "series": out, "currency": {s: self.currency(s) for s in out}, "missing": [s for s in symbols if s not in out],
-                "yields": [{"term": name, "rate": list(series[s].values())[-1], "date": list(series[s])[-1]}
+                "names": {r["symbol"]: r["name"] for r in self.rows("select * from names where symbol in (select unnest(?))", [symbols])},
+                "yields": self.curve() or [{"term": name, "rate": list(series[s].values())[-1], "date": list(series[s])[-1]}
                            for s, name in YIELDS.items() if series.get(s)]}
 
     def op_news(self, symbol, **_):
