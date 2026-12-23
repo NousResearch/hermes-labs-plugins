@@ -103,7 +103,10 @@ def test_before_setup_every_tool_says_how_to_set_up(plugin, monkeypatch):
 def test_only_desktop_is_told_to_draw_the_source_card(plugin, monkeypatch):
     board = {"id": "0123456789", "sources": [{"title": "NVDA 10-Q", "section": "Item 2", "url": "https://www.sec.gov/x"}]}
     monkeypatch.setattr(plugin.desk, "call", lambda op, **_: board)
-    assert '::market-desk{board="0123456789"}' in tools(plugin, "desktop")["market_cite"]({})["show"]
+    show = tools(plugin, "desktop")["market_cite"]({})["show"]
+    assert '::market-desk{board="0123456789"}' in show and "[1](#/market-desk?s=0123456789-1)" in show
+    page = (ROOT / "desktop" / "plugin.js").read_text(encoding="utf-8")  # the page listens for exactly that link
+    assert 'a[href^="#/market-desk?s="]' in page
     elsewhere = tools(plugin, "telegram")["market_cite"]({})
     assert "::market-desk" not in elsewhere["show"] and "https://www.sec.gov/x" in elsewhere["sources"][0]
 

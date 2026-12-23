@@ -85,9 +85,10 @@ def _cite(args, cwd, surface=""):
     listed = [f"[{i}] {s['title']}" + (f", {s['section']}" if s.get("section") else "") + (f", {s['url']}" if s.get("url") else "")
               for i, s in enumerate(board["sources"], 1)]
     if surface == "desktop":
-        show = (f'Mark claims [1], [2]… in this order and end with this line alone in its own paragraph: '
-                f'::market-desk{{board="{board["id"]}"}}  It draws the clickable source list and what is unsettled, so do '
-                "not repeat them.")
+        links = " ".join(f"[{i}](#/market-desk?s={board['id']}-{i})" for i in range(1, len(listed) + 1))
+        show = (f"Put the matching link right after each claim, copied exactly: {links}  Then end with this line alone in "
+                f'its own paragraph: ::market-desk{{board="{board["id"]}"}}  It lists what is unsettled and opens the '
+                "sources, so do not repeat them.")
     else:
         show = "Mark claims [1], [2]… in this order, then list these sources with their links and say what is unsettled."
     return {"board": board["id"], "sources": listed, "show": show}
