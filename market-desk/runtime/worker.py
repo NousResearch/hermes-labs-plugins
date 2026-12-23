@@ -19,12 +19,16 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from itertools import combinations
 from pathlib import Path
 
 REPORTS = ("10-K", "10-Q", "20-F", "40-F")
 EVENTS = ("8-K", "6-K")
 # Used only when treasury.gov does not answer.
 YIELDS = {"^IRX": "3m", "^FVX": "5y", "^TNX": "10y", "^TYX": "30y"}
+# Index membership as Wikipedia lists it: the page, and how its tickers read at Yahoo.
+INDEXES = {"^GSPC": ("List_of_S%26P_500_companies", ""), "^NDX": ("List_of_NASDAQ-100_companies", ""), "^FTSE": ("FTSE_100_Index", ".L"),
+           "^GDAXI": ("DAX", ""), "^FCHI": ("CAC_40", ""), "^HSI": ("Hang_Seng_Index", ".HK")}
 CURVE = ("1 Mo", "3 Mo", "6 Mo", "1 Yr", "2 Yr", "3 Yr", "5 Yr", "7 Yr", "10 Yr", "20 Yr", "30 Yr")
 SCHEMA = """
 create table if not exists prices(symbol text, date date, open double, high double, low double, close double,
@@ -44,6 +48,7 @@ create table if not exists queries(ref text primary key, sql text);
 create table if not exists boards(id text primary key, created text, question text, payload text);
 create table if not exists currencies(symbol text primary key, currency text);
 create table if not exists names(symbol text primary key, name text);
+create table if not exists index_members(index_symbol text, symbol text, name text, sector text, industry text, position int);
 create table if not exists yields(date text, term text, rate double, position int);
 create table if not exists files(tbl text primary key, name text, digest text);
 create table if not exists fetched(key text primary key, loaded double);
@@ -100,6 +105,49 @@ def write(con, table: str, rows: list[tuple], verb: str = "insert") -> None:
                     [list(column) for column in zip(*rows)])
 
 
+def index_rows(html: str, suffix: str) -> list[tuple[str, str, str, str]]:
+    """``(symbol, name, sector, industry)`` from the first long table with a ticker column. A second share class is dropped."""
+    from bs4 import BeautifulSoup
+
+    for table in BeautifulSoup(html, "lxml").find_all("table"):
+        lines = [[re.sub(r"\s*\[[^]]*\]", "", c.get_text(" ", strip=True)) for c in tr.find_all(["th", "td"])] for tr in table.find_all("tr")]
+        head = lines[0] if len(lines) > 25 else []
+        ticker = next((i for i, c in enumerate(head) if re.search("ticker|symbol", c, re.I)), None)
+        groups = [i for i, c in enumerate(head) if re.search("sector|industry|sub-index", c, re.I)]
+        named = next((i for i, c in enumerate(head) if re.search("company|security|name", c, re.I)), None)
+        if ticker is None or named is None or not groups:
+            continue
+        found: dict[str, tuple] = {}
+        for cells in lines[1:]:
+            if len(cells) < len(head):
+                continue
+            code = cells[ticker].split(":")[-1].strip().rstrip(".")
+            code = code.zfill(4) if suffix == ".HK" else code if "." in code and code.rsplit(".", 1)[1] in ("DE", "PA", "AS") else code.replace(".", "-")
+            name = re.sub(r"\s*\(Class \w\)", "", cells[named])
+            found.setdefault(name, (code + suffix, name, cells[groups[0]], cells[groups[1]] if len(groups) > 1 else ""))
+        return list(found.values())
+    return []
+
+
+def revenue_parts(rows: list[dict], concept: str, total: float) -> list[tuple[str, float]]:
+    """The fewest reported parts that add up exactly to total revenue, products first and regions last.
+
+    A filing tags the same revenue by product, segment and region at several depths, and never says which set is whole.
+    """
+    order = ("ProductOrService", "BusinessSegments", "ConsolidationItems", "Geographical")
+    for axis in order:
+        parts: dict[str, float] = {}
+        for r in rows:
+            if r["concept"] == concept and axis in str(r["axis"]) and r["value"] and r["value"] != total:
+                name = re.sub(r"\s*\(\d+\)$", "", re.sub(r"^operating segments? - ", "", str(r["label"]), flags=re.I))
+                parts.setdefault(name, r["value"])
+        for size in range(2, min(len(parts), 6) + 1):
+            for chosen in combinations(list(parts.items())[:14], size):
+                if min(v for _, v in chosen) > 0 and abs(sum(v for _, v in chosen) - total) < 1:
+                    return sorted(chosen, key=lambda p: -p[1])
+    return [("All revenue", total)]
+
+
 def paragraphs(text: str) -> list[str]:
     """Paragraphs of a readable size. Short ones (headings, table captions) join the next."""
     out, held = [], ""
@@ -121,8 +169,10 @@ class Desk:
         self.path = folder / "desk.duckdb"
         self.db_lock = threading.RLock()
         self.edgar_lock = threading.RLock()  # edgartools keeps shared caches; SEC allows 10 requests a second
+        self.yahoo_lock = threading.Lock()  # yfinance collects a download in module globals, so two at once mix
         self.key_locks: dict[str, threading.Lock] = {}
         self.index: dict[tuple, object] = {}
+        self.live: dict[tuple, tuple] = {}
         self.email = ""
         with self.db() as con:
             con.execute(SCHEMA)
@@ -183,7 +233,8 @@ class Desk:
         from openbb_yfinance import yfinance_provider
 
         try:
-            got = asyncio.run(yfinance_provider.fetcher_dict[model].fetch_data(query, {}))
+            with self.yahoo_lock if model == "EquityHistorical" else contextlib.nullcontext():
+                got = asyncio.run(yfinance_provider.fetcher_dict[model].fetch_data(query, {}))
         except Exception as exc:
             if type(exc).__name__ == "EmptyDataError":
                 return []
@@ -195,8 +246,8 @@ class Desk:
         start = (date.today() - timedelta(days=372)).isoformat()
         rows = self.openbb("EquityHistorical", symbol=",".join(symbols), start_date=start)
         # Yahoo leaves the newest close blank for a while after the bell: take it from the live quote instead.
-        quotes = {q["symbol"]: q for q in self.openbb("EquityQuote", symbol=",".join(symbols))}
-        last = {name: q.get("last_price") for name, q in quotes.items()}
+        quotes = self.quotes(symbols)
+        last = {name: q.get("regularMarketPrice") for name, q in quotes.items()}
         newest: dict[str, str] = {}
         for r in rows:
             name = r.get("symbol") or symbols[0]
@@ -207,14 +258,100 @@ class Desk:
             close = r["close"] if r["close"] is not None else (last.get(name) if day == newest[name] else None)
             if close is not None:
                 out.append((name, day, r["open"], r["high"], r["low"], close, r["volume"]))
+        # Yahoo's daily list can lack a whole session for a day or two. Its 5-minute bars still have it.
+        have = {(r[0], r[1]) for r in out}
+        for name, bars in self.bars(symbols, "5m").items():
+            for day in {b[0][:10] for b in bars}:
+                if (name, day) not in have and day < newest.get(name, ""):
+                    s = [b for b in bars if b[0][:10] == day]
+                    out.append((name, day, s[0][1], max(b[2] for b in s), min(b[3] for b in s), s[-1][4], sum(b[5] for b in s)))
         with self.db() as con:
             write(con, "prices", out, "insert or replace")
             for name, q in quotes.items():
                 con.execute("insert or replace into currencies values (?, ?)", [name, q.get("currency")])
-                con.execute("insert or replace into names values (?, ?)", [name, company_name(q.get("name") or name)])
+                con.execute("insert or replace into names values (?, ?)", [name, company_name(q.get("longName") or q.get("shortName") or name)])
+
+    def quotes(self, symbols: list[str]) -> dict[str, dict]:
+        """Yahoo's live quote for many symbols in one request: price, last close, change, market value, currency."""
+        def load():
+            from yfinance.data import YfData
+
+            out = {}
+            try:
+                for at in range(0, len(symbols), 250):
+                    got = YfData().get("https://query1.finance.yahoo.com/v7/finance/quote", params={
+                        "symbols": ",".join(symbols[at:at + 250]),
+                        "fields": "marketCap,regularMarketChangePercent,regularMarketPrice,regularMarketPreviousClose,"
+                                  "regularMarketTime,fiftyTwoWeekChangePercent,shortName,longName,currency"})
+                    out.update({q["symbol"]: clean(q) for q in got.json()["quoteResponse"]["result"]})
+            except Exception as exc:
+                raise Refused(f"Yahoo Finance did not answer: {str(exc)[:200]}") from exc
+            return out
+        return self.fresh(("quotes", *symbols), 45, load)
+
+    def to_now(self, symbol: str, rows: list) -> tuple[list, float | None]:
+        """The candles brought up to the live price, and the close before their last session.
+
+        No close when Yahoo's quote is about another session: guessing one from the candles could flip the sign.
+        """
+        q = self.quotes([symbol]).get(symbol) or {}
+        at, price = q.get("regularMarketTime"), q.get("regularMarketPrice")
+        own = at and datetime.fromtimestamp(at + q.get("gmtOffSetMilliseconds", 0) / 1000, timezone.utc).date().isoformat()
+        if not own or not price or own != rows[-1][0][:10]:
+            return rows, None
+        when, first, high, low, _, volume = rows[-1]
+        return [*rows[:-1], [when, first, max(high, price), min(low, price), price, volume]], q.get("regularMarketPreviousClose")
+
+    def members(self, index: str) -> list[dict]:
+        """An index's companies with their sectors. A list read before stands in when Wikipedia cannot be read."""
+        page, suffix = INDEXES[index]
+
+        def load():
+            import httpx
+
+            got = httpx.get(f"https://en.wikipedia.org/wiki/{page}", timeout=20, follow_redirects=True,
+                            headers={"User-Agent": "HermesMarketDesk/1.1 (https://github.com/NousResearch/hermes-labs-plugins)"})
+            got.raise_for_status()
+            rows = index_rows(got.text, suffix)
+            if len(rows) < 25:
+                raise ValueError("the page has no list of members")
+            self.replace("index_members", "index_symbol = ?", [index], [(index, *r, i) for i, r in enumerate(rows)])
+        failed = None
+        try:
+            self.refresh(f"members:{index}", 7 * 86400, load)
+        except Exception as exc:
+            failed = exc
+        rows = self.rows("select symbol, name, sector, industry from index_members where index_symbol = ? order by position", [index])
+        if not rows:
+            raise Refused(f"The index's members could not be read from Wikipedia: {str(failed)[:160]}")
+        return rows
 
     def prices(self, symbols: list[str]) -> None:
         self.refresh("prices:" + ",".join(sorted(symbols)), 600, lambda: self.load_prices(symbols))
+
+    def fresh(self, key: tuple, max_age: float, load):
+        """Keep a live answer in memory for a moment, so several panels asking the same thing share one download."""
+        with self.db_lock:
+            lock = self.key_locks.setdefault(repr(key), threading.Lock())
+        with lock:
+            at, value = self.live.get(key, (0.0, None))
+            if time.monotonic() - at > max_age or not value:  # an empty answer is asked again
+                value = load()
+                self.live[key] = (time.monotonic(), value)
+            return value
+
+    def bars(self, symbols: list[str], interval: str) -> dict[str, list]:
+        """The last sessions as ``[time, open, high, low, close, volume]``, in each exchange's own time."""
+        def load():
+            got: dict[str, list] = {}
+            for r in self.openbb("EquityHistorical", symbol=",".join(symbols), interval=interval,
+                                 start_date=(date.today() - timedelta(days=6)).isoformat(),
+                                 end_date=(date.today() + timedelta(days=1)).isoformat()):
+                if None not in (r["open"], r["high"], r["low"], r["close"]):
+                    got.setdefault(r.get("symbol") or symbols[0], []).append(
+                        [r["date"][:16], r["open"], r["high"], r["low"], r["close"], r["volume"] or 0])
+            return got
+        return self.fresh(("bars", interval, *symbols), 45, load)
 
     def curve(self) -> list[dict]:
         """The Treasury's own daily curve. Early January has no rows for the new year yet, so last year is asked too."""
@@ -281,7 +418,7 @@ class Desk:
 
     def financials(self, symbol: str) -> list[dict]:
         def load():
-            rows, units = [], {}
+            rows, units, spans = [], {}, {}
             with self.edgar_lock:
                 company = self.company(symbol)
                 # Some foreign companies tag both their own currency and a dollar translation, and one statement can
@@ -289,13 +426,22 @@ class Desk:
                 for fact in company.get_facts() or ():
                     if fact.numeric_value is not None and re.fullmatch(r"[A-Z]{3}", str(fact.unit)):
                         units.setdefault(float(fact.numeric_value), set()).add(fact.unit)
+                        if getattr(fact, "period_start", None) and getattr(fact, "period_end", None):
+                            days = (date.fromisoformat(str(fact.period_end)[:10]) - date.fromisoformat(str(fact.period_start)[:10])).days
+                            spans.setdefault(float(fact.numeric_value), set()).add(days)
                 every = set().union(*units.values())
                 for options in ({"period": "quarterly", "periods": 8}, {"periods": 5}):
                     frame = company.income_statement(as_dataframe=True, **options)
                     if frame is None or "label" not in getattr(frame, "columns", ()):
                         continue
                     periods = [c for c in frame.columns if re.fullmatch(r"(Q\d|FY) \d{4}", str(c))]
-                    for at, row in enumerate(frame.to_dict("records")):
+                    records = frame.to_dict("records")
+                    if "quarterly" in options.values():  # a half year filed on a 6-K can come back labelled as a quarter
+                        def spanned(p):
+                            seen = [spans[float(r[p])] for r in records if isinstance(r[p], (int, float)) and abs(r[p]) > 1e6 and float(r[p]) in spans]
+                            return not seen or any(80 <= days <= 100 for s in seen for days in s)
+                        periods = [p for p in periods if spanned(p)]
+                    for at, row in enumerate(records):
                         for p in periods:
                             if isinstance(row[p], (int, float)) and math.isfinite(row[p]):
                                 tagged = every if len(every) == 1 else units.get(float(row[p]), ())
@@ -337,6 +483,88 @@ class Desk:
         self.refresh(f"holdings:{manager}", 21600, load)
         return self.rows("select issuer, ticker, shares, value, filed, url from holdings where manager = ? "
                          "order by value desc", [manager])
+
+    def newest_report(self, symbol: str):
+        found = self.company(symbol).get_filings(form=["10-Q", "10-K"])
+        if not len(found):
+            raise Refused(f"{symbol} files no 10-Q or 10-K, so its statement cannot be read this way.")
+        return found.latest()
+
+    def flow(self, symbol: str) -> dict:
+        """The newest reported period from revenue to net income, for a company that reports a cost of revenue."""
+        def load():
+            with self.edgar_lock:
+                filing = self.newest_report(symbol)
+                statement = filing.xbrl().statements.income_statement()
+                frame = statement.to_dataframe() if statement is not None else None
+            if frame is None:
+                raise Refused(f"{symbol}'s newest report has no income statement data.")
+            dated = [c for c in frame.columns if re.match(r"\d{4}-\d\d-\d\d", str(c))]
+            column = next((c for c in dated if "YTD" not in str(c)), dated[0])
+            rows = [{"concept": str(r["concept"]).split("_", 1)[-1], "label": r["label"], "axis": r.get("dimension_axis"),
+                     "whole": not r.get("dimension"), "value": clean(r[column])} for r in frame.to_dict("records")]
+
+            def pick(*names):
+                return next(((r["concept"], r["value"]) for n in names for r in rows
+                             if r["whole"] and r["concept"] == n and r["value"] is not None), (None, None))
+
+            concept, revenue = pick("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet")
+            cost = pick("CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold")[1]
+            gross = pick("GrossProfit")[1]
+            operating, net = pick("OperatingIncomeLoss")[1], pick("NetIncomeLoss", "ProfitLoss")[1]
+            if gross is None and None not in (revenue, cost):
+                gross = revenue - cost
+            if None in (revenue, gross, operating, net):
+                raise Refused(f"{symbol} does not report revenue, cost and operating income the way this picture needs. "
+                              "Banks and insurers usually do not.")
+            if min(gross, operating, net) <= 0 or net > operating * 1.5:
+                raise Refused(f"{symbol} lost money, or earned most of it outside its business, in this period. "
+                              "A flow would mislead, so it is not drawn.")
+            research = pick("ResearchAndDevelopmentExpense",
+                            "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost")[1]
+            rest = gross - operating - (research or 0)
+            spent = ([["Research", research]] if research else []) + ([["Overhead" if research else "Operating costs", rest]]
+                                                                      if rest > 0 else [])
+            return {"form": filing.form, "end": str(column)[:10], "filed": str(filing.filing_date),
+                    "accession": filing.accession_no, "revenue": revenue, "parts": revenue_parts(rows, concept, revenue),
+                    "gross": gross, "cost": revenue - gross, "operating": operating, "net": net, "spent": spent}
+        return self.fresh(("flow", symbol), 3600, load)
+
+    def page(self, symbol: str) -> dict:
+        """The income statement as filed, and the passage Hermes reads for it."""
+        def load():
+            import warnings
+
+            from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+
+            warnings.simplefilter("ignore", XMLParsedAsHTMLWarning)  # inline XBRL is XHTML, and reads fine
+            with self.edgar_lock:
+                filing = self.newest_report(symbol)
+                html = filing.html() or ""
+            best: list = []
+            for table in BeautifulSoup(html, "lxml").find_all("table"):
+                text = table.get_text(" ", strip=True).lower()
+                if not all(re.search(p, text) for p in ("per share", "diluted", r"net (income|loss|earnings)", "revenue|sales|interest income")) \
+                        or "selected" in text:
+                    continue
+                rows = []
+                for line in table.find_all("tr"):
+                    cells = [c.get_text(" ", strip=True) for c in line.find_all(["td", "th"])]
+                    cells = [c for c in cells if c not in ("", "$", ")", "%")]
+                    if cells:
+                        rows.append([cells[0], *[c + ")" if c.startswith("(") and ")" not in c else c for c in cells[1:5]]])
+                if sum(len(r) > 1 for r in rows) >= 8:
+                    best = rows[:40]
+                    break
+            if not best:
+                raise Refused(f"No income statement table was found in {symbol}'s newest {filing.form}.")
+            doc = self.read_filing(symbol, filing.accession_no)
+            names = [flat(r[0]) for r in best if len(r) > 1 and len(r[0]) > 5]
+            held = max(self.rows("select n, body from passages where doc = ? order by n", [doc]),
+                       key=lambda p: sum(n in flat(p["body"]) for n in names))
+            return {"title": f"{symbol} {filing.form}", "filed": str(filing.filing_date), "doc": doc, "rows": best,
+                    "n": held["n"], "text": held["body"][:4000]}
+        return self.fresh(("page", symbol), 3600, load)
 
     # ---- documents and search ----------------------------------------------------------------------------------
 
@@ -419,6 +647,89 @@ class Desk:
 
     def op_news(self, symbol, **_):
         return self.news(symbol_of(symbol))
+
+    def op_candles(self, symbol, interval="1m", **_):
+        symbol = symbol_of(symbol)
+        if interval == "1d":
+            self.prices([symbol])
+            rows = [[r["date"], r["open"], r["high"], r["low"], r["close"], r["volume"] or 0] for r in self.rows(
+                "select date, coalesce(open, close) as open, coalesce(high, close) as high, coalesce(low, close) as low, close, "
+                "volume from prices where symbol = ? and date >= current_date - 372 order by date", [symbol])]
+        elif interval in ("1m", "5m"):
+            rows = self.bars([symbol], interval).get(symbol, [])
+            rows = rows[-780:]
+        else:
+            raise Refused("Candles come in 1m, 5m or 1d.")
+        if not rows:
+            raise Refused(f"No {'daily' if interval == '1d' else 'minute'} prices for {symbol}.")
+        if self.currency(symbol) is None:
+            self.prices([symbol])
+        rows, before = self.to_now(symbol, rows)
+        return {"symbol": symbol, "rows": rows, "before": before, "currency": self.currency(symbol)}
+
+    def op_minis(self, symbols, **_):
+        """The newest session of every symbol, small enough to draw beside its name."""
+        symbols = [symbol_of(s) for s in symbols][:20]
+        self.prices(symbols)  # carries the names
+        with contextlib.suppress(Refused):  # one request for all, instead of one each below
+            for name, q in self.quotes(symbols).items():
+                self.live[("quotes", name)] = (time.monotonic(), {name: q})
+        out = {}
+        for name, rows in sorted(self.bars(symbols, "5m").items(), key=lambda kv: symbols.index(kv[0])):
+            rows, before = self.to_now(name, rows)
+            today = rows[-1][0][:10]
+            out[name] = {"day": today, "at": rows[-1][0], "last": rows[-1][4], "rows": [r for r in rows if r[0][:10] == today],
+                         "before": before}
+        if not out:
+            raise Refused("Yahoo returned no prices for the watchlist just now.")
+        return {"symbols": out, "names": {r["symbol"]: r["name"] for r in self.rows("select * from names")}}
+
+    def op_map(self, index="^GSPC", symbols=(), **_):
+        """Every company of an index, or of ``symbols``, with its size and move. Sizes are in one currency."""
+        if symbols:
+            symbols = [s for s in map(symbol_of, symbols[:20]) if not s.startswith("^")]
+            known = {r["symbol"]: r for r in self.rows("select distinct on (symbol) symbol, name, sector, industry from index_members "
+                                                       "order by symbol, index_symbol != '^GSPC'")}
+            held = [known.get(s) or {"symbol": s, "name": "", "sector": "Other", "industry": ""} for s in symbols]
+        elif index in INDEXES:
+            held = self.members(index)
+        else:
+            raise Refused("The map knows " + ", ".join(INDEXES) + ", and the watchlist.")
+        quotes = self.quotes([m["symbol"] for m in held])
+        money = {q.get("currency") for q in quotes.values()} - {None}
+        rate = {"USD": 1.0}
+        if len(money) > 1:
+            pairs = {c: f"{c.upper()}USD=X" for c in money if c != "USD"}  # Yahoo gives market value in pounds even for prices in pence
+            fx = self.quotes(sorted(pairs.values()))
+            rate.update({c: (fx.get(p) or {}).get("regularMarketPrice") for c, p in pairs.items()})
+        out = []
+        for m in held:
+            q = quotes.get(m["symbol"]) or {}
+            size = q.get("marketCap") and (q["marketCap"] * (rate.get(q.get("currency")) or 0) if len(money) > 1 else q["marketCap"])
+            if size and q.get("regularMarketChangePercent") is not None:
+                out.append([m["symbol"], m["name"] or company_name(q.get("longName") or m["symbol"]), m["sector"], m["industry"], size,
+                            q["regularMarketPrice"], q["regularMarketChangePercent"], q.get("fiftyTwoWeekChangePercent"), q.get("currency")])
+        if not out:
+            raise Refused("Yahoo returned no market values just now.")
+        most = quotes[max(out, key=lambda r: r[4])[0]]  # the time where the biggest one trades
+        at = (most.get("regularMarketTime") or 0) + most.get("gmtOffSetMilliseconds", 0) / 1000
+        return {"rows": out, "missing": len(held) - len(out), "currency": "USD" if len(money) > 1 else next(iter(money), None),
+                "at": datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M")}
+
+    def op_months(self, symbol="^GSPC", **_):
+        """Every month's change since 1999, or since the symbol began trading."""
+        symbol = symbol_of(symbol)
+        rows = self.fresh(("months", symbol), 3600, lambda: self.openbb(
+            "EquityHistorical", symbol=symbol, interval="1M", start_date="1998-11-01"))
+        rows = [r for r in rows if r["close"]]
+        return {"symbol": symbol, "months": [[int(b["date"][:4]), int(b["date"][5:7]), round(100 * (b["close"] / a["close"] - 1), 2)]
+                                             for a, b in zip(rows, rows[1:]) if b["date"] >= "1999"]}
+
+    def op_flow(self, symbol, **_):
+        return self.flow(symbol_of(symbol))
+
+    def op_page(self, symbol, **_):
+        return self.page(symbol_of(symbol))
 
     def op_company(self, symbol, parts=("filings", "financials", "insiders"), **_):
         """Each part stands alone: a fund has no insiders, a foreign filer no quarters, and the rest still shows."""
@@ -521,7 +832,7 @@ class Desk:
                 if same not in best or f.meta["filed"] > best[same].meta["filed"]:
                     best[same] = f
         return {"searched": docs, "passages": [
-            {"ref": f.id, **{k: f.meta[k] for k in ("title", "section", "filed", "url")}, "text": f.content}
+            {"ref": f.id, "score": round(f.score, 2), **{k: f.meta[k] for k in ("title", "section", "filed", "url")}, "text": f.content}
             for f in list(best.values())[:limit]]}
 
     def op_document(self, doc, symbol="", **_):
@@ -641,6 +952,13 @@ class Desk:
         with self.db() as con:
             con.execute("insert into boards values (?,?,?,?)", [board["id"], now, question, json.dumps(board)])
         return board
+
+    def op_answer(self, id, text, **_):
+        """Keep the finished answer with its sources, so a panel can show it again."""
+        board = {**self.op_board(id), "answer": str(text)[:20000]}
+        with self.db() as con:
+            con.execute("update boards set payload = ? where id = ?", [json.dumps(board), id])
+        return {"ok": True}
 
     def op_board(self, id, **_):
         found = self.rows("select payload from boards where id = ?", [id])

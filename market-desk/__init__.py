@@ -60,6 +60,19 @@ CITE = _tool(
          "title": {**_TEXT, "description": "For a query: what it shows."}}, "required": ["ref"]}},
      "unsettled": {**_LIST, "description": "What these sources do not answer."}},
     ["question", "sources"])
+BOARD = _tool(
+    "market_board",
+    "Add, list or remove panels on the user's Market Desk Board in Hermes Desktop. Use it when they ask to see or keep "
+    "something on their board. Panels stay live.",
+    {"action": {"type": "string", "enum": ["add", "list", "remove"]},
+     "panel": {"type": "string", "enum": list(desk.PANELS)},
+     "symbol": {**_TEXT, "description": "price_chart, money_flow, monthly_returns, headlines, filing_search, filing_page. market_map: ^GSPC, ^NDX, ^FTSE, ^GDAXI, ^FCHI, ^HSI or watchlist."},
+     "symbols": {**_LIST, "description": "compare: two to four tickers."},
+     "figure": {"type": "string", "enum": ["gross_margin", "operating_margin", "revenue_growth"]},
+     "sql": {**_TEXT, "description": "query: as for market_sql, with the label column first."},
+     "query": {**_TEXT, "description": "filing_search: the words."},
+     "title": _TEXT, "id": {**_TEXT, "description": "remove: from list."}},
+    ["action"])
 
 
 def _data(args, cwd):
@@ -67,7 +80,8 @@ def _data(args, cwd):
 
 
 def _search(args, cwd):
-    return desk.call("search", **{k: args[k] for k in ("query", "symbol", "forms", "doc", "limit") if args.get(k)})
+    got = desk.call("search", **{k: args[k] for k in ("query", "symbol", "forms", "doc", "limit") if args.get(k)})
+    return {**got, "passages": [{k: v for k, v in p.items() if k != "score"} for p in got["passages"]]}  # the page draws it
 
 
 def _sql(args, cwd):
@@ -77,6 +91,41 @@ def _sql(args, cwd):
 
 def _add(args, cwd):
     return desk.add_file(args.get("path") or "", cwd)
+
+
+def _board(args, cwd):
+    action, kind = args.get("action"), args.get("panel")
+    if action == "list":
+        return {"panels": desk.panels()}
+    if action == "remove":
+        desk.remove_panel(args.get("id") or "")
+        return {"removed": args["id"]}
+    if action != "add" or kind not in desk.PANELS:
+        raise desk.DeskError("To add a panel, name one of: " + "; ".join(f"{k} ({v})" for k, v in desk.PANELS.items()))
+    symbol, options = args.get("symbol") or "", {k: args[k] for k in ("symbol", "title") if args.get(k)}
+    # Ask for the panel's data once now, so a company it cannot draw is refused here and not on the user's screen.
+    if kind == "compare":
+        options.update(symbols=[str(s).upper() for s in args.get("symbols") or []], figure=args.get("figure") or "gross_margin")
+        if not 2 <= len(options["symbols"]) <= 4:
+            raise desk.DeskError("compare needs two to four symbols.")
+        for s in options["symbols"]:
+            if not (got := desk.call("company", symbol=s, parts=["financials"])).get("financials"):
+                raise desk.DeskError(got["errors"].get("financials") or f"{s} reports no figures to compare.")
+    elif kind == "query":
+        options["sql"] = args.get("sql") or ""
+        desk.call("sql", sql=options["sql"])
+    elif kind == "filing_search":
+        options["query"] = args.get("query") or ""
+        desk.call("search", query=options["query"], symbol=symbol or desk.settings()["watchlist"][0], limit=1)
+    elif kind == "market_map":
+        options["symbol"] = symbol or "^GSPC"
+        desk.call("map", **({"symbols": desk.settings()["watchlist"]} if symbol == "watchlist" else {"index": options["symbol"]}))
+    elif symbol and kind in _CHECK:
+        desk.call(_CHECK[kind], symbol=symbol)
+    return {"added": desk.add_panel(kind, options)["id"], "where": "Market Desk, Board page. It appears there by itself."}
+
+
+_CHECK = {"price_chart": "candles", "money_flow": "flow", "monthly_returns": "months", "headlines": "news", "filing_page": "page"}
 
 
 def _cite(args, cwd, surface=""):
@@ -111,7 +160,7 @@ def register(ctx) -> None:
         return run
 
     for schema, handler, emoji in ((DATA, _data, "📈"), (SEARCH, _search, "🔎"), (SQL, _sql, "🧮"), (ADD, _add, "📎"),
-                                   (CITE, _cite, "🔗")):
+                                   (CITE, _cite, "🔗"), (BOARD, _board, "🧩")):
         ctx.register_tool(name=schema["name"], toolset=TOOLSET, schema=schema, handler=bind(handler), emoji=emoji)
     ctx.register_cli_command("market-desk", "Set up and check Market Desk", _cli_args, _cli)
 

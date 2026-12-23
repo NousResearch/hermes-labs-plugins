@@ -48,8 +48,19 @@ def install() -> dict:
     return desk.status()
 
 
-# What the page may ask the worker for. Reads, plus saving the text of a query it ran.
-_PAGE_OPS = frozenset({"markets", "news", "company", "search", "document", "library", "sql", "board"})
+@router.get("/board")
+def board() -> dict:
+    return desk.board()
+
+
+@router.post("/board")
+def save_board(body: dict = Body(...)) -> dict:
+    return _run(lambda: desk.save_board(body.get("layout"), body.get("placed") or [], int(body.get("rev") or 0)))
+
+
+# What the page may ask the worker for. Reads, plus keeping a query it ran and the text of a sourced answer.
+_PAGE_OPS = frozenset({"markets", "news", "company", "search", "document", "library", "sql", "board",
+                       "candles", "minis", "map", "months", "flow", "page", "answer"})
 
 
 @router.post("/ask/{op}")
