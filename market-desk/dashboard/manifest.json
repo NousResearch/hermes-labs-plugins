@@ -1,0 +1,10 @@
+{
+  "name": "market-desk",
+  "label": "Market Desk",
+  "description": "Backend for the Market Desk page in Hermes Desktop.",
+  "icon": "Puzzle",
+  "version": "1.0.0",
+  "tab": { "path": "/market-desk", "hidden": true },
+  "entry": "dist/index.js",
+  "api": "plugin_api.py"
+}
