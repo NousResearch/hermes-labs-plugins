@@ -646,7 +646,13 @@ class Desk:
         found = self.rows("select payload from boards where id = ?", [id])
         if not found:
             raise Refused("Those sources are not in Market Desk any more.")
-        return json.loads(found[0]["payload"])
+        try:
+            board = json.loads(found[0]["payload"])
+        except ValueError:
+            raise Refused("Those sources are unreadable in Market Desk.")
+        if not isinstance(board, dict):
+            raise Refused("Those sources are unreadable in Market Desk.")
+        return board
 
 
 def main() -> None:
