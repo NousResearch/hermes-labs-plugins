@@ -1,0 +1,43 @@
+EcoGPT Attribution License (v1.0)
+
+Copyright (c) 2026 EcoGPT (https://ecogpt.com). All rights reserved.
+
+1. Grant of Rights
+Subject to the Mandatory Attribution Condition in Section 2 and the Base Model
+Notice in Section 4, EcoGPT grants you a worldwide, royalty-free, non-exclusive
+license to use, copy, modify, merge, fine-tune, quantize, publish, and
+distribute DualDet-v3-9B (`ecogpt/dualdet-v3-9b`) — including its LoRA adapter
+weights, classification heads, calibration metadata, and loader code — for
+commercial or non-commercial purposes.
+
+2. Mandatory Attribution Condition (Commercial and Non-Commercial Usage)
+Any usage of this model or any derivative thereof — whether commercial or
+non-commercial — MUST prominently credit and reference EcoGPT. This requirement
+applies to all forms of usage, including without limitation:
+  a. Products, applications, APIs, and hosted services: You must display a
+     clear, visible reference to EcoGPT (e.g., "Powered by EcoGPT" or "Built
+     with DualDet-v3-9B by EcoGPT") with a link to https://ecogpt.com in your
+     user-facing credits, about page, website, or public API documentation.
+  b. Derivative models, quantizations, and redistributions: You must retain
+     this LICENSE file and prominently credit EcoGPT with links to
+     https://ecogpt.com and https://huggingface.co/ecogpt/dualdet-v3-9b in your
+     model card, README, or repository.
+  c. Research, benchmarks, articles, and public demonstrations: You must cite
+     and reference EcoGPT (https://ecogpt.com) and `ecogpt/dualdet-v3-9b`.
+
+3. No Implied Endorsement
+Your attribution must not state or imply that EcoGPT endorses, sponsors, or
+operates your product, service, or derivative work.
+
+4. Base Model Notice
+DualDet-v3-9B adapts `Qwen/Qwen3.5-9B-Base`, which is distributed separately
+under the Apache License 2.0. Nothing in this license restricts your rights to
+`Qwen/Qwen3.5-9B-Base` under Apache 2.0.
+
+5. Disclaimer of Warranty and Limitation of Liability
+THE MODEL AND ACCOMPANYING ARTIFACTS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO
+EVENT SHALL ECOGPT OR ITS CONTRIBUTORS BE LIABLE FOR ANY CLAIM, DAMAGES, OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING
+FROM, OUT OF, OR IN CONNECTION WITH THE MODEL OR ITS USE.
