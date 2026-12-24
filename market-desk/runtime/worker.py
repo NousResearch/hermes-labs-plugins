@@ -694,9 +694,15 @@ def main() -> None:
     with ThreadPoolExecutor(6) as pool:
         for line in sys.stdin:
             if line.strip():
+                try:
+                    req = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(req, dict):
+                    continue
                 with write_lock:
                     busy[0] += 1
-                pool.submit(answer, json.loads(line))
+                pool.submit(answer, req)
     os._exit(0)
 
 
