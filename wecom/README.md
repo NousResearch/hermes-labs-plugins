@@ -14,7 +14,9 @@ carries its full history.
 1. **`wecom`: AI Bot mode.** Hermes connects out to WeCom's `openws` WebSocket gateway with a bot ID
    and secret, so no public endpoint is needed. Replies stream natively (WeCom's `stream` message
    type gives a typing animation and cumulative updates), images, files, video and AMR voice send as
-   native media, and long inbound messages split by the client are merged back together.
+   native media, and long inbound messages split by the client are merged back together. Exec
+   approvals render as native `template_card` button cards (Allow Once / Session / Always / Deny)
+   and update in place after a click; typed `/approve` remains available as a fallback.
    `hermes gateway setup` can fetch the bot credentials by scanning a QR code in the WeCom app.
 2. **`wecom_callback`: self-built app mode.** Hermes serves an HTTP callback endpoint
    (`/wecom/callback`, port `8645` by default) that WeCom POSTs encrypted XML to; it verifies and
@@ -25,6 +27,15 @@ This used to be built into Hermes core. It now ships as a standalone plugin with
 names, env vars and config keys. **If you already used WeCom with Hermes, you don't need to change
 anything:** homes that used WeCom get the plugin installed automatically on `hermes update` or the
 first start after updating. New users install it themselves; it is not installed by default.
+
+## Native exec-approval cards
+
+In AI Bot mode, exec approvals render as a WeCom `button_interaction` template card alongside the
+text prompt. The buttons are the approval choices Hermes offers for that request; clicking one
+resolves exactly that request and updates the card in place (or reports that the approval has
+expired). WeCom lays the button list out in two columns.
+
+<p align="center"><img src="../assets/wecom-approval-card.png" alt="WeCom native exec-approval card" width="360"></p>
 
 ## Install
 
