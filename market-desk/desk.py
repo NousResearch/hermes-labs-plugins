@@ -159,6 +159,8 @@ class _Worker:
                 reply = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(reply, dict):
+                continue
             with self.lock:
                 box = self.waiting.pop(reply.get("id"), None)
             if box:
