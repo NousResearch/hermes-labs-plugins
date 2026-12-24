@@ -24,6 +24,10 @@ APP_CMD_UPLOAD_MEDIA_INIT = "aibot_upload_media_init"
 APP_CMD_UPLOAD_MEDIA_CHUNK = "aibot_upload_media_chunk"
 APP_CMD_UPLOAD_MEDIA_FINISH = "aibot_upload_media_finish"
 
+# Issue #145: media uploads must not share the general 15s REQUEST_TIMEOUT_SECONDS -
+# uploads over ~1 MB routinely exceed it (hermes-agent issue #105900).
+MEDIA_UPLOAD_TIMEOUT_SECONDS = 120.0
+
 IMAGE_MAX_BYTES = 10 * 1024 * 1024
 VIDEO_MAX_BYTES = 10 * 1024 * 1024
 VOICE_MAX_BYTES = 2 * 1024 * 1024
@@ -309,7 +313,11 @@ class WeComMediaMixin:
         return {"data": data, "content_type": content_type, "file_name": resolved_name, "detected_type": detected_type, **self._apply_file_size_limits(len(data), detected_type, content_type)}
 
     async def _checked_request(self, cmd: str, body: dict[str, Any], operation: str) -> dict[str, Any]:
-        self._raise_for_wecom_error(response := await self._send_request(cmd, body), operation)
+        if cmd.startswith("aibot_upload_media"):
+            response = await self._send_request(cmd, body, timeout=MEDIA_UPLOAD_TIMEOUT_SECONDS)
+        else:
+            response = await self._send_request(cmd, body)
+        self._raise_for_wecom_error(response, operation)
         return response
 
     async def _upload_media_bytes(self, data: bytes, media_type: str, filename: str) -> dict[str, Any]:
