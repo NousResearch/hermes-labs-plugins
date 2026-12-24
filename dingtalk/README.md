@@ -113,6 +113,9 @@ platforms:
     free_response_chats: [cidABC==]
     allowed_chats: [cidABC==, cidDEF==]
     allowed_users: [user-id-1, user-id-2]
+    typing_indicator: true                 # false disables processing reactions
+    typing_status_text: "🤔 处理中"          # optional: temporary reaction label (cleared at end, no Done)
+    markdown_title_preview: true           # optional: webhook markdown title = first-line preview
     extra:
       client_id: your-app-key          # alternative to DINGTALK_CLIENT_ID
       client_secret: your-app-secret   # alternative to DINGTALK_CLIENT_SECRET
@@ -138,6 +141,12 @@ The bot connects within a few seconds. Message it in a DM, or @mention it in a g
   (2s → 5s → 10s → 30s → 60s), with a circuit breaker for a repeating error.
 - **AI Cards** (`card_template_id`): replies stream into a card instead of plain markdown.
 - **Emoji reactions**: 🤔Thinking while working, 🥳Done when finished (localized like core's strings).
+  Only accepted messages are reacted to (duplicates and unmentioned group messages get none);
+  `typing_indicator: false` turns reactions off, and setting `typing_status_text` makes the reaction
+  temporary — it is cleared on success, failure or cancellation, with no persistent Done.
+- **Reply previews**: session-webhook markdown replies use the `Hermes` title by default.
+  `markdown_title_preview: true` instead uses a short plain-text preview of the first meaningful
+  line (formatting, link targets and images stripped; image-only replies keep `Hermes`).
 - **Inbound media**: images, audio, video, files and rich text are resolved so vision and file tools can
   use them.
 - **Deduplication** of redelivered messages; replies are capped at 20,000 characters.
