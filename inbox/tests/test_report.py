@@ -122,6 +122,32 @@ def test_loops_and_refused_fire_reach_attention(hermes_home):
     assert "next in " in text
 
 
+def test_cron_delivery_outcomes_as_core_records_them(hermes_home):
+    """Runs booked by core's own ``mark_job_run``: an undelivered result stays in attention after a
+    later silent run turns ``last_status`` back to ok, and a queued send is not an alarm."""
+    from cron.jobs import create_job, get_job, mark_job_run
+
+    def job(name):
+        return create_job(prompt="p", schedule="every 5m", name=name)["id"]
+
+    lost, masked, queued, healthy = job("lost"), job("masked"), job("queued"), job("healthy")
+    mark_job_run(lost, True, delivery_error="chat not found")
+    mark_job_run(masked, True, delivery_error="bot was\nblocked")
+    mark_job_run(masked, True, silent=True)
+    mark_job_run(queued, True, status="delivery_queued")
+    mark_job_run(healthy, True, delivery_error="chat not found")
+    mark_job_run(healthy, True)  # a later delivered run clears it
+    assert get_job(masked)["last_status"] == "ok"
+
+    data = report.build_inbox()
+    assert {i["id"] for i in data["attention"]} == {lost, masked}
+    assert [i["id"] for i in data["finished_undelivered"]] == [queued]
+    text = report.render_inbox(data)
+    assert "cron 'lost'  result NOT DELIVERED: chat not found" in text
+    assert "cron 'masked'  result NOT DELIVERED: bot was blocked" in text
+    assert "cron 'queued'  (result awaiting delivery)" in text
+
+
 def test_scheduled_header_matches_the_jobs_listed(hermes_home):
     """Enabled jobs without an upcoming run must not inflate the header; with none of
     them scheduled the section must not print a count and then list nothing."""
