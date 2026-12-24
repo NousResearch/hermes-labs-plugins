@@ -49,6 +49,8 @@ def settings() -> dict:
         saved = json.loads((data_dir() / "settings.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
     return {"email": str(saved.get("email") or ""), "watchlist": list(saved.get("watchlist") or WATCHLIST)}
 
 
