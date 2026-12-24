@@ -56,6 +56,7 @@ def site(tmp_path):
     root.mkdir()
     for name, body in (("login.html", LOGIN_PAGE), ("home.html", HOME_PAGE), ("orders.html", ORDERS_PAGE)):
         (root / name).write_text(body, encoding="utf-8")
+    (root / "account.html").write_text(ACCOUNT_PAGE, encoding="utf-8")
     return root.as_uri()
 
 
@@ -198,7 +199,7 @@ def test_live_recording_masks_password_in_the_page(browser, site):
     steps = rec["steps"]
     assert rec["url"] == f"{site}/login.html"
     inputs = [(s["selector"].rsplit(" > ", 1)[-1], s["value"]) for s in steps if s["type"] == "input"]
-    assert inputs == [("input#user", "alice"), ('input[name="pw"]', "{SECRET:pw}"),
+    assert inputs == [("input#user", "alice"), ('input[name="pw"]', "{SECRET:password-1}"),
                       ('input[name="q"]', "blue widgets")]
     assert any(s["type"] == "click" and s.get("text") == "Sign in" for s in steps)
     assert any(s["type"] == "enter" and s["selector"].endswith('input[name="q"]') for s in steps)
@@ -206,3 +207,77 @@ def test_live_recording_masks_password_in_the_page(browser, site):
     assert navigations == [f"{site}/home.html", f"{site}/orders.html"]
     assert [s["t"] for s in steps] == sorted(s["t"] for s in steps)
     assert PASSWORD not in json.dumps(rec)
+
+
+EMAIL = "alice.w@example.com"
+ACCOUNT_PAGE = f"""<!doctype html><title>Account</title>
+<input id="email" type="email">
+<input id="pin-{EMAIL}" type="password">
+<button id="send-{EMAIL}" type="button">Continue</button>"""
+
+
+def test_live_secret_placeholder_is_opaque_and_hidden_email_leaves_escaped_selectors(browser, site, tmp_path):
+    """A password field named only by an id carrying the user's email: the recorder's placeholder
+    must not repeat that id, and hiding the typed email must also clear its CSS-escaped copies
+    (``#send-alice\\.w\\@example\\.com``) from every selector, while the unhidden recording still
+    binds each step to its real element."""
+    from pathlib import Path
+
+    from workflow_record_plugin.cdp import record_over_cdp
+    from workflow_record_plugin.recording import build_recording
+    from workflow_record_plugin.session import TeachSession
+
+    events, state, stop, errors = [], {"url": "", "ready": False}, threading.Event(), []
+
+    def run():
+        try:
+            asyncio.run(record_over_cdp(browser, events, stop, state))
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 20
+    while not (state["ready"] or errors) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert state["ready"], errors
+
+    driver = Driver(browser)
+    try:
+        driver.wait_for("!!window.__hermesRecorderInstalled")
+        driver.eval("location.href = 'account.html'")
+        driver.wait_for("document.title === 'Account' && !!window.__hermesRecorderInstalled")
+        driver.click("#email")
+        driver.type(EMAIL)
+        driver.click(f'[id="pin-{EMAIL}"]')
+        driver.type(PASSWORD)
+        driver.click(f'[id="send-{EMAIL}"]')
+        time.sleep(0.5)
+        rec = build_recording(state["url"], "now", events)
+        steps = rec["steps"]
+        # Replay binding: every recorded selector still finds the element it was recorded on.
+        found = [driver.eval(f"(() => {{ const e = document.querySelector({json.dumps(s['selector'])});"
+                             " return e ? (e.id || e.nodeName) : null; })()")
+                 for s in steps if s["type"] in ("click", "input")]
+    finally:
+        driver.close()
+        stop.set()
+        thread.join(timeout=10)
+    assert not errors, errors
+    assert PASSWORD not in json.dumps(events)
+    assert found == ["email", "email", f"pin-{EMAIL}", f"pin-{EMAIL}", f"send-{EMAIL}"], found
+
+    # The placeholder the page itself sent names no element: no id, no email.
+    raw_secret = [e["value"] for e in events if e.get("type") == "input" and e.get("inputType") == "password"]
+    assert raw_secret and all("alice" not in v and "pin" not in v for v in raw_secret), raw_secret
+    secret_steps = [s for s in steps if s["type"] == "input" and s["value"].startswith("{SECRET:")]
+    assert [s["value"] for s in secret_steps] == ["{SECRET:password-1}"]
+
+    s = TeachSession()
+    s.id, s.state, s.tab, s.started_at = "R1", "preview", {"id": "T", "title": "Account", "url": rec["url"]}, "now"
+    s.preview, s._target_dir = rec, tmp_path / "recordings"
+    email_index = next(st["index"] for st in s.status()["preview"]["steps"]
+                       if st["type"] == "input" and st["value"] == EMAIL)
+    text = Path(s.save("R1", "account", redact=[email_index])["path"]).read_text(encoding="utf-8")
+    assert "alice" not in text and "example" not in text, text
+    assert "{SECRET:password-1}" in text

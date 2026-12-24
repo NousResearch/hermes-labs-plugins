@@ -33,4 +33,7 @@ def hermes_home(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
     monkeypatch.delenv("BROWSER_CDP_URL", raising=False)
+    # Tab claims are account-wide (target_lock); keep each test's under its own temp dir.
+    from workflow_record_plugin import target_lock
+    monkeypatch.setattr(target_lock, "default_lock_dir", lambda: tmp_path / "tab-locks")
     return home
