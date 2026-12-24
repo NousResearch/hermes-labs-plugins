@@ -158,6 +158,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         self._stream_keepalive_interval_seconds = _extra_float("stream_keepalive_interval_seconds", STREAM_KEEPALIVE_INTERVAL_SECONDS)
         self._device_id = uuid.uuid4().hex
         self._last_chat_req_ids: dict[str, str] = {}
+        # 846609 force-reconnect guards (see _force_reconnect_on_stale_subscription): 0.0 = never.
+        self._last_forced_reconnect_at, self._kicked_at = 0.0, 0.0
         # Turns keyed f"{chat_id}:{req_id|turn_id}"; expired chats clear on the next inbound req_id.
         self._stream_turns: dict[str, StreamTurn] = {}
         self._stream_expired_chats, self._group_chat_ids = set(), set()  # groups can't receive proactive APP_CMD_SEND
@@ -302,6 +304,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                 raise RuntimeError("WeCom websocket closed")
             else:
                 logger.info("[%s] Inbound frame ignored: WSMsgType=%s", self.name, msg.type)
+        if self._running:  # socket closed locally (e.g. 846609 forced close): hand off to the reconnect path
+            raise RuntimeError("WeCom websocket closed")
 
     async def _handle_frame(self, data: Any, is_binary: bool) -> None:
         """Parse one TEXT/BINARY frame and dispatch it; every drop is logged at INFO."""
@@ -360,6 +364,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
             # Kicked by server (another connection exists): suppress reconnect like the official SDK.
             if str((payload.get("body") or {}).get("event_type") or "") == "disconnected_event":
                 logger.warning("[%s] Kicked by server (another WS connection established). Suppressing reconnect to avoid mutual kicking. Check for duplicate gateway instances.", self.name)
+                self._kicked_at = time.monotonic()  # feeds the 846609 force-reconnect duplicate-instance guard
                 self._running = False
         elif cmd != APP_CMD_PING:
             logger.info("[%s] Unrouted websocket payload dropped: cmd=%r req_id=%s body_keys=%s", self.name, cmd or "(empty)", req_id or "(none)", list(body_dict.keys()) if body_dict is not None else None)
@@ -579,13 +584,33 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         return self._reply_req_id_for_message(reply_to) or self._last_chat_req_ids.get(chat_id)
 
     async def _force_reconnect_on_stale_subscription(self, errcode: int) -> None:
-        """On 846609 (subscription lost) drop req_ids bound to the dead session. Do NOT close the
-        WS: a second connection gets kicked and invalidates the first (infinite kick loop)."""
+        """On 846609 (subscription lost) drop req_ids bound to the dead session, then close the WS
+        so _listen_loop re-subscribes within seconds instead of waiting for a server-side close
+        (field observation: a 3-minute send outage while 30s pings stayed alive).
+        Duplicate-instance kick-loop guards: 60s cooldown
+        between forced closes, and no forced close within 300s of a server kick event."""
         if errcode != STREAM_NOT_SUBSCRIBED_ERRCODE:
             return
         logger.warning("[%s] Got errcode %d (subscription lost) — clearing stale state", self.name, errcode)
         self._last_chat_req_ids.clear()
         self._reply_req_ids.clear()
+        now = time.monotonic()
+        last_forced = self._last_forced_reconnect_at
+        if last_forced and now - last_forced < 60.0:
+            return  # cooldown: a forced reconnect is already in flight or just happened
+        kicked_at = self._kicked_at
+        if kicked_at and now - kicked_at < 300.0:
+            logger.warning("[%s] 846609 shortly after a server kick — not forcing reconnect (duplicate instance guard)", self.name)
+            return
+        ws = self._ws
+        if ws is None or ws.closed:
+            return  # listen loop is already reconnecting
+        self._last_forced_reconnect_at = now
+        logger.warning("[%s] 846609 force reconnect: closing WS to re-subscribe now", self.name)
+        try:
+            await asyncio.wait_for(ws.close(), timeout=5.0)
+        except Exception as exc:
+            logger.warning("[%s] 846609 forced close failed (%s); listen loop will recover", self.name, exc)
 
     @staticmethod
     def _response_error(response: dict[str, Any]) -> Optional[str]:
