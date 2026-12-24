@@ -119,7 +119,9 @@ def platform_kwargs() -> dict[str, Any]:
         env_enablement_fn=gateway_env.env_enablement,
         env_enable_credentials=gateway_env.ENV_ENABLE_CREDENTIALS, **gateway_env.AUTHZ,
     )
-    return _with_optional(kwargs, {}, _supported_entry_fields())
+    # Native voice bubbles are AMR-only (media.py VOICE_SUPPORTED_MIMES): auto-TTS converts
+    # to AMR-NB on cores with the amr_voice trait; older cores drop the unknown kwarg.
+    return _with_optional(kwargs, {"amr_voice": True}, _supported_entry_fields())
 
 
 def callback_platform_kwargs() -> dict[str, Any]:
@@ -141,7 +143,8 @@ def callback_platform_kwargs() -> dict[str, Any]:
         env_enable_credentials=gateway_env.CALLBACK_ENV_ENABLE_CREDENTIALS, **gateway_env.CALLBACK_AUTHZ,
     )
     # ``(extra key, default)`` of the host TCP port the adapter binds, for core's port-collision checks.
-    return _with_optional(kwargs, {"listen_port": ("port", CALLBACK_DEFAULT_PORT)}, _supported_entry_fields())
+    return _with_optional(kwargs, {"listen_port": ("port", CALLBACK_DEFAULT_PORT), "amr_voice": True},
+                           _supported_entry_fields())
 
 
 def core_ships_wecom() -> bool:
