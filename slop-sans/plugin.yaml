@@ -1,0 +1,16 @@
+name: slop-sans
+label: Slop Sans
+version: "1.0.0"
+manifest_version: 2
+api_version: 1
+description: "Shows Hermes chats in Slop Sans, the font that puts a red squiggle under AI clichés. Works on replies, your messages and the message box as you type. Desktop-only; no agent tools, hooks or network. A Hermes Labs plugin: built by Nous Research, not supported."
+author: NousResearch
+license: MIT
+homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/slop-sans
+tags: [desktop, font, appearance]
+category: desktop
+capabilities:
+  provides_tools: []
+  provides_hooks: []
+  provides_middleware: []
+  requires_env: []
