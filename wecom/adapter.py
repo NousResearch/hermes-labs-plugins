@@ -106,7 +106,12 @@ def _dict_or_empty(container: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 def _content_of(container: dict[str, Any], key: str) -> str:
-    return str(_dict_or_empty(container, key).get("content") or "").strip()
+    val = container.get(key)
+    if isinstance(val, dict):
+        return str(val.get("content") or "").strip()
+    if isinstance(val, str):
+        return val.strip()
+    return ""
 
 
 class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAccessPolicyMixin, BasePlatformAdapter):
