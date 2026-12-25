@@ -4,7 +4,7 @@ from io import BytesIO
 from PIL import Image
 import os
 from playwright.sync_api import sync_playwright
-src=(Path(__file__).resolve().parents[1]/'src/landing.js').read_text()
+src=(Path(__file__).resolve().parents[1]/'src/landing.js').read_text(encoding='utf-8')
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_EXECUTABLE', pw.chromium.executable_path));p=b.new_page(viewport=dict(width=1100,height=760));p.set_default_timeout(5000)
  p.set_content('<style>body{margin:0;background:#131417;color:white}main{width:1100px;height:720px}article{position:absolute;left:100px;top:128px;width:900px;font:16px/23px system-ui;overflow:hidden}p{margin:0}</style><main><div data-slot="aui_response-group" style="position:absolute;inset:0 0 auto;height:664px;clip-path:inset(10px 0px 0px)"><article data-slot="aui_assistant-message-content"><div class="aui-md prose" style="overflow:hidden"><p>'+('A swift flew west across the waves. '*72)+'</p></div></article></div></main><footer></footer>')
