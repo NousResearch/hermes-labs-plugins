@@ -58,6 +58,36 @@ _DEFAULT_PERSONA = (
 )
 
 
+def _with_profile_secret_scope(fn):
+    """Run ``fn()`` inside this profile's secret scope when none is bound.
+
+    PTB dispatches the plugin's handlers from the adapter's polling task, which in a
+    multiplexed gateway never carries the profile scope: ``ctx.llm.complete`` then
+    reads the provider key with no scope active and ``get_secret`` raises
+    ``UnscopedSecretError`` ("Hermes could not read this profile's … API key"). The
+    owner only sees "I couldn't draft a reply … internal profile-scoping bug".
+
+    Binding the scope here is a no-op when the gateway already set one (its own
+    per-turn handlers), so it is safe to call unconditionally.
+    """
+    from agent.secret_scope import (
+        build_profile_secret_scope,
+        current_secret_scope,
+        reset_secret_scope,
+        set_secret_scope,
+    )
+
+    token = None
+    if current_secret_scope() is None:
+        home = _hermes_home()
+        token = set_secret_scope(build_profile_secret_scope(home), profile_home=str(home))
+    try:
+        return fn()
+    finally:
+        if token is not None:
+            reset_secret_scope(token)
+
+
 def _hermes_home() -> Path:
     """The active profile's home.
 
@@ -171,9 +201,10 @@ def register(ctx: Any) -> None:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": customer_text},
             ]
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                None,
+            # to_thread keeps the asyncio context (and the scope the helper binds)
+            # while the blocking LLM call runs.
+            result = await asyncio.to_thread(
+                _with_profile_secret_scope,
                 lambda: ctx.llm.complete(
                     messages,
                     max_tokens=500,
