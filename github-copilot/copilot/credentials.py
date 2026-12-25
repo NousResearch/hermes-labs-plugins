@@ -662,12 +662,27 @@ _GITHUB_MODELS_HINT = (
 )
 
 
+def _github_grant() -> tuple[str, str]:
+    """The durable GitHub token to re-exchange → (token, source): env first, else a
+    ``hermes auth add copilot`` pool row, read even while cooling down since this recovers that failure."""
+    token, source = resolve_copilot_token()
+    if token:
+        return token, source
+    from agent.credential_pool import load_pool
+
+    for entry in load_pool("copilot").entries():
+        grant = str(getattr(entry, "access_token", "") or "").strip()
+        if grant and validate_copilot_token(grant)[0]:
+            return grant, "credential_pool:copilot"
+    return "", ""
+
+
 def _refresh_exchanged_token() -> Optional[tuple[str, Optional[str]]]:
     """401 on the main client: the raw GitHub token is stable, the short-TTL *exchanged* IDE token is
     what expires mid-turn (``401 IDE token expired``), so force a fresh exchange; fall back to the
     raw token only if the exchange itself is unavailable."""
     try:
-        new_token, token_source = resolve_copilot_token()
+        new_token, token_source = _github_grant()
     except Exception as exc:  # health: allow BLE001 -- moved verbatim from core (hermes_cli/copilot_auth.py, credential_pool, client_lifecycle, auth.py)
         logger.debug("Copilot credential refresh failed: %s", exc)
         return None
@@ -690,7 +705,7 @@ def _reexchange_stale_token() -> Optional[tuple[str, Optional[str]]]:
     cached when the startup exchange degraded. Evict + re-exchange; None when still degraded (a
     rebuild would not help, so the caller's single-shot retry is not burned)."""
     try:
-        raw_token, token_source = resolve_copilot_token()
+        raw_token, token_source = _github_grant()
         if not isinstance(raw_token, str) or not raw_token.strip():
             return None
         raw_token = raw_token.strip()
@@ -718,7 +733,7 @@ def _revalidate_in_memory_token() -> Optional[tuple[str, Optional[str]]]:
     fails. The negative cache and a persisted JWT a peer process wrote since are honoured, but the
     JWT that just failed is dropped from disk too: GitHub can revoke it before its stored
     ``expires_at``, and reloading it would replay the refusal for the process lifetime (#47)."""
-    raw_token, _source = resolve_copilot_token()
+    raw_token, _source = _github_grant()
     if not str(raw_token or "").strip():
         return None
     if _is_fine_grained_pat(raw_token):
@@ -792,20 +807,40 @@ class CopilotCredentialsMixin:
         return base_url
 
     def prepare_pool_entry(self, entry: Any, api_key: str) -> str:
-        """A pool row may still carry the RAW GitHub token: the seeder skips the exchange while
-        copilot is merely discovered (ambient gh login, not in config). Here copilot IS the runtime
-        target, and a raw token routes to the language-server integrator whose allowlist omits
-        enterprise-only models (400 model_not_available_for_integrator)."""
-        if not api_key or not validate_copilot_token(api_key)[0]:
-            return api_key  # already an exchanged API token
-        api_token, enterprise_base_url = get_copilot_api_token(api_key)
-        if api_token == api_key and not enterprise_base_url:
-            if not _is_fine_grained_pat(api_key):
-                _warn_raw_degradation_once(api_key)
-            return api_key
-        entry.access_token = api_token
+        """A pool row holds the durable GitHub grant; the request needs the short-lived token exchanged from
+        it (a raw token routes to the language-server integrator, which lacks enterprise-only models).
+        Saving that token over the grant destroys the login once it expires."""
+        grant = str(getattr(entry, "access_token", "") or "").strip()
+        if not validate_copilot_token(grant)[0]:
+            return api_key  # the row holds no GitHub grant: already an exchanged API token
+        api_token, enterprise_base_url = get_copilot_api_token(grant)
+        if api_token == grant and not enterprise_base_url:
+            if not _is_fine_grained_pat(grant):
+                _warn_raw_degradation_once(grant)
+            return grant
+        # Core reads the row's runtime key, not just this return value. A core with ``derived_api_key`` holds the
+        # bearer in memory and keeps the grant; an older one only offers ``access_token``.
+        if hasattr(entry, "derived_api_key"):
+            entry.derived_api_key = api_token
+        else:
+            entry.access_token = api_token
         if enterprise_base_url:
             entry.base_url = enterprise_base_url
+        return api_token
+
+    def renew_pool_key(self, entry: Any) -> Optional[str]:
+        """401 on a pooled row: forget the cached IDE token and exchange this row's grant again."""
+        source = str(getattr(entry, "source", "") or "")
+        if source.startswith("env:"):  # env rows keep no grant of their own
+            grant = (get_secret(source[len("env:"):]) or "").strip()
+        else:
+            grant = str(getattr(entry, "access_token", "") or "").strip()
+        if not validate_copilot_token(grant)[0] or _is_fine_grained_pat(grant):
+            return None
+        evict_cached_exchanged_token(grant)
+        api_token, _expires_at, base_url = exchange_copilot_token(grant)
+        if base_url:
+            entry.base_url = base_url
         return api_token
 
     def seed_pool_credentials(self, *, suppressed_sources: frozenset,
