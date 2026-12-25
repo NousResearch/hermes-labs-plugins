@@ -4,7 +4,7 @@ import os
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
-source = (root / 'desktop/plugin.js').read_text()
+source = (root / 'desktop/plugin.js').read_text(encoding='utf-8')
 module = '''
 const COMPOSER_AREAS={top:'anchor',middleware:'submit'}, PALETTE_AREA='palette';
 const host={state:{busyBySession:{subscribe(cb){cb({current:false});return ()=>{}}}}};
