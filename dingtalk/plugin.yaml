@@ -39,6 +39,14 @@ optional_env:
     description: "Require an @mention before the bot answers in group chats"
     prompt: "Require @mention in groups? (true/false)"
     password: false
+  - name: DINGTALK_AT_SENDER
+    description: "Mention the asker in final group replies via the Markdown session webhook (default false)"
+    prompt: "Mention the asker in group replies? (true/false)"
+    password: false
+  - name: DINGTALK_AT_MENTIONED
+    description: "Also mention people tagged in the question when DINGTALK_AT_SENDER is true (default false)"
+    prompt: "Include other people mentioned in the question? (true/false)"
+    password: false
   - name: DINGTALK_MENTION_PATTERNS
     description: "JSON list (or comma-separated) regexes that also count as a mention"
     prompt: "Mention patterns"
