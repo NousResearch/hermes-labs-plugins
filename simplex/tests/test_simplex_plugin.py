@@ -913,6 +913,15 @@ async def test_name_allowlist_warning_once_scoped_even_if_first_connect_fails(mo
         async def __aexit__(self, exc_type, exc, tb):
             return None
 
+        async def close(self):
+            return None
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.Event().wait()
+
     attempts = []
 
     def fake_connect(url, **kwargs):
@@ -926,7 +935,6 @@ async def test_name_allowlist_warning_once_scoped_even_if_first_connect_fails(mo
 
     def _fresh_adapter():
         adapter = SimplexAdapter(PlatformConfig(enabled=True, extra={"ws_url": "ws://localhost:5225"}))
-        monkeypatch.setattr(adapter, "_ws_listener", _idle)
         monkeypatch.setattr(adapter, "_health_monitor", _idle)
         return adapter
 

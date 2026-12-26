@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 MAX_MESSAGE_LENGTH = 8000  # SimpleX has no hard limit; chunk for sanity
 WS_RETRY_DELAY_INITIAL = 2.0
 WS_RETRY_DELAY_MAX = 60.0
+WS_READY_TIMEOUT = 10.0  # connect() waits this long for the listener's socket
 HEALTH_CHECK_INTERVAL = 30.0
 HEALTH_CHECK_STALE_THRESHOLD = 300.0
 _CORR_PREFIX = "hermes-"  # marks requests we sent so our own echoes can be ignored
@@ -204,6 +205,7 @@ class SimplexAdapter(BasePlatformAdapter):
         # values and leaks the default profile's list into them.
         self.group_allow_from = set(_parse_comma_list(group_allowed_str))
         self._ws = None  # websockets connection
+        self._first_open: Optional[asyncio.Future] = None  # settled by the listener's first connection attempt
         self._ws_task: Optional[asyncio.Task] = None
         self._health_task: Optional[asyncio.Task] = None
         self._running = False
@@ -236,24 +238,30 @@ class SimplexAdapter(BasePlatformAdapter):
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         try:
-            import websockets as _wsclient
+            import websockets  # noqa: F401
         except ImportError:
             logger.error("SimpleX: 'websockets' package not installed. Reinstall the plugin: hermes plugins update simplex")
             return False
         if not self.ws_url:
             logger.error("SimpleX: SIMPLEX_WS_URL is required")
             return False
-        _warn_name_allowlist_entries()  # before the probe so a daemon-down cold boot still warns
-        try:  # quick connectivity check — open and immediately close
-            async with _wsclient.connect(self.ws_url, open_timeout=10):
-                pass
-        except Exception as e:
-            logger.error("SimpleX: cannot reach daemon at %s: %s", self.ws_url, e)
-            return False
+        _warn_name_allowlist_entries()  # before connecting so a daemon-down cold boot still warns
         self._running = True
+        self._first_open = asyncio.get_running_loop().create_future()
         self._last_ws_activity = time.time()
         self._ws_task = asyncio.create_task(self._ws_listener())
         self._health_task = asyncio.create_task(self._health_monitor())
+        # Connected means the listener's own socket is open: before that every send would be dropped. No separate
+        # probe socket: simplex-chat hands each queued event to one client, so a probe can swallow messages.
+        try:
+            await asyncio.wait_for(self._first_open, WS_READY_TIMEOUT)
+        except Exception as e:
+            logger.error("SimpleX: cannot reach daemon at %s: %s", self.ws_url, e or "timed out")
+            await self.disconnect()
+            return False
+        except asyncio.CancelledError:
+            await self.disconnect()
+            raise
         self._mark_connected()
         logger.info("SimpleX: connected to %s", self.ws_url)
         self._wire_plugin_handlers(None)
@@ -267,9 +275,9 @@ class SimplexAdapter(BasePlatformAdapter):
             with contextlib.suppress(Exception):
                 await self._ws.close()
             self._ws = None
+        self._fail_pending_responses()
         for pending in (
             self._pending_text_batch_tasks.values(),
-            self._pending_responses.values(),
             self._pending_file_timeouts.values(),
         ):
             for item in list(pending):
@@ -277,7 +285,6 @@ class SimplexAdapter(BasePlatformAdapter):
                     item.cancel()
         self._pending_text_batch_tasks.clear()
         self._pending_text_batches.clear()
-        self._pending_responses.clear()
         self._pending_file_timeouts.clear()
         self._pending_file_transfers.clear()
         self._requested_files.clear()
@@ -294,6 +301,8 @@ class SimplexAdapter(BasePlatformAdapter):
                 logger.debug("SimpleX WS: connecting to %s", self.ws_url)
                 async with _wsclient.connect(self.ws_url, ping_interval=20, ping_timeout=20, close_timeout=10) as ws:
                     self._ws = ws
+                    if not self._first_open.done():
+                        self._first_open.set_result(None)
                     backoff = WS_RETRY_DELAY_INITIAL
                     self._last_ws_activity = time.time()
                     logger.info("SimpleX WS: connected")
@@ -313,13 +322,23 @@ class SimplexAdapter(BasePlatformAdapter):
                 if self._running:
                     logger.warning("SimpleX WS: connection closed: %s (reconnecting in %.0fs)", e, backoff)
             except Exception as e:
-                if self._running:
+                if not self._first_open.done():
+                    self._first_open.set_exception(e)
+                elif self._running:
                     logger.warning("SimpleX WS: unexpected error: %s (reconnecting in %.0fs)", e, backoff)
             finally:
                 self._ws = None
+                self._fail_pending_responses()
             if self._running:
                 await asyncio.sleep(backoff + backoff * 0.2 * random.random())
                 backoff = min(backoff * 2, WS_RETRY_DELAY_MAX)
+
+    def _fail_pending_responses(self) -> None:
+        """Answer in-flight commands with None: a reply only comes on the socket that carried the command."""
+        for fut in self._pending_responses.values():
+            if not fut.done():
+                fut.set_result(None)
+        self._pending_responses.clear()
 
     async def _health_monitor(self) -> None:
         """Log (never reconnect on) WebSocket idleness: simplex-chat legitimately stays
