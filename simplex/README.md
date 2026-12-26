@@ -135,7 +135,8 @@ SimpleX works as a standalone send target — the daemon must be running,
 but a live gateway is not required for plain text:
 
 ```bash
-hermes send --to simplex:alice "hello"          # DM by contact display name
+hermes send --to simplex:4 "hello"              # DM by contactId
+hermes send --to simplex:alice "hello"          # DM by name, once the gateway has listed your contacts
 hermes send --to simplex:group:12 "hello"       # group by numeric ID
 hermes send --to simplex "hello"                # SIMPLEX_HOME_CHANNEL
 ```
@@ -144,7 +145,7 @@ While the gateway is running, the adapter enumerates your contacts and
 allowed groups into the channel directory (refreshed every 5 minutes), so
 `hermes send --list` shows them by name. Before the first gateway run the
 platform still appears in `--list` with a "no channels discovered yet"
-hint — direct targets like the ones above work regardless.
+hint — numeric targets like the ones above work regardless.
 
 ## Attachments
 
@@ -155,7 +156,7 @@ The adapter supports native SimpleX attachments in both directions:
   `rcvFileComplete`) and surfaced as `MessageEvent.media_urls` with the
   appropriate `MessageType` (`PHOTO`, `VOICE`, `TEXT` + document).
 - **Outbound** — `send_image_file`, `send_voice`, `send_document`, and
-  `send_video` all use the structured `/_send` form with `filePath`, so
+  `send_video` all use the structured `/_send` form with the file's path, so
   the receiving SimpleX client renders images inline and plays voice
   notes inline rather than offering them as downloads.
 
