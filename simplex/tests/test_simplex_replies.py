@@ -32,3 +32,12 @@ def test_replies_are_not_streamed_into_a_chat_that_cannot_edit():
     with pytest.raises(RuntimeError, match="skip streaming"):
         object.__new__(GatewayRunner)._build_stream_consumer_config(
             source, SimpleNamespace(cursor="|"), adapter, on_missing_cursor="raise")
+
+
+@pytest.mark.plugin_registry
+def test_tool_steps_do_not_each_become_a_message():
+    from gateway.display_config import resolve_display_setting
+
+    assert resolve_display_setting({}, "simplex", "tool_progress") == "off"
+    assert resolve_display_setting({"display": {"platforms": {"simplex": {"tool_progress": "all"}}}},
+                                   "simplex", "tool_progress") == "all"

@@ -36,7 +36,7 @@ def platform_kwargs() -> dict[str, Any]:
         standalone_sender_fn=_standalone_send, allowed_users_env="SIMPLEX_ALLOWED_USERS",
         allow_all_env="SIMPLEX_ALLOW_ALL_USERS", max_message_length=MAX_MESSAGE_LENGTH, emoji="🔒",
         pii_safe=True,  # SimpleX uses opaque contact IDs only: nothing to redact
-        allow_update_command=True, platform_hint=_PLATFORM_HINT,
+        allow_update_command=True, platform_hint=_PLATFORM_HINT, display_tier="low",  # cannot edit messages
         dashboard_description="Talk to Hermes over SimpleX Chat via a local simplex-chat daemon.",
         docs_url="https://hermes-agent.nousresearch.com/docs/user-guide/messaging/simplex",
     )
