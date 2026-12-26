@@ -656,6 +656,9 @@ async def test_standalone_send_defaults_to_local_daemon(monkeypatch):
         async def send(self, payload):
             sent_payloads.append(json.loads(payload))
 
+        async def __aiter__(self):
+            yield json.dumps({"corrId": sent_payloads[-1]["corrId"], "resp": {"type": "newChatItems"}})
+
     def fake_connect(url, **kwargs):
         assert url == "ws://127.0.0.1:5225"
         assert kwargs["open_timeout"] == 10
