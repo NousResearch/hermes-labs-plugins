@@ -31,6 +31,7 @@ from weakref import WeakValueDictionary
 from urllib.parse import unquote
 
 from gateway.platforms._shared import (
+    DeliveryOutcome,
     decode_json_list_literal as _decode_json_list_literal, get_scoped_secret as _get_scoped_secret,
     platform_gate_env as _platform_gate_env, seed_extra_from_env as _seed_extra_from_env, send_error
 )
@@ -984,6 +985,18 @@ def _env_enablement() -> Optional[dict]:
 
 
 
+async def _standalone_reply(ws, corr_id: str) -> Optional[dict]:
+    """The daemon's reply to the command *corr_id*; None when none came in time or the socket closed first."""
+    from websockets.exceptions import ConnectionClosed
+    with contextlib.suppress(TimeoutError, ConnectionClosed):
+        async with asyncio.timeout(_SEND_REPLY_SECONDS):
+            async for raw in ws:
+                event = _as_dict(json.loads(raw))
+                if event.get("corrId") == corr_id:
+                    return _as_dict(event.get("resp")) or event
+    return None
+
+
 async def _standalone_send(
     pconfig, chat_id: str, message: str, *,
     thread_id: Optional[str] = None, media_files: Optional[list[str]] = None, force_document: bool = False,
@@ -992,24 +1005,38 @@ async def _standalone_send(
     this process (``hermes cron``). ``thread_id``/``force_document`` are signature parity only;
     ``media_files`` is accepted but only the text body is delivered — SimpleX file transfers need
     the daemon's filesystem-backed flow, which an ephemeral connection cannot drive safely."""
+    outcome = DeliveryOutcome()
+
+    def failed(error: Any, *, never_sent: bool) -> dict[str, Any]:
+        return outcome.failure(send_error(error), never_sent=never_sent)
     try:
         import websockets as _wsclient
     except ImportError:
-        return send_error("websockets not installed. Reinstall the plugin: hermes plugins update simplex")
+        return failed("websockets not installed. Reinstall the plugin: hermes plugins update simplex", never_sent=True)
     extra = getattr(pconfig, "extra", {}) or {}
     ws_url = _get_scoped_secret("SIMPLEX_WS_URL") or extra.get("ws_url", "ws://127.0.0.1:5225")
     if not ws_url:
-        return send_error("SimpleX standalone send: SIMPLEX_WS_URL is required")
+        return failed("SimpleX standalone send: SIMPLEX_WS_URL is required", never_sent=True)
+    connected = False
     try:
         async with _wsclient.connect(ws_url, open_timeout=10, close_timeout=5) as ws:
+            connected = True
             for n, chunk in enumerate(BasePlatformAdapter.truncate_message(message, MAX_MESSAGE_LENGTH, _json_text_len)):
+                corr_id = f"{_CORR_PREFIX}snd-{int(time.time() * 1000)}-{n}"
                 await ws.send(json.dumps({
-                    "corrId": f"{_CORR_PREFIX}snd-{int(time.time() * 1000)}-{n}",
-                    "cmd": _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": chunk}}])}))
-            await asyncio.sleep(0.5)  # let the daemon process the commands before closing
-        return {"success": True, "platform": "simplex", "chat_id": chat_id}
+                    "corrId": corr_id, "cmd": _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": chunk}}])}))
+                resp = await _standalone_reply(ws, corr_id)
+                if resp is None:
+                    return failed("SimpleX did not confirm the message; it may still have been sent", never_sent=False)
+                result = _send_result(resp)
+                if not result.success:
+                    return {**failed(result.error, never_sent=True), "permanent": True}  # cron: do not try again
+                outcome.landed(result.message_id)
+        return {"success": True, "platform": "simplex", "chat_id": chat_id,
+                **({"message_id": outcome.message_ids[-1]} if outcome.message_ids else {}), **outcome.split_fields()}
     except Exception as e:
-        return send_error(f"SimpleX send failed: {describe_proxy_error(e, env_proxy_for_redaction(ws_url)) or e}")  # websockets reads *_PROXY
+        error = describe_proxy_error(e, env_proxy_for_redaction(ws_url)) or e  # websockets reads *_PROXY
+        return failed(f"SimpleX send failed: {error}", never_sent=not connected)
 
 
 _SETUP_PROMPTS = (

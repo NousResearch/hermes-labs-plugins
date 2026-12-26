@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
+import simplex_plugin.adapter as _simplex
+
 from fake_daemon import FakeDaemon, composed_text, wait_for
 from gateway.config import PlatformConfig
 from simplex_plugin.adapter import SimplexAdapter, _standalone_send
@@ -123,3 +125,18 @@ async def test_a_long_message_arrives_whole_in_parts_the_protocol_takes(letter):
         for parts in (live, texts(daemon)):
             assert len(parts) > 1 and all(len(json.dumps(p, ensure_ascii=False).encode()) <= 8002 for p in parts)
             assert "".join(parts).count(letter) == long.count(letter)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer, state", [
+    ({"type": "chatCmdError", "chatError": {"type": "errorStore", "storeError": {"type": "contactNotFound"}}}, "none"),
+    (None, "uncertain"),
+], ids=["refused", "unanswered"])
+async def test_hermes_send_reports_what_the_daemon_said(monkeypatch, answer, state):
+    from gateway.platforms._shared import delivery_state
+
+    monkeypatch.setattr(_simplex, "_SEND_REPLY_SECONDS", 0.2, raising=False)
+    async with FakeDaemon(reply=lambda cmd: answer) as daemon:
+        result = await _standalone_send(PlatformConfig(enabled=True, extra={"ws_url": daemon.url}), "4", "hello")
+    assert "error" in result and delivery_state(result) == state
+    assert bool(result.get("permanent")) == (state == "none")
