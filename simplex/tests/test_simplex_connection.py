@@ -65,3 +65,24 @@ async def test_a_second_gateway_does_not_share_the_daemon():
         adapter = make_adapter(daemon.url)
         assert await adapter.connect()
         await adapter.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_a_contact_picked_by_name_is_addressed_by_id(monkeypatch):
+    """The real channel directory, fed by the adapter, turns the name into a target the daemon accepts."""
+    from gateway.channel_directory import build_channel_directory, resolve_channel_name
+    from gateway.config import Platform
+
+    def reply(cmd):
+        if cmd == "/contacts":
+            return {"type": "contactsList", "contacts": [{"contactId": 4, "localDisplayName": "alice"}]}
+        return {"type": "groupsList", "groups": []}
+
+    async with FakeDaemon(reply=reply) as daemon:
+        adapter = make_adapter(daemon.url)
+        assert await adapter.connect()
+        try:
+            await build_channel_directory({Platform("simplex"): adapter})
+        finally:
+            await adapter.disconnect()
+    assert resolve_channel_name("simplex", "alice") == "4"

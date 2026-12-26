@@ -575,8 +575,8 @@ async def test_list_channels_contacts_and_groups():
     adapter._send_command = fake_send_command
     channels = await adapter.list_channels()
 
-    assert {"id": "alice", "name": "alice", "type": "dm"} in channels
-    assert {"id": "bob", "name": "bob", "type": "dm"} in channels
+    assert {"id": "1", "name": "alice", "type": "dm"} in channels
+    assert {"id": "2", "name": "bob", "type": "dm"} in channels
     assert {"id": "group:7", "name": "friends", "type": "group"} in channels
     assert {"id": "group:9", "name": "work", "type": "group"} in channels
 
