@@ -13,6 +13,7 @@ the daemon reports received-attachment paths relative to it, so they are joined 
 
 import asyncio
 import base64
+import binascii
 import contextlib
 import json
 import logging
@@ -38,7 +39,7 @@ from gateway.platforms._shared import (
 from gateway.config import Platform, PlatformConfig
 from hermes_constants import hermes_home_key
 from utils import env_float
-from gateway.platforms.base import BasePlatformAdapter, SendResult, cache_image_from_url, describe_proxy_error, env_proxy_for_redaction
+from gateway.platforms.base import BasePlatformAdapter, SendResult, cache_image_from_bytes_async, cache_image_from_url, describe_proxy_error, env_proxy_for_redaction
 from gateway.platforms.helpers import cancel_task, send_chunks
 from gateway.platforms.event import MessageEvent, MessageType, shared_sender_suffix
 
@@ -60,6 +61,9 @@ _VOICE_TAG_EXTS = {".ogg", ".mp3", ".wav", ".m4a", ".opus"}  # MEDIA: tags sent 
 _TEXT_BEARING_TYPES = ("text", "file", "image", "voice", "link", "video")
 _THUMB_URI_PREFIX = "data:image/jpg;base64,"
 _MEDIA_KIND_PRECEDENCE = (("audio/", MessageType.VOICE), ("image/", MessageType.PHOTO))  # first match wins
+_INLINE_IMAGE_MAX_B64 = 128 * 1024  # a SimpleX message unpacks to at most 64 KiB
+_PREVIEW_NOTE = "[Low-resolution preview; the full photo has not arrived]"
+_UNREADABLE_IMAGE_NOTE = "[Image could not be read]"
 _FILE_WAIT_SECONDS = 45.0  # stalled XFTP transfer: deliver the caption without the file after this
 # Later texts to the chat wait for this check: stay under the callers' own send limits (15s for a prompt, 60s for cron).
 _FILE_CHECK_SECONDS = 10.0
@@ -115,6 +119,19 @@ def _mime_for_ext(ext: str) -> str:
     if _is_audio_ext(ext):
         return f"audio/{ext.lstrip('.')}"
     return "application/octet-stream"
+
+
+async def _cache_inline_image(data_uri: Any) -> Optional[tuple[str, str]]:
+    """``(path, mime type)`` of the picture inside ``msgContent.image``; None when it is not a readable image."""
+    header, _, payload = data_uri.partition(",") if isinstance(data_uri, str) else ("", "", "")
+    if not header.endswith(";base64") or not 0 < len(payload) <= _INLINE_IMAGE_MAX_B64:
+        return None
+    try:
+        raw = base64.b64decode(payload, validate=True)
+        ext = {b"\x89PNG": ".png", b"GIF8": ".gif", b"RIFF": ".webp"}.get(raw[:4], ".jpg")
+        return await cache_image_from_bytes_async(raw, ext), "image/jpeg" if ext == ".jpg" else _mime_for_ext(ext)
+    except (binascii.Error, ValueError, OSError):  # ValueError: the shared cache found no image in it
+        return None
 
 
 def _display_name(obj: dict, profile_key: str, default: str = "") -> str:
@@ -518,10 +535,10 @@ class SimplexAdapter(BasePlatformAdapter):
         if pending is None:
             return
         msg_content = ((pending.get("chatItem", {}) or {}).get("content", {}) or {}).get("msgContent", {}) or {}
-        if not (msg_content.get("text") or "").strip():
-            logger.warning("SimpleX: fileId=%s never completed and carried no text; dropping", file_id)
+        if not (msg_content.get("text") or "").strip() and not msg_content.get("image"):
+            logger.warning("SimpleX: fileId=%s never completed and carried no text or preview; dropping", file_id)
             return
-        logger.warning("SimpleX: fileId=%s never completed; delivering text without attachment", file_id)
+        logger.warning("SimpleX: fileId=%s never completed; delivering the message without it", file_id)
         self._timed_out_file_ids[key] = None
         while len(self._timed_out_file_ids) > self._max_timed_out_files:
             self._timed_out_file_ids.popitem(last=False)
@@ -694,6 +711,15 @@ class SimplexAdapter(BasePlatformAdapter):
         if attachment is None:
             return
         media_urls, media_types, media_filenames = attachment
+        # Phones put the picture into the message itself: small photos only there, larger ones as a preview of the file.
+        if (msg_type_str == "image" and msg_content.get("image") and not media_urls and not attachment_only
+                and self._may_receive_file(chat_item)):
+            note = _PREVIEW_NOTE if chat_item_data.get("file") else ""
+            if (inline := await _cache_inline_image(msg_content["image"])) is not None:
+                media_urls, media_types = [inline[0]], [inline[1]]
+            else:
+                note = _UNREADABLE_IMAGE_NOTE
+            text = f"{text}\n{note}".strip()
         source = self.build_source(
             chat_id=chat_id, chat_name=chat_name, chat_type="group" if is_group else "dm",
             user_id=sender_id, user_name=sender_name or sender_id)
