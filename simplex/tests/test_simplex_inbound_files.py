@@ -4,8 +4,10 @@ Drives the real adapter with the real GatewayRunner authorization callback wired
 only the daemon WebSocket write is stubbed.
 """
 import asyncio
+import base64
 import copy
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -418,3 +420,49 @@ async def test_the_singular_new_chat_item_event_is_read_in_both_shapes(simplex):
     for resp in ({"type": "newChatItem", **item}, {"type": "newChatItem", "chatItem": item}):
         await adapter._handle_event({"resp": resp})
     assert [event.text for event in events] == ["hi", "hi"]
+
+
+# Enough of a JPEG: the shared image cache checks the leading bytes.
+_INLINE_JPEG = "data:image/jpg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"\0" * 64).decode()
+
+
+def _photo_item(contact_id, image, *, file_id=None):
+    item = _chat_item(contact_id, file_id=file_id, file_name="photo.jpg", msg_type="image", text="look")
+    item["chatItem"]["content"]["msgContent"]["image"] = image
+    if file_id is None:
+        del item["chatItem"]["file"]
+    return {"resp": {"type": "newChatItems", "chatItems": [item]}}
+
+
+@pytest.mark.asyncio
+async def test_a_photo_inside_the_message_reaches_the_agent(simplex):
+    adapter, _sent, events = simplex
+    adapter._enqueue_text_event = events.append
+
+    await adapter._handle_event(_photo_item(OWNER, _INLINE_JPEG))
+    [event] = events
+    assert event.message_type.value == "photo" and event.media_types == ["image/jpeg"] and event.text == "look"
+    assert Path(event.media_urls[0]).read_bytes().startswith(b"\xff\xd8\xff")
+
+    await adapter._handle_event(_photo_item(OWNER, "data:image/jpg;base64,bm90IGFuIGltYWdl"))
+    await adapter._handle_event(_photo_item(STRANGER, _INLINE_JPEG))  # nothing of a stranger's is written to disk
+    assert [(e.media_urls, e.text) for e in events[1:]] == [([], "look\n[Image could not be read]"), ([], "look")]
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_photo_arrives_as_its_preview_then_in_full(simplex, tmp_path):
+    adapter, _sent, events = simplex
+    adapter._file_wait_seconds = 0.01
+    await adapter._handle_event(_photo_item(OWNER, _INLINE_JPEG, file_id=61))
+    async with asyncio.timeout(5):
+        while not events:
+            await asyncio.sleep(0.01)
+    assert events[0].media_urls and "full photo has not arrived" in events[0].text
+
+    full = tmp_path / "photo.jpg"
+    full.write_bytes(b"\xff\xd8\xff\xd9")
+    done = _chat_item(OWNER, file_id=61, file_name="photo.jpg", msg_type="image", text="look")
+    done["chatItem"]["file"]["fileSource"] = {"filePath": str(full)}
+    await adapter._handle_event({"resp": {"type": "rcvFileComplete", "chatItem": done}})
+    assert (events[1].media_urls, events[1].text) == ([str(full)], "")
+    await adapter.disconnect()
