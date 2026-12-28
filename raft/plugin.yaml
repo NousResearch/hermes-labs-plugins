@@ -1,0 +1,29 @@
+name: raft
+label: Raft
+kind: platform
+version: 2.0.0
+description: >
+  Raft gateway adapter for Hermes Agent (Hermes Labs plugin: built by
+  Nous Research, not supported). Formerly built into Hermes core.
+  Connects to a Raft workspace as an external agent via a local
+  wake-channel bridge. The adapter starts a loopback HTTP endpoint
+  that receives content-free wake hints from the bridge, then
+  injects them into the Hermes gateway session pipeline. The agent
+  reads and sends messages through the Raft CLI — the adapter never
+  touches message bodies or delivery cursors.
+author: botiverse
+homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/raft
+requires_env:
+  - name: RAFT_PROFILE
+    description: "Raft agent profile slug — auto-enables the adapter when set"
+    prompt: "Raft agent profile"
+    password: false
+    category: setting
+provides_hooks:
+  - on_session_start
+  - pre_llm_call
+  - pre_tool_call
+  - post_tool_call
+  - post_llm_call
+  - on_session_end
+  - on_session_finalize
