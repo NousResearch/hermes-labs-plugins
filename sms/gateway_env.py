@@ -1,21 +1,23 @@
-"""SMS (Twilio) env -> gateway config bridge (``PlatformEntry.env_overrides``)."""
+"""SMS (Twilio) env -> gateway config bridge (``PlatformEntry.env_enablement_fn``).
 
-from gateway.config import GatewayConfig, Platform, PlatformConfig
-from gateway.platform_env import EnvCred, getenv, home_step
+Core carried this as ``gateway.platform_env.EnvCred`` / ``home_step`` rows. Those need a ``Platform`` member at import
+time, which a plugin platform only has once it is registered, so the plugin seeds the home channel through the public
+``env_enablement_fn`` seam. The Twilio credentials are read from the profile's env by the adapter and the sender.
+"""
 
-
-def _api_key(config: GatewayConfig, sms_config: PlatformConfig) -> None:
-    sms_config.api_key = getenv("TWILIO_AUTH_TOKEN")
-
+from gateway.platforms._shared import get_scoped_secret, seed_extra_from_env
 
 ENV_ENABLE_CREDENTIALS = ("TWILIO_ACCOUNT_SID",)
-ENV_OVERRIDES = (
-    EnvCred(Platform.SMS, ("TWILIO_ACCOUNT_SID",), then=_api_key),
-    home_step(Platform.SMS, "SMS_HOME_CHANNEL"),
-)
 
-# Authorization env names (``PlatformEntry`` fields). Core reads them from this file when the
-# live entry lacks them: a user plugin overriding this platform, safe mode, the plugin disabled.
+
+def env_enablement() -> dict:
+    """The home channel (``SMS_HOME_CHANNEL`` + ``_NAME``) for cron ``deliver=sms``, once Twilio is configured."""
+    if not get_scoped_secret("TWILIO_ACCOUNT_SID", ""):
+        return {}
+    return seed_extra_from_env((), home_env="SMS_HOME_CHANNEL")
+
+
+# Authorization env names (``PlatformEntry`` fields).
 AUTHZ = {
     "allowed_users_env": "SMS_ALLOWED_USERS",
     "allow_all_env": "SMS_ALLOW_ALL_USERS",

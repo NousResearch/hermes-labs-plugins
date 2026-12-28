@@ -27,18 +27,19 @@ from gateway.platforms.helpers import MessageDeduplicator, redact_phone, send_ch
 from gateway.platforms._shared import (
     env_is_connected as _env_is_connected, get_scoped_secret as _get_scoped_secret, secrets_match, send_error
 )
-from gateway.platforms.send_targets import StandaloneSendPolicy
 
 try:
     import aiohttp
     from aiohttp import web
     AIOHTTP_AVAILABLE = True
-except ImportError:  # optional ([messaging] extra)
+except ImportError:
     AIOHTTP_AVAILABLE = False
     aiohttp = None  # type: ignore[assignment]
     web = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+PLATFORM_NAME = "sms"
 
 TWILIO_API_BASE = "https://api.twilio.com/2010-04-01/Accounts"
 MAX_SMS_LENGTH = 1600  # ~10 SMS segments
@@ -94,7 +95,7 @@ class SmsAdapter(BasePlatformAdapter):
     splits_long_messages = True
 
     def __init__(self, config: PlatformConfig):
-        super().__init__(config, Platform.SMS)
+        super().__init__(config, Platform(PLATFORM_NAME))
         self._account_sid: str = _get_scoped_secret("TWILIO_ACCOUNT_SID", "")
         # Stripped: a whitespace-only token must read as unset, not key the signature HMAC with blanks.
         self._auth_token: str = _get_scoped_secret("TWILIO_AUTH_TOKEN", "").strip()
@@ -278,7 +279,7 @@ class SmsAdapter(BasePlatformAdapter):
         return _twiml_response()
 
 
-# -- Plugin registration (TWILIO_* env→PlatformConfig seeding stays in gateway/config.py)
+# -- Out-of-process sends (cron, ``hermes send``)
 
 # Standalone-send markdown stripping: looser than helpers.strip_markdown (no
 # word-boundary guards on underscores, ``[a-z]*`` fence tags) — kept for parity.
@@ -290,13 +291,6 @@ _SMS_MARKDOWN_SUBS = (
     (re.compile(r"\n{3,}"), "\n\n"))
 
 
-# ────────────────────────────────────────────────────────────────────────── Plugin migration glue (#41112 /
-# #3823) Added when the SMS (Twilio) adapter moved from gateway/platforms/sms.py into this bundled plugin.
-# register() exposes the platform via the registry, replacing the Platform.SMS elif in gateway/run.py, the
-# _PLATFORM_CONNECTED_CHECKERS entry in gateway/config.py, the _PLATFORMS["sms"] static dict in
-# hermes_cli/gateway.py, and the _send_sms dispatch in gateway/outbound/send.py. TWILIO_*
-# env→PlatformConfig seeding lives in this plugin's gateway_env.py.
-# ──────────────────────────────────────────────────────────────────────────
 def _strip_markdown_for_sms(message: str) -> str:
     """Strip markdown — SMS renders it as literal characters."""
     for pattern, repl in _SMS_MARKDOWN_SUBS:
@@ -308,7 +302,7 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
     """Out-of-process SMS delivery via the Twilio REST API (standalone_sender_fn contract)."""
     auth_token = str(getattr(pconfig, "api_key", None) or _get_scoped_secret("TWILIO_AUTH_TOKEN", "") or "").strip()
     if not AIOHTTP_AVAILABLE:
-        return send_error("aiohttp not installed. Run: pip install aiohttp")
+        return send_error("aiohttp not installed. Reinstall the plugin: hermes plugins update sms")
     account_sid = _get_scoped_secret("TWILIO_ACCOUNT_SID", "")
     from_number = _get_scoped_secret("TWILIO_PHONE_NUMBER", "")  # scoped like account_sid: never the default's number
     if not account_sid or not auth_token or not from_number:
@@ -331,32 +325,3 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
 
 
 _is_connected = _env_is_connected("TWILIO_ACCOUNT_SID")
-
-
-# System-prompt platform hint (PlatformEntry.platform_hint); cached-prompt bytes, keep stable.
-_PLATFORM_HINT = (
-    "You are communicating via SMS. Keep responses concise and use plain text only — no markdown, no "
-    "formatting. SMS messages are limited to ~1600 characters, so be brief and direct."
-)
-
-
-def register(ctx) -> None:
-    """Plugin entry point — called by the Hermes plugin system."""
-    from . import gateway_env  # env -> GatewayConfig bridge (gateway.config_env)
-    ctx.register_platform(
-        standalone_send=StandaloneSendPolicy(text_direct=True),
-        name="sms", label="SMS (Twilio)", adapter_factory=SmsAdapter,
-        dashboard_description="Send and receive text messages via Twilio.",
-        docs_url="https://www.twilio.com/console",
-        dashboard_env_vars=("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"),
-        dashboard_required_env=("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"),
-        check_fn=check_sms_requirements, is_connected=_is_connected,
-        required_env=["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER"],
-        install_hint="pip install aiohttp", cron_deliver_env_var="SMS_HOME_CHANNEL",
-        standalone_sender_fn=_standalone_send, max_message_length=MAX_SMS_LENGTH, pii_safe=True,
-        emoji="📱", allow_update_command=True,
-        platform_hint=_PLATFORM_HINT,
-        display_tier="minimal",
-        env_overrides=gateway_env.ENV_OVERRIDES,
-        env_enable_credentials=gateway_env.ENV_ENABLE_CREDENTIALS, **gateway_env.AUTHZ,
-    )
