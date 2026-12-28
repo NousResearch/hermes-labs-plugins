@@ -82,6 +82,24 @@ def test_gateway_config_enables_sms_from_env(monkeypatch):
     assert pconf.home_channel is not None and pconf.home_channel.chat_id == "+15550000001"
 
 
+@pytest.mark.plugin_registry
+def test_sms_stays_enabled_once_the_process_hosts_another_profile(monkeypatch):
+    """A standalone named profile's gateway re-reads its config unscoped after secret reads turned fail-closed:
+    credentials from the service's environment still enable SMS, as they did for the bundled adapter."""
+    import agent.secret_scope as ss
+    from gateway.config import Platform, load_gateway_config
+
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC1")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "tok")
+    monkeypatch.setenv("TWILIO_PHONE_NUMBER", "+15550000000")
+    ss.set_multiplex_active(True)
+    try:
+        pconf = load_gateway_config().platforms.get(Platform("sms"))
+    finally:
+        ss.set_multiplex_active(False)
+    assert pconf is not None and pconf.enabled
+
+
 def test_manifest_matches_what_register_uses():
     lines = (_ROOT / "plugin.yaml").read_text(encoding="utf-8").splitlines()
     assert "name: sms" in lines and "kind: platform" in lines

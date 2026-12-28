@@ -324,4 +324,10 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
         return send_error(f"SMS send failed: {describe_proxy_error(e, proxy) or e}")
 
 
-_is_connected = _env_is_connected("TWILIO_ACCOUNT_SID")
+_env_connected = _env_is_connected("TWILIO_ACCOUNT_SID")
+
+
+def _is_connected(config) -> bool:
+    """Twilio is configured. The scoped read first: ``env_is_connected`` alone raises for the launch profile's own
+    unscoped config read once the process hosts another profile, and the gateway then stopped SMS."""
+    return bool((_get_scoped_secret("TWILIO_ACCOUNT_SID", "") or "").strip()) or _env_connected(config)
