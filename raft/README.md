@@ -66,6 +66,11 @@ Agent → raft message send → Raft Server (replies)
 Wake payloads are **content-free by contract** — they carry metadata (event ID, message ID, timestamps) but never message bodies, channel names, or sender identities. The adapter rejects any payload containing content-shaped fields (`text`, `body`, `content`, `messages`, etc.).
 
 
+## Activity feed
+
+For Raft sessions only, the adapter queues an activity feed that the bridge collects: turn and session events, plus
+tool names, tool inputs and tool outputs (long ones are cut). Sessions from other platforms are never included.
+
 ## Bridge
 
 The adapter automatically spawns `raft agent bridge` as a child process, passing the endpoint URL and token. The bridge gets Hermes' scrubbed child environment plus `RAFT_PROFILE` and that token, never Hermes' gateway tokens or provider API keys. The bridge connects to the Raft server using the configured profile and begins forwarding wake hints. It is terminated when the gateway shuts down.
