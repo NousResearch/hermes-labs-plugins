@@ -66,7 +66,7 @@ def _wire(adapter, tmp_path, monkeypatch):
 
 
 def _adapter(extra):
-    from plugins.platforms.simplex.adapter import SimplexAdapter
+    from simplex_plugin.adapter import SimplexAdapter
     return SimplexAdapter(PlatformConfig(enabled=True, extra={"ws_url": "ws://127.0.0.1:1", **extra}))
 
 

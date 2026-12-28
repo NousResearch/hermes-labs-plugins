@@ -11,19 +11,17 @@ import asyncio
 import base64
 import io
 import json
+import sys
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from tests.gateway._plugin_adapter_loader import load_plugin_adapter
-
-_simplex = load_plugin_adapter("simplex")
+import simplex_plugin.adapter as _simplex
 
 SimplexAdapter = _simplex.SimplexAdapter
 check_requirements = _simplex.check_requirements
 validate_config = _simplex.validate_config
 is_connected = _simplex.is_connected
-register = _simplex.register
 _env_enablement = _simplex._env_enablement
 _standalone_send = _simplex._standalone_send
 _is_image_ext = _simplex._is_image_ext
@@ -626,7 +624,7 @@ async def test_absolute_file_path_not_rewritten(tmp_path, daemon_path):
     assert dispatched[0].media_urls == [daemon_path]
 
 
-@pytest.mark.platforms("windows")
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path rules")
 @pytest.mark.asyncio
 async def test_posix_absolute_path_not_rewritten_on_windows_host():
     """On a Windows host ``os.path`` is ``ntpath`` and judges the daemon's

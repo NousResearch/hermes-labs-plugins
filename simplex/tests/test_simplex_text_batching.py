@@ -12,13 +12,14 @@ The base adapter's key carries the sender; SimpleX keys on its own ``platform:ch
 so its override appends the sender the same way.
 """
 
+import asyncio
+import time
 from unittest.mock import AsyncMock
 
 import pytest
 
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import MessageEvent, MessageType, SessionSource
-from tests.waiting import async_wait_until
 
 
 def _make_simplex_adapter():
@@ -29,7 +30,7 @@ def _make_simplex_adapter():
     and ``handle_message`` (mirrors ``_make_matrix_adapter`` in
     ``test_text_batching.py``).
     """
-    from plugins.platforms.simplex.adapter import SimplexAdapter
+    from simplex_plugin.adapter import SimplexAdapter
 
     adapter = object.__new__(SimplexAdapter)
     adapter._platform = adapter.platform = Platform("simplex")
@@ -57,8 +58,10 @@ def _group_event(text: str, user_id: str) -> MessageEvent:
 
 
 async def _flushed(adapter) -> None:
-    await async_wait_until(lambda: not adapter._pending_text_batches and not adapter._pending_text_batch_tasks,
-                           what="text batches flushed")
+    deadline = time.monotonic() + 30
+    while adapter._pending_text_batches or adapter._pending_text_batch_tasks:
+        assert time.monotonic() < deadline, "text batches were not flushed"
+        await asyncio.sleep(0.01)
 
 
 @pytest.mark.asyncio

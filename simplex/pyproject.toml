@@ -1,0 +1,15 @@
+[project]
+name = "hermes-simplex"
+version = "2.0.0"
+description = "SimpleX Chat gateway platform for Hermes Agent (Hermes Labs plugin, unsupported)"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Nous Research" }]
+requires-python = ">=3.11"
+dependencies = [
+  # The connection to the simplex-chat daemon. Same range as Hermes core.
+  "websockets>=15.0.1,<16",
+]
+
+[project.urls]
+Homepage = "https://github.com/NousResearch/hermes-labs-plugins/tree/main/simplex"

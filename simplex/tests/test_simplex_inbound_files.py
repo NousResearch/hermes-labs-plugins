@@ -31,7 +31,7 @@ def _chat_item(contact_id, *, file_id, file_name, msg_type="file", text="hi"):
 def simplex(tmp_path, monkeypatch):
     from gateway.pairing import PairingStore
     from gateway.run import GatewayRunner
-    from plugins.platforms.simplex.adapter import SimplexAdapter
+    from simplex_plugin.adapter import SimplexAdapter
 
     for key in ("GATEWAY_ALLOWED_USERS", "GATEWAY_ALLOW_ALL_USERS", "SIMPLEX_ALLOW_ALL_USERS"):
         monkeypatch.delenv(key, raising=False)
@@ -283,7 +283,7 @@ async def test_unauthorized_non_audio_file_is_never_requested_or_parked(simplex,
 @pytest.mark.asyncio
 async def test_failed_freceive_write_is_retried_and_successful_write_is_not(simplex):
     """A /freceive whose WebSocket write failed must not mark the transfer as requested."""
-    from plugins.platforms.simplex.adapter import SimplexAdapter
+    from simplex_plugin.adapter import SimplexAdapter
     adapter, _sent, _events = simplex
     adapter._send_fire_and_forget = SimplexAdapter._send_fire_and_forget.__get__(adapter)
     item = _chat_item(OWNER, file_id=7, file_name="voice.m4a", msg_type="voice", text="")

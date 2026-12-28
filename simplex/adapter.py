@@ -893,7 +893,7 @@ async def _standalone_send(
     try:
         import websockets as _wsclient
     except ImportError:
-        return send_error("websockets not installed. Run: pip install websockets")
+        return send_error("websockets not installed. Reinstall the plugin: hermes plugins update simplex")
     extra = getattr(pconfig, "extra", {}) or {}
     ws_url = _get_scoped_secret("SIMPLEX_WS_URL") or extra.get("ws_url", "ws://127.0.0.1:5225")
     if not ws_url:
@@ -926,36 +926,10 @@ def interactive_setup() -> None:
     print_header("SimpleX Chat")
     if declines_reconfigure("SimpleX", "Reconfigure SimpleX?", "SIMPLEX_WS_URL"):
         return
-    for line in ("Requirements:", "  1. simplex-chat daemon running (e.g. `simplex-chat -p 5225`).",
-                 "  2. Python package `websockets` installed (`pip install websockets`)."):
-        print_info(line)
+    print_info("Requires a running simplex-chat daemon (e.g. `simplex-chat -p 5225`).")
     for var, question in _SETUP_PROMPTS:
         suffix = " [keep current]" if get_env_value(var) else ""
         value = prompt(f"{question}{suffix}")
         if value:
             save_env_value(var, value)
     print_info("Done. Make sure the simplex-chat daemon is running before starting the gateway.")
-
-
-def register(ctx) -> None:
-    ctx.register_platform(
-        name="simplex", label="SimpleX Chat", adapter_factory=lambda cfg: SimplexAdapter(cfg),
-        dashboard_description="Talk to Hermes over SimpleX Chat via a local simplex-chat daemon.",
-        docs_url="https://hermes-agent.nousresearch.com/docs/user-guide/messaging/simplex",
-        check_fn=check_requirements, validate_config=validate_config, is_connected=is_connected,
-        required_env=["SIMPLEX_WS_URL"],
-        install_hint=("pip install websockets   # SimpleX adapter requires the websockets package"),
-        setup_fn=interactive_setup, env_enablement_fn=_env_enablement, cron_deliver_env_var="SIMPLEX_HOME_CHANNEL",
-        standalone_sender_fn=_standalone_send, allowed_users_env="SIMPLEX_ALLOWED_USERS",
-        allow_all_env="SIMPLEX_ALLOW_ALL_USERS", max_message_length=MAX_MESSAGE_LENGTH, emoji="🔒",
-        pii_safe=True,  # SimpleX uses opaque contact IDs only — nothing to redact
-        allow_update_command=True,
-        platform_hint=(
-            "You are chatting via SimpleX Chat, a private decentralised "
-            "messenger. Contacts are identified by opaque internal IDs, "
-            "not phone numbers or usernames. SimpleX supports standard "
-            "markdown formatting. There is no typing indicator and no "
-            "hard message length limit, but keep responses conversational. "
-            "You can attach native images, voice notes, and arbitrary "
-            "files; the adapter handles MEDIA:<path> tags by sending them "
-            "as inline voice notes (audio extensions) or documents."))
