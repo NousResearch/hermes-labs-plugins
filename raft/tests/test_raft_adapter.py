@@ -1,6 +1,7 @@
 """Tests for the Raft channel adapter."""
 
 import asyncio
+import importlib
 import json
 import os
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from gateway.config import PlatformConfig
-from plugins.platforms.raft.adapter import (
+from raft_plugin.adapter import (
     ACTIVITY_DRAIN_SCHEMA,
     ACTIVITY_EVENT_SCHEMA,
     ActivityQueue,
@@ -21,8 +22,10 @@ from plugins.platforms.raft.adapter import (
     _has_content_field,
     _env_enablement,
     interactive_setup,
-    register,
 )
+
+
+register_mod = importlib.import_module("raft_plugin.register")
 
 RAFT_CHANNEL_SCHEMA = "raft-channel-wake.v1"
 FUTURE_RAFT_CHANNEL_SCHEMA = "raft-channel-wake.v2"
@@ -236,19 +239,6 @@ def default_profile_env(monkeypatch):
     monkeypatch.setenv("RAFT_PROFILE", "default-profile-slug")
 
 
-class _FakeCtx:
-    """Minimal ``ctx`` capturing ``register_platform``'s kwargs."""
-
-    def __init__(self):
-        self.platform_kwargs = None
-
-    def register_platform(self, **kwargs):
-        self.platform_kwargs = kwargs
-
-    def register_hook(self, *args, **kwargs):
-        pass
-
-
 class TestMultiplexProfileScope:
 
     def test_secondary_profile_uses_its_own_slug_and_never_borrows_default(
@@ -257,7 +247,7 @@ class TestMultiplexProfileScope:
         """Bridge spawn, env-enablement and the register() hint all resolve
         the secondary profile's own RAFT_PROFILE; with none of its own the
         profile fails closed (bridge not spawned, not auto-enabled)."""
-        import plugins.platforms.raft.adapter as raft_mod
+        import raft_plugin.adapter as raft_mod
 
         monkeypatch.setattr(raft_mod.shutil, "which", lambda name: "/usr/bin/raft")
         spawned = []
@@ -270,10 +260,9 @@ class TestMultiplexProfileScope:
         _make_adapter()._spawn_bridge(9999)
         assert spawned[-1][:3] == ["/usr/bin/raft", "--profile", "secondary-profile-slug"]
         assert _env_enablement() == {"enabled": True}
-        ctx = _FakeCtx()
-        register(ctx)
-        assert "--profile secondary-profile-slug" in ctx.platform_kwargs["platform_hint"]
-        assert "default-profile-slug" not in ctx.platform_kwargs["platform_hint"]
+        hint = register_mod.platform_kwargs()["platform_hint"]
+        assert "--profile secondary-profile-slug" in hint
+        assert "default-profile-slug" not in hint
 
         spawned.clear()
         multiplex_scope({})
@@ -291,8 +280,7 @@ class TestMultiplexProfileScope:
         set_multiplex_active(True)
         try:
             assert _env_enablement() == {"enabled": True}
-            ctx = _FakeCtx()
-            register(ctx)
-            assert "--profile default-profile-slug" in ctx.platform_kwargs["platform_hint"]
+            hint = register_mod.platform_kwargs()["platform_hint"]
+            assert "--profile default-profile-slug" in hint
         finally:
             set_multiplex_active(False)

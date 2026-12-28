@@ -1,0 +1,15 @@
+[project]
+name = "hermes-raft"
+version = "2.0.0"
+description = "Raft gateway platform for Hermes Agent (Hermes Labs plugin, unsupported)"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Nous Research" }]
+requires-python = ">=3.11"
+dependencies = [
+  # The local wake endpoint. Core ships the same package.
+  "aiohttp>=3.9,<4",
+]
+
+[project.urls]
+Homepage = "https://github.com/NousResearch/hermes-labs-plugins/tree/main/raft"

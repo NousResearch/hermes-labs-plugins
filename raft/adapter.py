@@ -18,12 +18,10 @@ import secrets
 import shutil
 import socket
 import subprocess
-import sys
 import threading
 import time
 import uuid
 import weakref
-from pathlib import Path as _Path
 from typing import Any, Deque, Dict, List, Optional
 
 try:
@@ -32,11 +30,6 @@ try:
 except ImportError:
     AIOHTTP_AVAILABLE = False
     web = None  # type: ignore[assignment]
-
-_checkout_root = _Path(__file__).resolve().parents[3]
-# Append, never prepend: the checkout must not shadow same-named installed packages.
-if str(_checkout_root) not in sys.path:
-    sys.path.append(str(_checkout_root))
 
 from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, SendResult, merge_pending_message_event
@@ -556,33 +549,3 @@ def interactive_setup() -> None:
     print()
     print_success("Raft configuration saved")
     print_info("Restart the gateway for changes to take effect: hermes gateway restart")
-
-
-def register(ctx) -> None:
-    """Plugin entry point — called by the Hermes plugin system."""
-    ctx.register_platform(
-        name="raft",
-        dashboard_description="Join a Raft workspace as an external agent.",
-        docs_url="https://hermes-agent.nousresearch.com/docs/user-guide/messaging/raft",
-        label="Raft",
-        adapter_factory=RaftAdapter,
-        check_fn=check_raft_requirements,
-        is_connected=_is_connected,
-        required_env=["RAFT_PROFILE"],
-        install_hint="Install the Raft CLI from https://raft.build",
-        setup_fn=interactive_setup,
-        env_enablement_fn=_env_enablement,
-        emoji="🔔",
-        # Scope-aware: register() runs inside _profile_runtime_scope for a secondary multiplex
-        # profile, so this resolves that profile's own RAFT_PROFILE (see _resolve_raft_profile).
-        platform_hint=(
-            "You are connected to Raft via an external-agent channel. "
-            "Run `raft --profile {profile} profile show` to confirm which agent profile is active. "
-            "Run `raft --profile {profile} manual get raft-cli-overview` to learn available Raft commands. "
-            "Always pass `--profile {profile}` to every raft CLI call."
-        ).format(profile=_resolve_raft_profile() or "your-agent-profile"))
-    for hook_name, callback in (("on_session_start", _on_session_start), ("pre_llm_call", _on_pre_llm_call),
-                                ("pre_tool_call", _on_pre_tool_call), ("post_tool_call", _on_post_tool_call),
-                                ("post_llm_call", _on_post_llm_call), ("on_session_end", _on_session_end),
-                                ("on_session_finalize", _on_session_finalize)):
-        ctx.register_hook(hook_name, callback)
