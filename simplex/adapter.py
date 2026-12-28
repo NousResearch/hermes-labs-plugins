@@ -234,7 +234,7 @@ class SimplexAdapter(BasePlatformAdapter):
         try:
             import websockets as _wsclient
         except ImportError:
-            logger.error("SimpleX: 'websockets' package not installed. Run: pip install websockets")
+            logger.error("SimpleX: 'websockets' package not installed. Reinstall the plugin: hermes plugins update simplex")
             return False
         if not self.ws_url:
             logger.error("SimpleX: SIMPLEX_WS_URL is required")

@@ -69,6 +69,8 @@ def test_gateway_config_enables_raft_from_env(monkeypatch):
     """The real config loader turns the profile's env into an enabled ``platforms.raft``."""
     from gateway.config import Platform, load_gateway_config
 
+    # Raft counts as available only with its CLI on PATH.
+    monkeypatch.setattr(importlib.import_module("raft_plugin.adapter").shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.setenv("RAFT_PROFILE", "probe")
     pconf = load_gateway_config().platforms.get(Platform("raft"))
     assert pconf is not None and pconf.enabled
