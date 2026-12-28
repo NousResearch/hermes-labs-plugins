@@ -806,24 +806,37 @@ class DingTalkAdapter(BasePlatformAdapter):
 _OPEN_CONNECTION_WAIT_S = 0.5
 
 
+_OPEN_CONNECTION_MAX_WORKER_AGE_S = 60.0
+
+
 def _offload_open_connection(client) -> None:
     """dingtalk-stream's async ``start()`` calls the sync ``open_connection()`` (a ``requests.post`` with no
     timeout) on the event loop, so a stalled proxy or DNS freezes the gateway until the liveness watchdog
     exits 75 (NousResearch/hermes-agent#144992). Run the handshake in a daemon thread and give the loop at most
-    ``_OPEN_CONNECTION_WAIT_S`` of it; a stalled attempt is picked up by the next call instead of starting
-    another. Daemon: a request that never returns must not hold up gateway shutdown."""
+    ``_OPEN_CONNECTION_WAIT_S`` of it; a stalled attempt is picked up by the next call, and abandoned once older
+    than ``_OPEN_CONNECTION_MAX_WORKER_AGE_S`` so one half-open connection cannot wedge the channel forever (#184)."""
     fetch, state = client.open_connection, {}
 
     def open_connection():
         worker = state.get("worker")
         if worker is None:
-            worker = state["worker"] = threading.Thread(
-                target=lambda: state.update(ticket=fetch()), name="dingtalk-open-connection", daemon=True)
+            slot: dict[str, Any] = {}
+            worker = threading.Thread(
+                target=lambda s=slot: s.update(ticket=fetch()),
+                name="dingtalk-open-connection",
+                daemon=True,
+            )
+            state.update(worker=worker, slot=slot, started_at=time.monotonic())
             worker.start()
         worker.join(_OPEN_CONNECTION_WAIT_S)
         if worker.is_alive():
+            started_at = state.get("started_at", 0.0)
+            if started_at and (time.monotonic() - started_at) > _OPEN_CONNECTION_MAX_WORKER_AGE_S:
+                state.pop("worker", None)
+                state.pop("slot", None)
+                state.pop("started_at", None)
             return None
-        ticket = state.get("ticket")
+        ticket = state.get("slot", {}).get("ticket")
         state.clear()
         return ticket
 
