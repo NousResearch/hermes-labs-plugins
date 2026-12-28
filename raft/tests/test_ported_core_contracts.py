@@ -1,8 +1,12 @@
 """Contracts hermes-agent's shared suites pinned for the bundled Raft adapter, ported with it."""
 
+import contextlib
 import json
+import os
+import signal
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -48,3 +52,34 @@ def test_stop_releases_the_bridge_it_stopped(monkeypatch):
     finally:
         if bridge.poll() is None:
             bridge.kill()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_a_stopped_bridge_whose_child_survived_stays_covered(monkeypatch, tmp_path):
+    """A helper that ignores TERM keeps the bridge's group alive: the group is not released, and the check probes
+    once (timeout=0) because ``disconnect()`` runs it on the event loop."""
+    from hermes_cli import process_identity
+    from raft_plugin import adapter as raft
+
+    released, timeouts = [], []
+    monkeypatch.setattr(process_identity, "release_process_groups", lambda pgids: released.append(list(pgids)))
+    real_release = raft.release_process_group_once_empty
+    monkeypatch.setattr(raft, "release_process_group_once_empty",
+                        lambda pgid, **kw: timeouts.append(kw.get("timeout")) or real_release(pgid, **kw))
+    receipt = tmp_path / "helper.pid"
+    bridge = subprocess.Popen(
+        ["sh", "-c", f"(trap '' TERM; echo up > {receipt}; exec sleep 60) & exec sleep 60"],
+        stdin=subprocess.DEVNULL, start_new_session=True)
+    adapter = raft.RaftAdapter.__new__(raft.RaftAdapter)
+    adapter._bridge_process = bridge
+    try:
+        deadline = time.monotonic() + 15
+        while not receipt.exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        adapter._stop_bridge()
+        assert timeouts == [0] and bridge.poll() is not None and released == []
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(bridge.pid, signal.SIGKILL)
+        bridge.wait(timeout=10)
