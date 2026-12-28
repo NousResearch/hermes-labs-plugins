@@ -16,7 +16,6 @@ import base64
 import hashlib
 import hmac
 import logging
-import re
 import urllib.parse
 from typing import Any, Dict, Optional
 
@@ -281,22 +280,6 @@ class SmsAdapter(BasePlatformAdapter):
 
 # -- Out-of-process sends (cron, ``hermes send``)
 
-# Standalone-send markdown stripping: looser than helpers.strip_markdown (no
-# word-boundary guards on underscores, ``[a-z]*`` fence tags) — kept for parity.
-_SMS_MARKDOWN_SUBS = (
-    (re.compile(r"\*\*(.+?)\*\*", re.DOTALL), r"\1"), (re.compile(r"\*(.+?)\*", re.DOTALL), r"\1"),
-    (re.compile(r"__(.+?)__", re.DOTALL), r"\1"), (re.compile(r"_(.+?)_", re.DOTALL), r"\1"),
-    (re.compile(r"```[a-z]*\n?"), ""), (re.compile(r"`(.+?)`"), r"\1"),
-    (re.compile(r"^#{1,6}\s+", re.MULTILINE), ""), (re.compile(r"\[([^\]]+)\]\([^\)]+\)"), r"\1"),
-    (re.compile(r"\n{3,}"), "\n\n"))
-
-
-def _strip_markdown_for_sms(message: str) -> str:
-    """Strip markdown — SMS renders it as literal characters."""
-    for pattern, repl in _SMS_MARKDOWN_SUBS:
-        message = pattern.sub(repl, message)
-    return message.strip()
-
 
 async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_files=None, force_document=False):
     """Out-of-process SMS delivery via the Twilio REST API (standalone_sender_fn contract)."""
@@ -313,7 +296,7 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
         _sess_kw, _req_kw = proxy_kwargs_for_aiohttp(proxy)
         url, headers = _messages_endpoint(account_sid, auth_token)
         async with _new_session(**_sess_kw) as session:
-            form_data = _twilio_form(from_number, chat_id, _strip_markdown_for_sms(message))
+            form_data = _twilio_form(from_number, chat_id, strip_markdown(message))
             async with session.post(url, data=form_data, headers=headers, **_req_kw) as resp:
                 body = await resp.json()
                 if resp.status >= 400:
