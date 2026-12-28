@@ -306,12 +306,15 @@ class IRCAdapter(BasePlatformAdapter):
             self._registration_event.set()
             if params:
                 self._current_nick = params[0]  # server may confirm our nick
-        elif not self._registered and (command in _LOGIN_REFUSED or command == "ERROR"):
-            # ERROR also covers passing trouble (reconnecting too fast), so it alone stays retryable.
+        elif not self._registered and (command in _LOGIN_REFUSED or command in ("432", "ERROR")):
+            # ERROR also covers passing trouble (reconnecting too fast), and services may hold a nickname for a
+            # while (432), so these two stay retryable.
             code, message = _LOGIN_REFUSED.get(command, ("registration_closed", "IRC server refused the login"))
+            if command == "432":  # the server now waits for another NICK, so no welcome follows
+                code, message = "nick_rejected", f"IRC server refused the nickname {self._current_nick} (check IRC_NICKNAME)"
             reason = params if command == "ERROR" else params[1:]  # a numeric's first parameter is our nick
             detail = f"{message}: {reason[-1]}" if reason else message
-            self._registration_error = self._registration_error or (code, detail, command == "ERROR")
+            self._registration_error = self._registration_error or (code, detail, command not in _LOGIN_REFUSED)
             self._registration_event.set()
         elif command == "433":  # ERR_NICKNAMEINUSE — retry: hermes_, hermes_1, hermes_2...
             if suffix_match := re.search(r"_(\d+)$", self._current_nick):

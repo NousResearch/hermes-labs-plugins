@@ -98,6 +98,37 @@ class TestIRCLoginOutcome:
         adapter = await self._connect(monkeypatch, *replies)
         assert (adapter.fatal_error_code, adapter.fatal_error_retryable) == ("registration_closed", True)
 
+    @pytest.mark.asyncio
+    async def test_refused_nickname_is_named_at_once(self, monkeypatch):
+        """A server answers a nickname it does not allow with 432 and then waits for another NICK, so
+        nothing else arrives and the connection stays open."""
+        from gateway.config import PlatformConfig
+
+        monkeypatch.setattr(
+            "gateway.status.acquire_scoped_lock", lambda scope, identity, metadata=None: (True, None))
+
+        async def serve(reader, writer):
+            while line := (await reader.readline()).decode().strip():
+                if line.startswith("NICK "):
+                    writer.write(f":srv 432 * {line[5:]} :Erroneous Nickname\r\n".encode())
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        adapter = IRCAdapter(PlatformConfig(enabled=True, extra={
+            "server": "127.0.0.1", "port": server.sockets[0].getsockname()[1], "use_tls": False,
+            "nickname": "3hermes", "channel": "#x"}))
+        connecting = asyncio.create_task(adapter.connect())
+        await asyncio.wait({connecting}, timeout=5)
+        try:
+            assert connecting.done(), "still waiting for a welcome that cannot come"
+            assert connecting.result() is False
+            assert (adapter.fatal_error_code, adapter.fatal_error_retryable) == ("nick_rejected", True)
+            assert "3hermes (check IRC_NICKNAME): Erroneous Nickname" in adapter.fatal_error_message
+        finally:
+            connecting.cancel()
+            await adapter.disconnect()
+            server.close()
+
 
 class TestIRCAdapterSend:
 

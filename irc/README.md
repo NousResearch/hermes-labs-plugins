@@ -95,7 +95,7 @@ hermes gateway start
 
 Check status with `hermes gateway status` — IRC connection state is reported there, including for env-only setups.
 
-If the server refuses the login (wrong server password, host not accepted, or a ban), the status shows that reason and Hermes stops retrying: fix the cause, then restart the gateway. A connection that is only dropped or throttled is retried automatically.
+If the server refuses the login (wrong server password, host not accepted, or a ban), the status shows that reason and Hermes stops retrying: fix the cause, then restart the gateway. A refused nickname is shown there too. It is retried, because some servers hold a nickname only for a while, and so is a connection that is only dropped or throttled.
 
 ## Notes
 
