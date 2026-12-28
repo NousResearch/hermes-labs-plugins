@@ -7,6 +7,7 @@ gateway's message sink are substituted.
 import contextlib
 import os
 import posixpath
+from pathlib import Path
 
 import pytest
 
@@ -109,6 +110,7 @@ def homes(tmp_path, monkeypatch):
     secondary.mkdir(parents=True)
     monkeypatch.setenv("HERMES_HOME", str(launch))
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what "~" expands to on Windows
     monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
     yield launch, secondary
     set_multiplex_active(False)
@@ -138,11 +140,11 @@ async def test_config_yaml_files_folder_reaches_adapter_expanded(homes, tmp_path
     launch, _ = homes
     (launch / "config.yaml").write_text(_simplex_yaml("~/x"), encoding="utf-8")
     adapter = _build_from_loader()
-    assert adapter.files_folder == str(tmp_path / "x")
+    assert Path(adapter.files_folder) == tmp_path / "x"
 
     _sent, events = _wire(adapter, tmp_path, monkeypatch)
     await _deliver(adapter, _chat_item(file_id=5, file_name="pic.jpg", file_path="pic.jpg"))
-    assert events[0].media_urls == [str(tmp_path / "x" / "pic.jpg")]
+    assert [Path(url) for url in events[0].media_urls] == [tmp_path / "x" / "pic.jpg"]
 
 
 @contextlib.contextmanager
@@ -164,7 +166,7 @@ def test_multiplexed_secondary_uses_its_own_files_folder(homes, tmp_path):
 
     (secondary / "config.yaml").write_text(_simplex_yaml("~/b2-files"), encoding="utf-8")
     with _secondary_scope(secondary):
-        assert _build_from_loader().files_folder == str(tmp_path / "b2-files")
+        assert Path(_build_from_loader().files_folder) == tmp_path / "b2-files"
 
     (secondary / "config.yaml").write_text(_simplex_yaml(), encoding="utf-8")
     with _secondary_scope(secondary):
