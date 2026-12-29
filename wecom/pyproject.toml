@@ -15,7 +15,7 @@ dependencies = [
   # ``wecom`` extra.
   "defusedxml>=0.7.1,<0.8",
   # AES-CBC for callback message crypto and inbound media decryption. Core's patched floor.
-  "cryptography>=50.0.0,<51",
+  "cryptography>=50.0.0,<52",
 ]
 
 [project.urls]
