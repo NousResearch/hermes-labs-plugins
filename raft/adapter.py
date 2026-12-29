@@ -374,13 +374,17 @@ class RaftAdapter(BasePlatformAdapter):
         if self._bridge_monitor is not None:
             self._bridge_monitor.cancel()
             self._bridge_monitor = None
-        self._stop_bridge()
-        if self._runner:
-            await self._runner.cleanup()
-            self._runner = None
-        with _ACTIVE_ADAPTERS_LOCK:
-            _ACTIVE_ADAPTERS.discard(self)
-        self._mark_disconnected()
+        try:
+            # In a thread: a slow bridge must not stop the other platforms. Shielded: a caller that gives up on us
+            # must not leave the bridge half stopped.
+            await asyncio.shield(asyncio.to_thread(self._stop_bridge))
+        finally:
+            if self._runner:
+                await self._runner.cleanup()
+                self._runner = None
+            with _ACTIVE_ADAPTERS_LOCK:
+                _ACTIVE_ADAPTERS.discard(self)
+            self._mark_disconnected()
         logger.info("[raft] Disconnected")
 
     def _spawn_bridge(self, port: int) -> None:
@@ -420,8 +424,7 @@ class RaftAdapter(BasePlatformAdapter):
             logger.exception("[raft] Error stopping bridge")
         if proc.poll() is not None:
             # Stopped by us; a bridge we failed to stop stays covered by the owner-death supervisor.
-            # timeout=0: disconnect() runs this on the event loop, which must not sleep on a child
-            # the TERM to the leader alone left in its group.
+            # timeout=0: do not wait for a child the TERM to the leader alone left in its group.
             release_process_group_once_empty(proc.pid, proc=proc, timeout=0)
 
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None,

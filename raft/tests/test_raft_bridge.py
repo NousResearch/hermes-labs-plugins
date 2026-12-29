@@ -79,3 +79,22 @@ async def test_a_bridge_that_exits_is_reported_instead_of_staying_connected(raft
     await until(lambda: reported)
     assert reported == [("raft_bridge_exited", True)]
     await adapter.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_a_slow_bridge_does_not_hold_up_the_gateway_when_it_stops(raft_cli):
+    seen = raft_cli("signal.signal(signal.SIGTERM, lambda *_: (time.sleep(1), os._exit(0)))\n"
+                    "open(sys.argv[0] + '.ready', 'w')\ntime.sleep(60)")
+    adapter = RaftAdapter(PlatformConfig(enabled=True))
+    assert await adapter.connect()
+    await until((seen.parent / "bin" / "raft.ready").exists)
+    bridge = adapter._bridge_process
+
+    stopping = asyncio.create_task(adapter.disconnect())
+    ticks = 0
+    while not stopping.done():
+        await asyncio.sleep(0.02)
+        ticks += 1
+    await stopping
+    assert ticks > 10  # the loop kept running
+    assert bridge.poll() == 0
