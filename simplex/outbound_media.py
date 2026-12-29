@@ -8,6 +8,7 @@ from typing import Optional
 
 from gateway.platforms.base import BasePlatformAdapter, media_tags, remove_media_tags
 from hermes_constants import hermes_home_key
+from terminal_backends.terminal_scope import terminal_env
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,8 @@ def deliverable_media(adapter: BasePlatformAdapter, chat_id: str, content: str) 
     homes = set()
     for source in [*sources, None]:
         with _policy_scope(adapter, source):
+            # Raises when this profile's config is unreadable. The path check only finds out for a POSIX path.
+            terminal_env("TERMINAL_ENV", "")
             homes.add(hermes_home_key())
             validate = functools.cache(adapter.validate_media_delivery_path)
             found = dict(media_tags(content))

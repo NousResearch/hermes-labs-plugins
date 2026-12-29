@@ -300,6 +300,8 @@ async def test_send_keeps_the_text_when_a_profile_policy_cannot_be_read(tmp_path
     report = tmp_path / "report.pdf"
     report.write_text("x")
     adapter = _recording_adapter(_group_runner(root, ["healthy", "broken"]))
+    # As on Windows, where a host path is never tried as a container path (which reads the profile's config).
+    monkeypatch.setattr("gateway.platforms.base._translate_docker_container_media_path", lambda *a, **k: None)
     text = f"done, see MEDIA:{report}"
     await adapter.send("group:7", text)
     assert _sent(adapter)[0] == [("file", "report.pdf")]
@@ -356,7 +358,9 @@ async def test_send_holds_files_back_when_a_routed_profile_is_not_served(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("caller, in_routed, sent", [
-    ("routed", True, "routed"), ("other", True, None), ("other", False, None)],
+    pytest.param("routed", True, "routed", marks=pytest.mark.skipif(
+        sys.platform == "win32", reason="Hermes does not map container paths on a Windows host")),
+    ("other", True, None), ("other", False, None)],
     ids=["same-profile", "both-have-it", "only-the-caller-has-it"])
 async def test_send_never_reads_a_container_path_with_another_profiles_mounts(
         tmp_path, monkeypatch, caller, in_routed, sent):
