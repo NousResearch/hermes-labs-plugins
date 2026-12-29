@@ -11,6 +11,8 @@ import logging
 import time
 from typing import Any, Optional
 
+import os
+
 from .helpers import ASTRA_EFFORTS, base_url_host_matches, clamp_effort, get_json, is_astra_model
 
 logger = logging.getLogger(__name__)
@@ -24,9 +26,46 @@ METADATA_HOSTNAMES = ("models.inference.ai.azure.com",)
 MODELS_DEV_ID = "github-copilot"
 
 COPILOT_BASE_URL = "https://api.githubcopilot.com"
-COPILOT_MODELS_URL = f"{COPILOT_BASE_URL}/models"
 # Hosts (and subdomains) whose ``/models`` probe is answered from the Copilot catalog.
 _CATALOG_HOSTS = HOSTNAMES + METADATA_HOSTNAMES
+
+
+def _configured_copilot_base_url() -> str:
+    """COPILOT_API_BASE_URL overrides the API base (README). Read via secret scope so the
+    profile's .env is honored, not only the process environment."""
+    try:
+        from agent.secret_scope import get_secret
+        val = (get_secret("COPILOT_API_BASE_URL") or "").strip().rstrip("/")
+    except Exception:
+        val = (os.environ.get("COPILOT_API_BASE_URL") or "").strip().rstrip("/")
+    return val
+
+
+def _ghe_copilot_api_base_url() -> str:
+    """Derive the GHEC Copilot API base from COPILOT_GH_HOST when no explicit base URL is set."""
+    try:
+        from agent.secret_scope import get_secret
+        host = (get_secret("COPILOT_GH_HOST") or "").strip().rstrip("/")
+    except Exception:
+        host = (os.environ.get("COPILOT_GH_HOST") or "").strip().rstrip("/")
+    if host.startswith(("https://", "http://")):
+        host = host.split("://", 1)[1]
+    host = host.strip("/")
+    if host and host.lower() != "github.com" and "." in host:
+        return f"https://copilot-api.{host}"
+    return ""
+
+
+def _copilot_base_url() -> str:
+    return _configured_copilot_base_url() or _ghe_copilot_api_base_url() or COPILOT_BASE_URL
+
+
+def _copilot_models_url(base_url: str = "") -> str:
+    return f"{(base_url or _copilot_base_url()).rstrip('/')}/models"
+
+
+# Default (public) models URL, kept for compatibility; runtime code uses _copilot_models_url().
+COPILOT_MODELS_URL = f"{COPILOT_BASE_URL}/models"
 REASONING_EFFORTS_GPT5 = ["minimal", "low", "medium", "high"]
 REASONING_EFFORTS_O_SERIES = ["low", "medium", "high"]
 REASONING_EFFORTS_GEMINI = ["low", "medium", "high"]
@@ -190,23 +229,34 @@ def fetch_github_model_catalog(
         attempts.append({**copilot_default_headers(api_key=api_key), "Authorization": f"Bearer {api_key}"})
     attempts.append(copilot_default_headers())
 
-    for headers in attempts:
-        try:
-            items = _payload_items(get_json(COPILOT_MODELS_URL, timeout=timeout, headers=headers))
-        except Exception:
-            continue
-        models = _copilot_text_models(items)
-        if not models and items:
-            # GitHub has been observed returning ``model_picker_enabled: false`` for EVERY model on
-            # some accounts, which would strand the picker on the stale curated fallback. The flag
-            # is a display hint, not an availability contract — retry without it (chat/endpoint
-            # checks still apply).
-            models = _copilot_text_models(items, ignore_picker_flag=True)
-        if models:
-            _github_model_catalog_cache = copy.deepcopy(models)
-            _github_model_catalog_cache_key = api_key
-            _github_model_catalog_cache_time = time.monotonic()
-            return models
+    # Prefer the configured/derived Copilot API base (COPILOT_API_BASE_URL / GHEC host), then the
+    # public endpoint as fallback. This matters for GHEC where the public host rejects the token.
+    preferred = _copilot_base_url()
+    bases: list[str] = []
+    for b in (preferred, COPILOT_BASE_URL):
+        b = (b or "").rstrip("/")
+        if b and b not in bases:
+            bases.append(b)
+
+    for base_url in bases:
+        models_url = _copilot_models_url(base_url)
+        for headers in attempts:
+            try:
+                items = _payload_items(get_json(models_url, timeout=timeout, headers=headers))
+            except Exception:
+                continue
+            models = _copilot_text_models(items)
+            if not models and items:
+                # GitHub has been observed returning ``model_picker_enabled: false`` for EVERY model on
+                # some accounts, which would strand the picker on the stale curated fallback. The flag
+                # is a display hint, not an availability contract — retry without it (chat/endpoint
+                # checks still apply).
+                models = _copilot_text_models(items, ignore_picker_flag=True)
+            if models:
+                _github_model_catalog_cache = copy.deepcopy(models)
+                _github_model_catalog_cache_key = api_key
+                _github_model_catalog_cache_time = time.monotonic()
+                return models
     return None
 
 
@@ -235,7 +285,12 @@ def copilot_picker_catalog(force_refresh: bool = False) -> Optional[list[str]]:
 def _is_github_models_base_url(base_url: Optional[str]) -> bool:
     # Host match (never a URL prefix): the plan hosts api.<plan>.githubcopilot.com share the account's
     # catalog, and ``https://api.githubcopilot.com.example`` is not GitHub.
-    return any(base_url_host_matches(str(base_url or "").strip(), host) for host in _CATALOG_HOSTS)
+    b = str(base_url or "").strip()
+    if any(base_url_host_matches(b, host) for host in _CATALOG_HOSTS):
+        return True
+    # GHEC Copilot is served from copilot-api.<enterprise>.ghe.com (#41).
+    host = b.lower().split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].rstrip(".")
+    return host.startswith("copilot-api.") and host.endswith(".ghe.com")
 
 
 # ─── context windows ───
@@ -416,4 +471,5 @@ class CopilotCatalogMixin:
     ) -> tuple[list[str] | None, str, str] | None:
         if not _is_github_models_base_url(base_url):
             return None
-        return _fetch_github_models(api_key=api_key, timeout=timeout), COPILOT_MODELS_URL, COPILOT_BASE_URL
+        resolved = (str(base_url or "").strip().rstrip("/") or _copilot_base_url())
+        return _fetch_github_models(api_key=api_key, timeout=timeout), _copilot_models_url(resolved), resolved
