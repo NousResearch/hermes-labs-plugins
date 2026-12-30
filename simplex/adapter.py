@@ -69,6 +69,8 @@ _FILE_WAIT_SECONDS = 45.0  # stalled XFTP transfer: deliver the caption without 
 _FILE_CHECK_SECONDS = 10.0
 _INCOMPLETE_FILE_STATUSES = frozenset({"rcvInvitation", "rcvAccepted", "rcvProgress"})
 _TERMINAL_FAILED_FILE_STATUSES = frozenset({"rcvCancelled", "rcvAborted"})
+# sndWarning is a temporary failure that the daemon keeps retrying.
+_SEND_FAILURE_LEVELS = {"sndError": logging.WARNING, "sndErrorAuth": logging.WARNING, "sndWarning": logging.INFO}
 
 
 def _parse_comma_list(value: str) -> list[str]:
@@ -628,10 +630,26 @@ class SimplexAdapter(BasePlatformAdapter):
         logger.info("SimpleX: file %s received, delivering", file_id)
         await self._safe_handle_chat_item(item, "SimpleX: error processing deferred file message")
 
+    async def _on_chat_items_statuses_updated(self, resp: dict) -> None:
+        """Log a message that the daemon accepted and later could not deliver. Only logged: a repeat could arrive twice.
+        Group messages carry no such status for the whole group, so this covers direct chats."""
+        for entry in resp.get("chatItems") or []:
+            meta = _as_dict(_as_dict(_as_dict(entry).get("chatItem")).get("meta"))
+            status = _as_dict(meta.get("itemStatus"))
+            kind = status.get("type")
+            if (level := _SEND_FAILURE_LEVELS.get(kind)) is None:
+                continue
+            contact = _as_dict(_as_dict(_as_dict(entry).get("chatInfo")).get("contact"))
+            # Only the kind of error: its details can hold server addresses.
+            reason = _as_dict(status.get("agentError")).get("type") or ("auth" if kind == "sndErrorAuth" else "unknown")
+            logger.log(level, "SimpleX: message %s to %s was accepted but not delivered: %s (%s)",
+                       meta.get("itemId"), _redact_id(str(contact.get("contactId") or "")), kind, reason)
+
     _EVENT_HANDLERS = {
         "receivedContactRequest": _on_contact_request, "contactRequest": _on_contact_request,
         "rcvFileDescrReady": _on_rcv_file_descr_ready,
         "newChatItems": _on_new_chat_items, "newChatItem": _on_new_chat_item, "rcvFileComplete": _on_rcv_file_complete,
+        "chatItemsStatusesUpdated": _on_chat_items_statuses_updated,
     }
 
     async def _safe_handle_chat_item(self, item: dict, err_msg: str) -> None:
