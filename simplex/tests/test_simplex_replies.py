@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from fake_daemon import FakeDaemon, composed_text
+from fake_daemon import FakeDaemon, composed_text, wait_for
 from gateway.config import PlatformConfig
 from simplex_plugin.adapter import SimplexAdapter
 
@@ -63,3 +63,30 @@ async def test_a_sent_message_carries_the_daemons_item_id():
     async with FakeDaemon() as daemon, connected(daemon) as adapter:
         assert (await adapter.send("4", "one")).message_id == "101"
         assert (await adapter.send("4", "two")).message_id == "102"
+
+
+def message(text, contact_id=4, **item):
+    return {"type": "newChatItems", "chatItems": [{
+        "chatInfo": {"type": "direct", "contact": {"contactId": contact_id, "localDisplayName": "someone"}},
+        "chatItem": {"chatDir": {"type": "directRcv"}, "meta": {"itemTs": "2026-01-01T00:00:00Z"},
+                     "content": {"type": "rcvMsgContent", "msgContent": {"type": "text", "text": text}}, **item}}]}
+
+
+@pytest.mark.asyncio
+async def test_answering_a_file_sent_during_a_turn_does_not_stall_reading(tmp_path):
+    """A photo reaches the gateway on the socket reader, which then sends the "still busy" notice itself. Only that
+    reader can receive the daemon's reply to the notice."""
+    photo = tmp_path / "photo.jpg"
+    photo.write_bytes(b"\xff\xd8\xff\xd9")
+    seen = []
+
+    async with FakeDaemon() as daemon, connected(daemon) as adapter:
+        async def busy(event):
+            seen.append(event)
+            assert (await adapter.send("4", "still busy")).success
+        adapter.handle_message = busy
+        for file_id in (1, 2):
+            await daemon.emit(message("look", file={"fileId": file_id, "fileName": "photo.jpg",
+                                                    "fileSource": {"filePath": str(photo)}}))
+        await wait_for(lambda: len(seen) == 2, timeout=5)
+        assert texts(daemon) == ["still busy", "still busy"]
