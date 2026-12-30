@@ -25,6 +25,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 # ``python -m pytest`` from the plugin dir puts it on sys.path, where plugin modules would shadow
 # top-level names (``register``, ``adapter``) when core is imported below.
 sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != _ROOT]
+sys.path.append(str(Path(__file__).resolve().parent))  # for ``fake_daemon``
 
 
 def _load_plugin_package():
