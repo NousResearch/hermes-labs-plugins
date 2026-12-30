@@ -129,6 +129,21 @@ SIMPLEX_GROUP_ALLOWED=*              # any group the bot is in
 Address groups by prefixing the chat ID with `group:`, e.g.
 `simplex:group:12` as a cron `deliver=` target or in a `hermes send` call.
 
+## Approving commands by reaction
+
+In a direct chat, a command that needs your approval arrives as one message with reactions already on it. Tap one to answer:
+
+| Reaction | Answer |
+|---|---|
+| ✅ | Allow once |
+| 🚀 | Allow for this session |
+| 👎 | Deny |
+
+Only the choices offered for that command appear. A tap answers the command in that message and no other, and the
+reactions come off once it is answered or times out. Allowing a command permanently has no reaction: reply
+`/approve always`. Typed `/approve` and `/deny` keep working. They are the way to answer in a group, and for a command
+too long for one message.
+
 ## Sending with `hermes send`
 
 SimpleX works as a standalone send target — the daemon must be running,

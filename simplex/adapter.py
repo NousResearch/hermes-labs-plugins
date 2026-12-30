@@ -26,7 +26,7 @@ import time
 from collections import OrderedDict
 from datetime import datetime, timezone, UTC
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional
 from weakref import WeakValueDictionary
 
 from urllib.parse import unquote
@@ -54,6 +54,9 @@ WS_READY_TIMEOUT = 10.0  # connect() waits this long for the listener's socket
 _SEND_REPLY_SECONDS = 10.0  # how long a text waits for the daemon to accept or refuse it
 HEALTH_CHECK_INTERVAL = 30.0
 HEALTH_CHECK_STALE_THRESHOLD = 300.0
+# Taps on an approval prompt, in the order they are offered: a daemon holds at most three reactions per sender on a
+# message and accepts only a fixed set of emoji. "Always" has none: a permanent grant takes a typed command.
+_APPROVAL_TAPS = {"once": "✅", "session": "🚀", "deny": "👎"}
 _CORR_PREFIX = "hermes-"  # marks requests we sent so our own echoes can be ignored
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
 _AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".aac", ".opus"}
@@ -168,6 +171,11 @@ def _send_cmd(chat_id: str, items: list) -> str:
     return f"/_send {target} json {json.dumps(items)}"
 
 
+def _reaction_cmd(contact_id: str, item_id: str, emoji: str, on: bool) -> str:
+    body = json.dumps({"type": "emoji", "emoji": emoji})
+    return f"/_reaction @{contact_id} {item_id} {'on' if on else 'off'} {body}"
+
+
 def _send_result(resp: dict) -> SendResult:
     """The daemon's reply to ``/_send``: accepted with the new item's ID, or refused with a reason."""
     if resp.get("type") == "chatCmdError":
@@ -236,10 +244,18 @@ def _file_needs_deferral(file_info: dict, file_path: Optional[str], *, from_comp
         return True
 
 
+class _ApprovalPrompt(NamedTuple):
+    contact_id: str
+    session_key: str
+    request_id: str
+    choices: tuple[str, ...]
+
+
 class SimplexAdapter(BasePlatformAdapter):
     """SimpleX Chat adapter using the simplex-chat daemon WebSocket API."""
 
     MAX_MESSAGE_LENGTH = MAX_MESSAGE_LENGTH
+    _EA_CARD_CAP = MAX_MESSAGE_LENGTH - 2000  # an approval prompt is one message: leave room for how to answer it
     splits_long_messages = True  # send() splits, so cron hands over the full output instead of cutting it
     SUPPORTS_MESSAGE_EDITING = False  # no edit_message: a streamed reply would leave a cut-off copy beside the final one
     serial_receive_loop = True  # the WebSocket loop awaits each event before reading the next
@@ -291,6 +307,7 @@ class SimplexAdapter(BasePlatformAdapter):
         self._file_recovery_task: Optional[asyncio.Task] = None  # re-check of waiting files after a reconnect
         self._pending_responses: dict[str, asyncio.Future] = {}  # awaited command replies
         self._corr_counter = 0
+        self._approval_prompts: dict[str, _ApprovalPrompt] = {}  # item ID of the prompt -> what a tap on it answers
         self._text_order: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()  # chat_id -> send() order
         # SimpleX has no client-side split, so the split delay equals the plain one.
         self._text_batch_delay_seconds = env_float("HERMES_SIMPLEX_TEXT_BATCH_DELAY", 0.8)
@@ -360,6 +377,7 @@ class SimplexAdapter(BasePlatformAdapter):
         self._pending_file_transfers.clear()
         self._requested_files.clear()
         self._timed_out_file_ids.clear()
+        self._approval_prompts.clear()
         self._release_platform_lock()
         self._mark_disconnected()
         logger.info("SimpleX: disconnected")
@@ -628,10 +646,35 @@ class SimplexAdapter(BasePlatformAdapter):
         logger.info("SimpleX: file %s received, delivering", file_id)
         await self._safe_handle_chat_item(item, "SimpleX: error processing deferred file message")
 
+    async def _on_chat_item_reaction(self, resp: dict) -> None:
+        """A tap on an approval prompt answers the one request that prompt was sent for."""
+        reaction = _as_dict(resp.get("reaction"))
+        chat_info, tap = _as_dict(reaction.get("chatInfo")), _as_dict(reaction.get("chatReaction"))
+        if resp.get("added") is not True or _as_dict(tap.get("chatDir")).get("type") != "directRcv":
+            return  # taken off again, in a group, or the bot's own
+        prompt = self._approval_prompts.get(str(_as_dict(_as_dict(tap.get("chatItem")).get("meta")).get("itemId")))
+        contact_id = str(_as_dict(chat_info.get("contact")).get("contactId", ""))
+        if prompt is None or chat_info.get("type") != "direct" or contact_id != prompt.contact_id:
+            return
+        # Some clients add a variation selector to the emoji.
+        emoji = str(_as_dict(tap.get("reaction")).get("emoji", "")).rstrip("\ufe0e\ufe0f")
+        choice = next((c for c in prompt.choices if _APPROVAL_TAPS[c] == emoji), None)
+        if choice is None:
+            return
+        if self._is_sender_authorized(contact_id, "dm", contact_id) is not True:
+            logger.warning("SimpleX: ignoring an approval tap from unauthorized contact %s", _redact_id(contact_id))
+            return
+        from approval.gate import resolve_gateway_approval_card
+        # Core checks who may answer, and that the whole command was shown, under the lock that settles the request.
+        count = resolve_gateway_approval_card(
+            prompt.session_key, choice, prompt.request_id, actor_id=contact_id, extra=self.config.extra)
+        logger.info("SimpleX: approval tap (%s) %s", choice, "accepted" if count else "answered nothing")
+
     _EVENT_HANDLERS = {
         "receivedContactRequest": _on_contact_request, "contactRequest": _on_contact_request,
         "rcvFileDescrReady": _on_rcv_file_descr_ready,
         "newChatItems": _on_new_chat_items, "newChatItem": _on_new_chat_item, "rcvFileComplete": _on_rcv_file_complete,
+        "chatItemReaction": _on_chat_item_reaction,
     }
 
     async def _safe_handle_chat_item(self, item: dict, err_msg: str) -> None:
@@ -894,6 +937,60 @@ class SimplexAdapter(BasePlatformAdapter):
         # after some text arrived as partial: the caller then does not send that text again.
         parts += media_paths
         return await send_chunks(parts, deliver) if parts else SendResult(success=True)
+
+    async def send_exec_approval(self, chat_id: str, command: str, session_key: str, description: Optional[str] = None,
+                                 smart_denied: bool = False, request_id: Optional[str] = None, audience: str = "",
+                                 **kwargs) -> SendResult:
+        """Taps are for a direct chat and a command shown whole in one message. Anything else fails here, before core
+        sends any of it: the gateway then sends its text prompt, which send() splits instead of shortening."""
+        from gateway.platforms.base_exec_approval import render_exec_approval
+        if not chat_id.isdigit() or not request_id:
+            return SendResult(success=False, error="Approval by reaction needs a direct chat")
+        if render_exec_approval(self, command, description or "", smart_denied, True, audience)[1]:
+            return SendResult(success=False, error="The command does not fit in one message")
+        return await super().send_exec_approval(
+            chat_id, command, session_key, description=description, smart_denied=smart_denied, request_id=request_id,
+            audience=audience, **kwargs)
+
+    async def _send_exec_approval_prompt(self, prompt) -> SendResult:
+        """The prompt, with the reactions that answer it already on it."""
+        from agent.async_utils import safe_schedule_threadsafe
+        from agent.i18n import t
+        from gateway.platforms.base_exec_approval import ea_t
+        chat_id, choices = prompt.chat_id, [c for c in _APPROVAL_TAPS if c in prompt.choices]
+        labels = {choice: label for label, choice, _style in prompt.actions}
+        *typed, deny = [(t if c == "deny" else ea_t)(f"gateway.exec_approval.text_choice_{c}", prefix=self.typed_command_prefix)
+                        for c in ("once", "session", "always", "deny") if c in labels]
+        text = (f"{prompt.text}\n\n" + " · ".join(f"{_APPROVAL_TAPS[c]} {labels[c]}" for c in choices) + "\n\n"
+                + t("gateway.exec_approval.text_choice_joiner").join(typed)
+                + t("gateway.exec_approval.text_choice_last", choice=deny).rstrip())
+        # Not through send(): it takes MEDIA: tags out of a text, and the command must be shown as it is.
+        try:
+            async with self._text_order.setdefault(chat_id, asyncio.Lock()):
+                reply = await self._start_command(_send_cmd(chat_id, [{"msgContent": {"type": "text", "text": text}}]))
+            resp = await self._reply(reply, _SEND_REPLY_SECONDS)
+        except ConnectionError as e:
+            return SendResult(success=False, error=str(e))
+        if resp is None:
+            return SendResult(success=True)  # it may have arrived: a typed answer works, and a second prompt would confuse
+        result = _send_result(resp)
+        if not result.success or not (item_id := result.message_id):
+            return result
+        self._approval_prompts[item_id] = _ApprovalPrompt(chat_id, prompt.session_key, prompt.request_id, tuple(choices))
+        for choice in choices:
+            await self._send_fire_and_forget(_reaction_cmd(chat_id, item_id, _APPROVAL_TAPS[choice], True))
+        from approval.gate import observe_gateway_settle
+        loop = asyncio.get_running_loop()
+        # However the request ends (a tap, a typed answer, the timeout), its prompt stops offering taps.
+        if not observe_gateway_settle(prompt.session_key, prompt.request_id, lambda _reason: safe_schedule_threadsafe(
+                self._retire_approval_prompt(item_id), loop)):
+            await self._retire_approval_prompt(item_id)
+        return result
+
+    async def _retire_approval_prompt(self, item_id: str) -> None:
+        if (prompt := self._approval_prompts.pop(item_id, None)) is not None:
+            for choice in prompt.choices:
+                await self._send_fire_and_forget(_reaction_cmd(prompt.contact_id, item_id, _APPROVAL_TAPS[choice], False))
 
     async def list_channels(self) -> Optional[list[dict[str, Any]]]:
         """Enumerate contacts and allowed groups for the channel directory.
