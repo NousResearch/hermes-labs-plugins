@@ -168,6 +168,16 @@ def _send_cmd(chat_id: str, items: list) -> str:
     return f"/_send {target} json {json.dumps(items)}"
 
 
+_QUOTE_REFUSALS = frozenset({"invalidQuote", "chatItemNotFound"})  # the message is gone or cannot be quoted
+
+
+def _text_cmd(chat_id: str, text: str, quote: Optional[int] = None) -> str:
+    item: dict[str, Any] = {"msgContent": {"type": "text", "text": text}}
+    if quote is not None:
+        item["quotedItemId"] = quote
+    return _send_cmd(chat_id, [item])
+
+
 def _send_result(resp: dict) -> SendResult:
     """The daemon's reply to ``/_send``: accepted with the new item's ID, or refused with a reason."""
     if resp.get("type") == "chatCmdError":
@@ -766,6 +776,10 @@ class SimplexAdapter(BasePlatformAdapter):
             source=source, text=text or "", message_type=msg_type, media_urls=media_urls,
             media_types=media_types, media_filenames=media_filenames, timestamp=timestamp, raw_message=chat_item,
             **_reply_fields(chat_item_data.get("quotedItem"), chat_info))
+        # What an answer quotes. Not message_id: a file that arrives after its caption has the caption's item ID, and the
+        # gateway would refuse it as a changed repeat.
+        if isinstance(meta.get("itemId"), int):
+            msg_event.reply_anchor_override = str(meta["itemId"])
         logger.debug("SimpleX: message from %s in %s: %s", _redact_id(sender_id), chat_id[:20], (text or "")[:50])
         if msg_type == MessageType.TEXT and text:  # batch rapid-fire text into one combined message
             key = self._text_batch_key(msg_event)
@@ -862,11 +876,23 @@ class SimplexAdapter(BasePlatformAdapter):
         media_paths: list[str] = []
         parts: list = []  # in order: each text with its first outcome (None: not written yet), then the files
 
-        async def write(chunk: str) -> asyncio.Future | SendResult:
+        mode = self.config.reply_to_mode
+        quote = int(reply_to) if mode != "off" and str(reply_to or "").isdecimal() else None
+
+        async def write(chunk: str, quoting: Optional[int]) -> asyncio.Future | SendResult:
             try:
-                return await self._start_command(_send_cmd(chat_id, [{"msgContent": {"type": "text", "text": chunk}}]))
+                return await self._start_command(_text_cmd(chat_id, chunk, quoting))
             except ConnectionError as e:
                 return SendResult(success=False, error=str(e), retryable=True, raw_response={"never_left": True, "never_landed": True})
+
+        async def settle(chunk: str, quoting: Optional[int], sent: asyncio.Future | SendResult) -> SendResult:
+            if isinstance(sent, SendResult):
+                return sent
+            resp = await self._reply(sent, _SEND_REPLY_SECONDS)
+            result = SendResult(success=True) if resp is None else _send_result(resp)
+            if quoting is not None and (result.error or "").rsplit(" ", 1)[-1] in _QUOTE_REFUSALS:
+                return await settle(chunk, None, await write(chunk, None))  # the answer matters more than its quote
+            return result
 
         # Texts leave in call order: one without a tag must not overtake one whose files are being checked.
         async with self._text_order.setdefault(chat_id, asyncio.Lock()):
@@ -881,19 +907,23 @@ class SimplexAdapter(BasePlatformAdapter):
                     logger.warning("SimpleX: checking the files of a text timed out, sending it without them")
                 except (Exception, SystemExit) as exc:  # health: allow BLE001 -- the text still goes out (a config backend outage is a SystemExit)
                     logger.warning("SimpleX: cannot apply a profile's delivery policy, sending the text without its files: %s", exc)
-            for chunk in self.truncate_message(content, self.MAX_MESSAGE_LENGTH, _json_text_len) if content else ():
+            chunks = self.truncate_message(content, self.MAX_MESSAGE_LENGTH, _json_text_len) if content else []
+            stopped = False
+            for index, chunk in enumerate(chunks):
+                quoting = quote if index == 0 or mode == "all" else None
+                sent = None if stopped else await write(chunk, quoting)
+                if sent and quoting is not None and index < len(chunks) - 1:
+                    # Before the next text is written: a repeat without the quote must not come after it.
+                    sent = await settle(chunk, quoting, sent)
                 # Nothing is written after a text that was not: it would arrive ahead of it.
-                stopped = parts and not isinstance(parts[-1][1], asyncio.Future)
-                parts.append([chunk, None if stopped else await write(chunk)])
+                stopped = stopped or (isinstance(sent, SendResult) and not sent.success)
+                parts.append([chunk, quoting, sent])
 
         async def deliver(part) -> SendResult:
             if isinstance(part, list):
                 # An outcome counts once: asked for this text again (a core that sends the rest later), write it again.
-                sent, part[1] = part[1] or await write(part[0]), None
-                if isinstance(sent, SendResult):
-                    return sent
-                resp = await self._reply(sent, _SEND_REPLY_SECONDS)
-                return SendResult(success=True) if resp is None else _send_result(resp)
+                (chunk, quoting, sent), part[2] = part, None
+                return await settle(chunk, quoting, sent or await write(chunk, quoting))
             is_voice = os.path.splitext(part)[1].lower() in _VOICE_TAG_EXTS
             return await (self.send_voice if is_voice else self.send_document)(chat_id, part)
 
