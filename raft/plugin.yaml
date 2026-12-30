@@ -1,7 +1,7 @@
 name: raft
 label: Raft
 kind: platform
-version: 2.0.0
+version: 2.1.0
 description: >
   Raft gateway adapter for Hermes Agent (Hermes Labs plugin: built by
   Nous Research, not supported). Formerly built into Hermes core.
