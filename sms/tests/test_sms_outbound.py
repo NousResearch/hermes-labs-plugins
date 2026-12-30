@@ -1,6 +1,7 @@
 """Outbound SMS against a stand-in for the Twilio REST API on 127.0.0.1."""
 
 import contextlib
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
@@ -63,3 +64,14 @@ def test_a_mistyped_webhook_port_does_not_keep_sms_from_starting(monkeypatch):
     for value, port in (("8080/tcp", DEFAULT_WEBHOOK_PORT), ("3000", 3000)):
         monkeypatch.setenv("SMS_WEBHOOK_PORT", value)
         assert SmsAdapter(PlatformConfig(enabled=True))._webhook_port == port
+
+
+def test_replies_are_not_streamed_into_texts_that_cannot_be_edited():
+    from gateway.run import GatewayRunner
+    from sms_plugin.adapter import SmsAdapter
+
+    adapter = SmsAdapter(PlatformConfig(enabled=True))
+    source = adapter.build_source(chat_id="+15550000001", user_id="+15550000001")
+    with pytest.raises(RuntimeError, match="skip streaming"):
+        object.__new__(GatewayRunner)._build_stream_consumer_config(
+            source, SimpleNamespace(cursor="|"), adapter, on_missing_cursor="raise")
