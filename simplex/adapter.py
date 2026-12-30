@@ -982,12 +982,20 @@ class SimplexAdapter(BasePlatformAdapter):
         """Send an image. Supports ``file://`` URLs and ``http(s)://`` URLs."""
         if image_url.startswith("file://"):
             file_path = unquote(image_url[7:])
+            if re.match(r"/[A-Za-z]:[/\\]", file_path):  # file:///C:/x.png names C:/x.png
+                file_path = file_path[1:]
         else:
             try:
                 file_path = await cache_image_from_url(image_url)
             except Exception as e:
                 logger.warning("SimpleX: failed to download image: %s", e)
                 return SendResult(success=False, error=str(e))
+        return await self.send_image_file(chat_id, file_path, caption=caption)
+
+    async def send_image_file(self, chat_id: str, image_path: str, caption: Optional[str] = None,
+                              reply_to: Optional[str] = None, **kwargs) -> SendResult:
+        """Send a local image. The path is taken as it is: a name may hold ``%20``."""
+        file_path = image_path
         if not file_path or not Path(file_path).exists():
             return SendResult(success=False, error="Image file not found")
         try:
@@ -998,10 +1006,6 @@ class SimplexAdapter(BasePlatformAdapter):
         # /_send addresses by numeric ID; /f only accepts display names.
         item = {"filePath": png_path, "msgContent": {"type": "image", "image": thumb_uri, "text": caption or ""}}
         return await self._send_items(chat_id, [item], "Failed to send image")
-
-    async def send_image_file(self, chat_id: str, image_path: str, caption: Optional[str] = None,
-                              reply_to: Optional[str] = None, **kwargs) -> SendResult:
-        return await self.send_image(chat_id, f"file://{image_path}", caption=caption, **kwargs)
 
     async def send_video(self, chat_id: str, video_path: str, caption: Optional[str] = None,
                          reply_to: Optional[str] = None, **kwargs) -> SendResult:
