@@ -725,8 +725,9 @@ class SimplexAdapter(BasePlatformAdapter):
         fut.add_done_callback(lambda _fut: self._pending_responses.pop(corr_id, None))
         return fut
 
-    @staticmethod
-    async def _reply(fut: asyncio.Future, timeout: float) -> Optional[dict]:
+    async def _reply(self, fut: asyncio.Future, timeout: float) -> Optional[dict]:
+        if asyncio.current_task() is self._ws_task:
+            return {}  # on the socket reader itself: waiting here would keep the reply from being read
         try:
             return await asyncio.wait_for(fut, timeout)
         except TimeoutError:
