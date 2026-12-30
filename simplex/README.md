@@ -170,6 +170,19 @@ check skips a file, its tag stays in the message. The same happens to every
 tag in a message whose check takes longer than 10 seconds, for example because
 of a slow remote sandbox.
 
+## Reactions
+
+SimpleX has no typing indicator, so the bot reacts to your message instead: 👍 when the agent starts on it, then ✅ when
+it is done or 👎 when it failed. A cancelled turn leaves no reaction. Only people who may use the bot get reactions, and
+they do not show where the contact or group has message reactions switched off. To turn them off:
+
+```yaml
+platforms:
+  simplex:
+    extra:
+      reactions: false
+```
+
 ## Using SimpleX with cron jobs
 
 ```python

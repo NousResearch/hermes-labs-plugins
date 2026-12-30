@@ -7,7 +7,8 @@ SIMPLEX_AUTO_ACCEPT ('false' disables contact-request auto-accept; default true)
 SIMPLEX_GROUP_ALLOWED (group IDs or '*'; omit to ignore groups) · SIMPLEX_HOME_CHANNEL[_NAME] ·
 HERMES_SIMPLEX_TEXT_BATCH_DELAY (quiet seconds, default 0.8, merging rapid-fire inbound text).
 Config (``platforms.simplex.extra``): files_folder — absolute path of the daemon's ``--files-folder``;
-the daemon reports received-attachment paths relative to it, so they are joined against this base.
+the daemon reports received-attachment paths relative to it, so they are joined against this base;
+reactions — false turns off the 👍/✅/👎 on messages the agent works on.
 ``websockets`` is imported lazily so the plugin stays discoverable when the package is missing.
 """
 
@@ -41,7 +42,7 @@ from hermes_constants import hermes_home_key
 from utils import env_float
 from gateway.platforms.base import BasePlatformAdapter, SendResult, cache_image_from_bytes_async, cache_image_from_url, describe_proxy_error, env_proxy_for_redaction
 from gateway.platforms.helpers import cancel_task, send_chunks
-from gateway.platforms.event import MessageEvent, MessageType, shared_sender_suffix
+from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome, shared_sender_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -161,11 +162,15 @@ def _reply_fields(quote: Any, chat_info: dict) -> dict[str, Any]:
         reply_to_is_own_message=kind in ("directSnd", "groupSnd"))
 
 
+def _target(chat_id: str) -> str:
+    """*chat_id* as the daemon's structured commands address it."""
+    return f"#{chat_id[6:]}" if chat_id.startswith("group:") else f"@{chat_id}"
+
+
 def _send_cmd(chat_id: str, items: list) -> str:
     """Structured ``/_send <target> json …`` addressing *chat_id* by ID. The bare ``@name`` / ``#[id]``
     syntax is a display-name lookup that silently drops unresolved names; json.dumps escapes text."""
-    target = f"#{chat_id[6:]}" if chat_id.startswith("group:") else f"@{chat_id}"
-    return f"/_send {target} json {json.dumps(items)}"
+    return f"/_send {_target(chat_id)} json {json.dumps(items)}"
 
 
 def _send_result(resp: dict) -> SendResult:
@@ -266,6 +271,7 @@ class SimplexAdapter(BasePlatformAdapter):
         # allowlists are per-profile authorization config; raw os.getenv misses secondary profiles' .env
         # values and leaks the default profile's list into them.
         self.group_allow_from = set(_parse_comma_list(group_allowed_str))
+        self._reactions = str(extra.get("reactions", True)).strip().lower() not in {"0", "false", "no", "off"}
         self._ws = None  # websockets connection
         self._first_open: Optional[asyncio.Future] = None  # settled by the listener's first connection attempt
         self._ws_task: Optional[asyncio.Task] = None
@@ -1025,7 +1031,26 @@ class SimplexAdapter(BasePlatformAdapter):
         return await self._send_items(chat_id, [item], "Failed to send voice message")
 
     async def send_typing(self, chat_id: str, metadata=None) -> None:
-        """SimpleX has no typing-indicator API — no-op."""
+        """SimpleX has no typing-indicator API — no-op; reactions show that the agent is at work."""
+
+    async def _react(self, event: MessageEvent, *reactions: tuple[str, bool]) -> None:
+        """Put reactions on (True) or take them off (False) the message a turn answers. Nothing waits for the daemon:
+        a reaction must never hold up the turn, and one it refuses is only a missing emoji."""
+        item = _as_dict(event.raw_message)
+        item_id = _as_dict(_as_dict(item.get("chatItem")).get("meta")).get("itemId")
+        if not self._reactions or not isinstance(item_id, int) or not self._may_receive_file(item):
+            return  # someone who may not use the bot gets no sign of it working
+        for emoji, on in reactions:
+            body = json.dumps({"type": "emoji", "emoji": emoji})
+            await self._send_fire_and_forget(
+                f"/_reaction {_target(event.source.chat_id)} {item_id} {'on' if on else 'off'} {body}")
+
+    async def on_processing_start(self, event: MessageEvent) -> None:
+        await self._react(event, ("👍", True))
+
+    async def on_processing_complete(self, event: MessageEvent, outcome: ProcessingOutcome) -> None:
+        final = {ProcessingOutcome.SUCCESS: "✅", ProcessingOutcome.FAILURE: "👎"}.get(outcome)
+        await self._react(event, ("👍", False), *([(final, True)] if final else []))
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         is_group = chat_id.startswith("group:")
