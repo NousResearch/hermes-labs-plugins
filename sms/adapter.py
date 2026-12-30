@@ -93,6 +93,7 @@ class SmsAdapter(BasePlatformAdapter):
     # Answers /p/<profile>/... on the default listener for a served secondary (shared_ingress).
     serves_profile_prefix: bool = True
 
+    SUPPORTS_MESSAGE_EDITING = False  # a sent text is final: a streamed reply would arrive cut in two, mid-word
     MAX_MESSAGE_LENGTH = MAX_SMS_LENGTH
     # send() splits at MAX_MESSAGE_LENGTH, so cron delivery hands over the full payload.
     splits_long_messages = True
