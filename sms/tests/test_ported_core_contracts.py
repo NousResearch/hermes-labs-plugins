@@ -54,3 +54,14 @@ def test_webhook_listener_settings_are_profile_scoped(monkeypatch):
         ss.reset_secret_scope(token)
         ss.set_multiplex_active(False)
     assert (adapter._webhook_port, adapter._webhook_host, adapter._webhook_url) == (18139, "secondary-host", "http://s/")
+
+
+@pytest.mark.plugin_registry
+def test_the_messaging_card_asks_for_the_phone_number_and_offers_the_webhook_url():
+    from gateway.platform_registry import platform_registry
+    from hermes_cli.web_server_messaging import _build_catalog_entry
+
+    card = _build_catalog_entry("sms", platform_registry.get("sms"))
+    assert {"TWILIO_PHONE_NUMBER", "SMS_WEBHOOK_URL"} <= set(card["env_vars"])
+    # SMS_INSECURE_NO_SIGNATURE setups have no URL, so leaving it empty must stay saveable.
+    assert "TWILIO_PHONE_NUMBER" in card["required_env"] and "SMS_WEBHOOK_URL" not in card["required_env"]

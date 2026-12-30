@@ -1,7 +1,7 @@
 name: sms
 label: SMS (Twilio)
 kind: platform
-version: 2.0.1
+version: 2.0.2
 description: >
   SMS gateway adapter for Hermes Agent via Twilio (Hermes Labs plugin: built by Nous
   Research, not supported). Formerly built into Hermes core. Sends and receives SMS

@@ -4,7 +4,10 @@ import asyncio
 import json
 import os
 import re
+import subprocess
+import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import unquote
 
 import pytest
@@ -58,3 +61,49 @@ def test_env_enablement_reads_only_through_the_scoped_getter(monkeypatch):
     monkeypatch.setattr(os, "getenv", lambda key, default=None: raw_hits.append(key) or default)
     assert sx._env_enablement() == {"ws_url": "ws://x", "group_allowed": "g"}
     assert raw_hits == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for ImageMagick is a shebang script")
+def test_the_image_tool_never_sees_hermes_credentials(tmp_path, monkeypatch):
+    from simplex_plugin.adapter import SimplexAdapter
+
+    secrets = ("TELEGRAM_BOT_TOKEN", "GATEWAY_RELAY_SECRET", "OPENAI_API_KEY")
+    for name in secrets:
+        monkeypatch.setenv(name, f"fake-{name.lower()}")
+    # The user's HOME stays although Hermes keeps its own children's under the profile.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TERMINAL_HOME_MODE", "profile")
+    monkeypatch.setitem(sys.modules, "PIL", None)  # the fallback of an install without Pillow
+    log, tool = tmp_path / "seen.jsonl", tmp_path / "tools" / "convert"
+    tool.parent.mkdir()
+    tool.write_text(
+        f"#!{sys.executable}\nimport json, os, sys\n"
+        f"open({str(log)!r}, 'a').write(json.dumps({{n: os.environ.get(n) for n in {[*secrets, 'HOME']!r}}}) + '\\n')\n"
+        "open(sys.argv[-1], 'w').write('image')\n", encoding="utf-8")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tool.parent))
+    image = tmp_path / "picture.webp"
+    image.write_bytes(b"image")
+
+    sent, thumbnail = SimplexAdapter._prepare_image(str(image))
+    assert (sent, bool(thumbnail)) == (str(image.with_suffix(".png")), True)
+    seen = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert seen == [{**dict.fromkeys(secrets), "HOME": str(tmp_path)}] * 2
+
+
+@pytest.mark.parametrize("suffix", ["png", "webp"])
+def test_an_image_goes_out_as_given_without_a_tool_environment(tmp_path, monkeypatch, suffix):
+    from gateway.config import PlatformConfig
+    from simplex_plugin.adapter import SimplexAdapter
+
+    adapter = SimplexAdapter(PlatformConfig(enabled=True, extra={"ws_url": "ws://127.0.0.1:9"}))
+    adapter._send_items = AsyncMock(return_value="sent")
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    started = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_kw: started.append(argv))
+    monkeypatch.setenv("HERMES_CONFIG_BACKEND", "missing")  # its error is a SystemExit
+    image = tmp_path / f"picture.{suffix}"
+    image.write_bytes(b"image")
+    assert asyncio.run(adapter.send_image_file("contact-42", str(image))) == "sent"
+    [item] = adapter._send_items.await_args.args[1]
+    assert (item["filePath"], item["msgContent"]["image"], started) == (str(image), "", [])
