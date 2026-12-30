@@ -42,8 +42,10 @@ def platform_kwargs() -> dict[str, Any]:
         listen_port=("webhook_port", DEFAULT_WEBHOOK_PORT),
         dashboard_description="Send and receive text messages via Twilio.",
         docs_url="https://www.twilio.com/console",
-        dashboard_env_vars=("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"),
-        dashboard_required_env=("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"),
+        dashboard_env_vars=("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER", "SMS_WEBHOOK_URL"),
+        # The phone number is always fatal, so the card asks for it; the webhook URL is only fatal
+        # without SMS_INSECURE_NO_SIGNATURE, so leaving it empty must stay saveable.
+        dashboard_required_env=("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER"),
         env_enablement_fn=gateway_env.env_enablement,
         env_enable_credentials=gateway_env.ENV_ENABLE_CREDENTIALS, **gateway_env.AUTHZ,
     )
