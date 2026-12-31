@@ -170,6 +170,23 @@ display:
   the device-flow registration API (`https://oapi.dingtalk.com/app/registration/*`).
 - Received media is cached in the profile's Hermes media cache; QR setup writes the credentials to the
   profile's `.env`.
+
+### Send local files to a DingTalk conversation
+
+Set the file operator's DingTalk Union ID in the same platform configuration as your bot credentials.
+
+```yaml
+platforms:
+  dingtalk:
+    extra:
+      file_operator_union_id: "your-operator-union-id"
+      file_parent_id: "0" # Optional. Defaults to the conversation storage root.
+```
+
+The operator needs access to the destination conversation and its storage. Enable the DingTalk
+OpenAPI scopes `ConvFile.Space.Read`, `Storage.UploadInfo.Read`, `Storage.File.Write` (to commit the upload),
+and `ConvFile.File.Send`.
+The plugin uses the conversation's open ID and sends file contents to DingTalk's signed storage endpoint.
 - No telemetry of its own.
 
 ## Tests
