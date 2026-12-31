@@ -69,6 +69,11 @@ SEND_RECONNECT_WAIT_SECONDS = 15.0
 # every lost subscription with a new connection would keep kicking each other.
 FORCED_RECONNECT_COOLDOWN_SECONDS = 60.0
 
+# Wait before coming back after another connection took over the bot. The first is long enough for a one-off
+# `hermes send` to finish; the later ones apply while the other side keeps coming back (a second gateway).
+TAKEOVER_BACKOFF = [10, 60, 300]
+TAKEOVER_CONTEST_SECONDS = 30.0  # taken over again this soon after our return = the other side is contesting
+
 DEDUP_MAX_SIZE = 1000
 
 
@@ -116,6 +121,10 @@ def _content_of(container: dict[str, Any], key: str) -> str:
 
 class WeComNotConnected(RuntimeError):
     """No subscribed websocket: raised before a frame is written, so the message was not sent."""
+
+
+class WeComTakenOver(RuntimeError):
+    """WeCom handed the bot to a newer connection (``disconnected_event``) and closes this one."""
 
 
 class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAccessPolicyMixin, BasePlatformAdapter):
@@ -169,6 +178,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         self._last_chat_req_ids: dict[str, str] = {}
         self._last_forced_reconnect_at: Optional[float] = None  # monotonic; see _force_reconnect_on_stale_subscription
         self._down_since: Optional[float] = None  # monotonic start of the current outage
+        self._subscribed_at, self._takeovers = 0.0, 0  # monotonic; consecutive contested takeovers
         # Turns keyed f"{chat_id}:{req_id|turn_id}"; expired chats clear on the next inbound req_id.
         self._stream_turns: dict[str, StreamTurn] = {}
         self._stream_expired_chats, self._group_chat_ids = set(), set()  # groups prefer a passive reply
@@ -264,6 +274,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         except BaseException:
             await ws.close()
             raise
+        self._subscribed_at = time.monotonic()
         self._ws, self._down_since = ws, None  # only once subscribed: waiting sends go out as soon as this is set
 
     async def _wait_for_handshake(self, ws: Any, req_id: str) -> dict[str, Any]:
@@ -301,7 +312,11 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                 logger.warning("[%s] WebSocket error: %s", self.name, exc)
                 self._down_since = self._down_since or time.monotonic()
                 self._fail_all(RuntimeError("WeCom connection interrupted"))
-                await asyncio.sleep(RECONNECT_BACKOFF[min(backoff_idx, len(RECONNECT_BACKOFF) - 1)])
+                delay = RECONNECT_BACKOFF[min(backoff_idx, len(RECONNECT_BACKOFF) - 1)]
+                if isinstance(exc, WeComTakenOver):
+                    delay = self._takeover_delay()
+                    await self._cleanup_ws()
+                await asyncio.sleep(delay)
                 backoff_idx += 1
                 try:
                     await self._open_connection()
@@ -313,6 +328,16 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                     logger.info("[%s] Reconnected", self.name)
                 except Exception as reconnect_exc:
                     logger.warning("[%s] Reconnect failed: %s", self.name, reconnect_exc)
+
+    def _takeover_delay(self) -> float:
+        """Seconds to leave the bot to the connection that took it over. Never for good: the usual cause is a
+        `hermes send` in another process, which is gone again after a moment."""
+        contested = time.monotonic() - self._subscribed_at < TAKEOVER_CONTEST_SECONDS
+        self._takeovers = self._takeovers + 1 if contested else 1
+        delay = TAKEOVER_BACKOFF[min(self._takeovers, len(TAKEOVER_BACKOFF)) - 1]
+        logger.warning("[%s] Another connection took over this bot; WeCom allows one at a time. Reconnecting in %ss. "
+                       "If this repeats, a second gateway uses the same bot: stop one of them.", self.name, delay)
+        return delay
 
     async def _read_events(self) -> None:
         if not self._ws:
@@ -380,10 +405,10 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         if cmd in CALLBACK_COMMANDS:
             await self._on_message(payload)
         elif cmd == APP_CMD_EVENT_CALLBACK:
-            # Kicked by server (another connection exists): suppress reconnect like the official SDK.
-            if str((payload.get("body") or {}).get("event_type") or "") == "disconnected_event":
-                logger.warning("[%s] Kicked by server (another WS connection established). Suppressing reconnect to avoid mutual kicking. Check for duplicate gateway instances.", self.name)
-                self._running = False
+            # Documented as body.event.eventtype (path/101463); body.event_type is what this code read before.
+            body = body_dict or {}
+            if "disconnected_event" in (_dict_or_empty(body, "event").get("eventtype"), body.get("event_type")):
+                raise WeComTakenOver("another connection took over this bot")
         elif cmd != APP_CMD_PING:
             logger.info("[%s] Unrouted websocket payload dropped: cmd=%r req_id=%s body_keys=%s", self.name, cmd or "(empty)", req_id or "(none)", list(body_dict.keys()) if body_dict is not None else None)
 
