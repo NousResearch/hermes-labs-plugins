@@ -92,6 +92,41 @@ def _is_sdk_incompat(exc: BaseException | None) -> bool:
     return False
 
 
+# The plugin pins websockets>=15.0.1,<16 (dingtalk-stream 0.24.3 cannot open its socket on 16+
+# and rejects the coroutine that ``websockets.connect`` returns there). Meeting that pin is what
+# makes #24851 a reinstall-only failure; it is not a reason to stay dead forever when the pin is
+# fine and some *other* plugin in this process replaced ``websockets.connect`` with a shim
+# returning a coroutine (hermes-official-plugins#886: the Feishu adapter did exactly that).
+_WEBSOCKETS_PIN_MAJOR = 15
+
+
+def _installed_websockets_version() -> str | None:
+    """Installed ``websockets`` distribution version, or None when it cannot be read."""
+    try:
+        import importlib.metadata as metadata
+
+        return metadata.version("websockets")
+    except Exception:
+        return None
+
+
+def _installed_websockets_major() -> int | None:
+    version = _installed_websockets_version()
+    head = version.split(".", 1)[0] if version else ""
+    return int(head) if head.isdigit() else None
+
+
+def _sdk_incompat_is_fatal(exc: BaseException | None) -> bool:
+    """True only for a genuine #24851 — i.e. the installed websockets is off the pin.
+
+    ``_is_sdk_incompat`` matches the TypeError text, which is identical for an off-pin
+    websockets and for a process-wide monkeypatch by another plugin. Only the former is a
+    sticky, reinstall-only problem; the latter must keep retrying so the channel recovers as
+    soon as the other shim is gone (no gateway restart, no reinstall).
+    """
+    return _is_sdk_incompat(exc) and _installed_websockets_major() != _WEBSOCKETS_PIN_MAJOR
+
+
 class _SdkLogGuard(logging.Filter):
     """Collapse repeated dingtalk_stream.client records; never raises on bad format args.
 
@@ -312,7 +347,7 @@ class DingTalkAdapter(BasePlatformAdapter):
             except Exception as e:
                 if not self._running:
                     return
-                if _is_sdk_incompat(e):
+                if _sdk_incompat_is_fatal(e):
                     self._on_sdk_error(e, cancel=False)
                     await self._notify_fatal_error()
                     return
@@ -343,6 +378,20 @@ class DingTalkAdapter(BasePlatformAdapter):
     def _on_sdk_error(self, exc: BaseException, *, cancel: bool = True) -> None:
         """Called (sync, possibly from the SDK logger) with an SDK exception; hands off on incompat."""
         if not _is_sdk_incompat(exc) or getattr(self, "_fatal_error_code", None) == "dingtalk_stream_error":
+            return
+        if not _sdk_incompat_is_fatal(exc):
+            # The pinned websockets is installed, so the TypeError comes from another plugin's
+            # process-wide shim on websockets.connect, not from #24851. Keep the stream loop
+            # alive: the SDK retries (its repeated log records stay collapsed by _SdkLogGuard)
+            # and the channel recovers by itself once that shim is gone.
+            if not getattr(self, "_sdk_shim_warned", False):
+                self._sdk_shim_warned = True
+                logger.warning(
+                    "[%s] dingtalk-stream got %s from websockets.connect although websockets %s "
+                    "is installed — another plugin in this process replaced websockets.connect. "
+                    "Not fatal: the stream keeps retrying and recovers once the shim is gone.",
+                    self.name, exc, _installed_websockets_version() or "?",
+                )
             return
         msg = (f"dingtalk-stream cannot open its websocket with the installed websockets package ({exc}). "
                "The dingtalk plugin pins dingtalk-stream==0.24.3 with websockets==15.0.1; reinstall the plugin "
