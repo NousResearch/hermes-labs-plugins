@@ -196,7 +196,9 @@ class WecomCallbackAdapter(BasePlatformAdapter):
     async def _send_text(self, app: dict[str, Any], chat_id: str, content: str) -> SendResult:
         return await self._send_payload(app, chat_id, "text", {"content": content})
 
-    async def _send_payload(self, app: dict[str, Any], chat_id: str, msgtype: str, body: dict[str, Any]) -> SendResult:
+    async def _send_payload(self, app: Optional[dict[str, Any]], chat_id: str, msgtype: str, body: dict[str, Any]) -> SendResult:
+        if app is None:
+            return self._unknown_company(chat_id)
         try:
             agent_id = int(str(app.get("agent_id") or 0))
         except ValueError:
@@ -221,9 +223,15 @@ class WecomCallbackAdapter(BasePlatformAdapter):
         except Exception as exc:
             return SendResult(success=False, error=str(exc) or type(exc).__name__)
 
+    @staticmethod
+    def _unknown_company(chat_id: str) -> SendResult:
+        return SendResult(success=False, error=f"No WeCom app is configured for company {chat_id.partition(':')[0]}; nothing was sent")
+
     async def _send_file(self, chat_id: str, path: str, caption: Optional[str], *, native: bool, file_name: Optional[str] = None) -> SendResult:
         """Upload a local file as temporary media, send it by ``media_id``, then the caption as text."""
         app, name = self._resolve_app_for_chat(chat_id), file_name or Path(path).name
+        if app is None:
+            return self._unknown_company(chat_id)
         try:
             data = await asyncio.to_thread(Path(path).read_bytes)
         except OSError as exc:
@@ -250,14 +258,18 @@ class WecomCallbackAdapter(BasePlatformAdapter):
     async def send_document(self, chat_id: str, file_path: str, caption: Optional[str] = None, file_name: Optional[str] = None, **kwargs) -> SendResult:
         return await self._send_file(chat_id, file_path, caption, native=False, file_name=file_name)
 
-    def _resolve_app_for_chat(self, chat_id: str) -> dict[str, Any]:
+    def _resolve_app_for_chat(self, chat_id: str) -> Optional[dict[str, Any]]:
+        """The app that serves *chat_id*; None when it names a company that is not configured (any more): user IDs
+        repeat between companies, so another app could reach a different person."""
         app_name = self._user_app_map.get(chat_id)
         if not app_name and ":" not in chat_id:  # legacy bare user_id — unique match only
             matching = [k for k in self._user_app_map if k.endswith(f":{chat_id}")]
             app_name = self._user_app_map.get(matching[0]) if len(matching) == 1 else app_name
         # A process that never received a message (cron, `hermes send`) still knows the corp from the chat id.
         corp_id = chat_id.partition(":")[0] if ":" in chat_id else ""
-        return self._get_app_by_name(app_name) or next((a for a in self._apps if corp_id and a.get("corp_id") == corp_id), self._apps[0])
+        if app := self._get_app_by_name(app_name):
+            return app
+        return next((a for a in self._apps if corp_id in (a.get("corp_id"), a.get("name"))), None) if corp_id else self._apps[0]
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         return {"name": chat_id, "type": "dm"}
@@ -295,6 +307,7 @@ class WecomCallbackAdapter(BasePlatformAdapter):
                         return _ack()
                     if event.source and event.source.user_id:
                         self._user_app_map[self._user_app_key(str(app.get("corp_id") or ""), event.source.user_id)] = app["name"]
+                        self._user_app_map[event.source.chat_id] = app["name"]  # replies go to this ID
                     await self._message_queue.put(event)
                 return _ack()  # ack immediately — the reply arrives later via proactive message/send
             except WeComCryptoError:

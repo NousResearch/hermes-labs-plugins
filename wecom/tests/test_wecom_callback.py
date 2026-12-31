@@ -6,7 +6,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from gateway.config import PlatformConfig
+from gateway.config import Platform, PlatformConfig
 from wecom_plugin import callback_adapter as _callback_mod
 from wecom_plugin.callback_adapter import WecomCallbackAdapter
 from wecom_plugin.wecom_crypto import WXBizMsgCrypt
@@ -185,12 +185,19 @@ class TestWecomCallbackStandaloneSend:
             {"name": name, "corp_id": name, "corp_secret": "s", "agent_id": agent} for name, agent in (("corpA", 1), ("corpB", 2))]})
 
         send = callback_platform_kwargs()["standalone_sender_fn"]
+        # User IDs repeat between companies: a target of a removed company must not reach another one's alice.
+        assert "corpOld" in (await send(config, "corpOld:alice", "hello", media_files=[(str(chart), False)]))["error"]
+        assert not uploads and not sent
         result = await send(config, "corpB:alice", "hello", media_files=[(str(chart), False), (str(report), False)])
 
         assert result["success"] and result["message_id"] == "id-3"
         assert uploads == ["image", "file"]
         assert sent == [("alice", 2, "text", {"content": "hello"}), ("alice", 2, "image", {"media_id": "M1"}),
                         ("alice", 2, "file", {"media_id": "M2"})]
+        # A file alone, through Hermes' own routing (cron, ``hermes send``), which needs to know that files are taken.
+        from gateway.outbound.send import _send_to_platform
+        result = await _send_to_platform(Platform("wecom_callback"), config, "corpB:alice", "", media_files=[(str(report), False)])
+        assert result["success"] and sent[-1][2] == "file" and "warnings" not in result
 
 
 class TestWecomCallbackPollLoop:

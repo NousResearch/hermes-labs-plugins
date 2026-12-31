@@ -110,6 +110,19 @@ async def test_a_group_known_before_a_reconnect_still_gets_files_and_messages(se
 
 
 @pytest.mark.asyncio
+async def test_a_file_sent_during_a_reconnect_does_not_use_the_old_reply_id(server, adapter, tmp_path):
+    await server.push_text("u1", "the report please", req_id="before")
+    await _until(lambda: "u1" in adapter._last_chat_req_ids)
+    report = tmp_path / "report.txt"
+    report.write_text("a report")
+    await server.current.close()
+    await _until(lambda: adapter._ws is None or adapter._ws.closed)
+    result = await adapter.send_document("u1", str(report))
+    assert result.success, result.error
+    assert server.delivered == [("u1", "file", "media-1")]
+
+
+@pytest.mark.asyncio
 async def test_a_send_in_progress_ends_when_the_adapter_disconnects(server, adapter):
     server.silent = True
     sending = asyncio.create_task(adapter.send("u1", "hello"))
