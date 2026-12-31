@@ -162,6 +162,157 @@ class TestSend:
         assert payload["msgtype"] == "markdown"
         assert payload["markdown"]["text"] == "Screenshot\n\n![image](https://example.com/demo.png)"
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("exc_cls", ["ConnectError", "ProxyError"])
+    async def test_send_recycles_http_client_and_retries_once(self, exc_cls):
+        import httpx
+        from dingtalk_plugin.adapter import DingTalkAdapter
+
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+
+        stale_client = AsyncMock()
+        stale_client.post = AsyncMock(side_effect=getattr(httpx, exc_cls)("All connection attempts failed"))
+        stale_client.aclose = AsyncMock()
+        adapter._http_client = stale_client
+
+        ok_response = MagicMock(status_code=200, text="OK")
+        fresh_client = AsyncMock()
+        fresh_client.post = AsyncMock(return_value=ok_response)
+        fresh_client.aclose = AsyncMock()
+
+        create_calls = 0
+
+        def _make_fresh():
+            nonlocal create_calls
+            create_calls += 1
+            return fresh_client
+
+        adapter._create_http_client = _make_fresh
+
+        result = await adapter.send(
+            "chat-123", "Hello after proxy toggle",
+            metadata={"session_webhook": "https://oapi.dingtalk.com/robot/sendBySession?session=tok"},
+        )
+
+        assert result.success is True
+        assert create_calls == 1
+        assert adapter._http_client is fresh_client
+        stale_client.post.assert_awaited_once()
+        stale_client.aclose.assert_awaited_once()
+        fresh_client.post.assert_awaited_once()
+        fresh_client.aclose.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_send_does_not_retry_more_than_once_when_recycled_client_also_fails(self):
+        import httpx
+        from dingtalk_plugin.adapter import DingTalkAdapter
+
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+
+        stale_client = AsyncMock()
+        stale_client.post = AsyncMock(side_effect=httpx.ConnectError("stale proxy refused"))
+        stale_client.aclose = AsyncMock()
+        adapter._http_client = stale_client
+
+        fresh_client = AsyncMock()
+        fresh_client.post = AsyncMock(side_effect=httpx.ConnectError("still unreachable"))
+        fresh_client.aclose = AsyncMock()
+
+        create_calls = 0
+
+        def _make_fresh():
+            nonlocal create_calls
+            create_calls += 1
+            return fresh_client
+
+        adapter._create_http_client = _make_fresh
+
+        result = await adapter.send(
+            "chat-123", "Hello",
+            metadata={"session_webhook": "https://oapi.dingtalk.com/robot/sendBySession?session=tok"},
+        )
+
+        assert result.success is False
+        assert "still unreachable" in (result.error or "")
+        assert create_calls == 1
+        stale_client.aclose.assert_awaited_once()
+        fresh_client.post.assert_awaited_once()
+        fresh_client.aclose.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_send_concurrent_connect_errors_reuse_single_recycled_client(self):
+        import httpx
+        from dingtalk_plugin.adapter import DingTalkAdapter
+
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        both_failed = asyncio.Event()
+        failures_seen = 0
+
+        async def _stale_post(*_args, **_kwargs):
+            nonlocal failures_seen
+            failures_seen += 1
+            if failures_seen == 2:
+                both_failed.set()
+            await both_failed.wait()
+            raise httpx.ConnectError("All connection attempts failed")
+
+        stale_client = AsyncMock()
+        stale_client.post = AsyncMock(side_effect=_stale_post)
+        stale_client.aclose = AsyncMock()
+        adapter._http_client = stale_client
+
+        ok_response = MagicMock(status_code=200, text="OK")
+        fresh_client = AsyncMock()
+        fresh_client.post = AsyncMock(return_value=ok_response)
+        fresh_client.aclose = AsyncMock()
+
+        create_calls = 0
+
+        def _make_fresh():
+            nonlocal create_calls
+            create_calls += 1
+            return fresh_client
+
+        adapter._create_http_client = _make_fresh
+
+        r1, r2 = await asyncio.gather(
+            adapter.send("chat-1", "msg-1", metadata={"session_webhook": "https://oapi.dingtalk.com/robot/sendBySession?session=1"}),
+            adapter.send("chat-2", "msg-2", metadata={"session_webhook": "https://oapi.dingtalk.com/robot/sendBySession?session=2"}),
+        )
+
+        assert r1.success is True and r2.success is True
+        assert create_calls == 1
+        assert adapter._http_client is fresh_client
+        stale_client.aclose.assert_awaited_once()
+        fresh_client.aclose.assert_not_awaited()
+        assert fresh_client.post.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_send_connect_error_after_disconnect_does_not_leak_client(self):
+        import httpx
+        from dingtalk_plugin.adapter import DingTalkAdapter
+
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+
+        async def _post_then_disconnect(*_args, **_kwargs):
+            adapter._http_client = None
+            raise httpx.ConnectError("closed during disconnect")
+
+        stale_client = AsyncMock()
+        stale_client.post = AsyncMock(side_effect=_post_then_disconnect)
+        stale_client.aclose = AsyncMock()
+        adapter._http_client = stale_client
+        adapter._create_http_client = MagicMock(side_effect=AssertionError("must not recreate after disconnect"))
+
+        result = await adapter.send(
+            "chat-123", "Hello",
+            metadata={"session_webhook": "https://oapi.dingtalk.com/robot/sendBySession?session=tok"},
+        )
+
+        assert result.success is False
+        assert result.error == "HTTP client not initialized"
+        assert adapter._http_client is None
+
 # ---------------------------------------------------------------------------
 # Connect / disconnect
 # ---------------------------------------------------------------------------
