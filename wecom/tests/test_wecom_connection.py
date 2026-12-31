@@ -107,3 +107,13 @@ async def test_a_group_known_before_a_reconnect_still_gets_files_and_messages(se
     result = await adapter.send("g1", "hello group")
     assert result.success, result.error
     assert server.delivered == [("g1", "file", "media-1"), ("g1", "markdown", "hello group")]
+
+
+@pytest.mark.asyncio
+async def test_a_send_in_progress_ends_when_the_adapter_disconnects(server, adapter):
+    server.silent = True
+    sending = asyncio.create_task(adapter.send("u1", "hello"))
+    await server.received.wait()
+    await adapter.disconnect()
+    with pytest.raises(RuntimeError, match="shutting down"):
+        await asyncio.wait_for(sending, 5)

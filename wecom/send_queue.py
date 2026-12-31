@@ -72,6 +72,10 @@ class ChatSendQueueMixin:
                 except Exception as exc:
                     if not future.done():
                         future.set_exception(exc)
+                except asyncio.CancelledError:  # disconnect() during this send: its caller is still waiting
+                    if not future.done():
+                        future.set_exception(RuntimeError("WeCom adapter shutting down"))
+                    raise
                 finally:
                     queue.task_done()
         except asyncio.CancelledError:
