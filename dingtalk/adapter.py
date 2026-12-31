@@ -61,7 +61,7 @@ from gateway.platforms._shared import (
 )
 
 from ._i18n import t
-from .inbound import collect_download_codes, extract_media, extract_text
+from .inbound import collect_download_codes, extract_media, extract_quote, extract_text
 from .robot_api import ROBOT_API, KnownChats, RobotRefused, fetch_access_token, json_body, robot_send
 
 
@@ -541,7 +541,9 @@ class DingTalkAdapter(BasePlatformAdapter):
         except (ValueError, OSError, TypeError):
             timestamp = datetime.now(tz=UTC)
         logger.debug("[%s] Message from %s in %s: %s", self.name, sender_nick, chat_id[:20] if chat_id else "?", text[:80] if text else "(media)")
+        quoted_id, quoted_text = extract_quote(message)
         await self.handle_message(MessageEvent(text=text, message_type=msg_type, source=source, message_id=msg_id, raw_message=message,
+                                               reply_to_message_id=quoted_id, reply_to_text=quoted_text,
                                                media_urls=media_urls, media_types=media_types, timestamp=timestamp))
 
     _extract_text = staticmethod(extract_text)
@@ -904,6 +906,7 @@ class _IncomingHandler(dingtalk_stream.ChatbotHandler if DINGTALK_STREAM_AVAILAB
             content = data.get("content")
             if getattr(chatbot_msg, "image_content", None) and isinstance(content, dict):  # the SDK keeps only downloadCode
                 chatbot_msg.image_content.picture_download_code = content.get("pictureDownloadCode")
+            chatbot_msg.reply_content = content  # nor the quoted message of a rich-text reply
             msg_id, conversation_id = getattr(chatbot_msg, "message_id", None) or "", getattr(chatbot_msg, "conversation_id", None) or ""
             if msg_id and conversation_id:
                 self._adapter._spawn_bg(self._adapter._send_emotion(msg_id, conversation_id, t("platform.dingtalk.emotion.thinking"), recall=False))
