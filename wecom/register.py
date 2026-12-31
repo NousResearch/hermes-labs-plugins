@@ -28,6 +28,7 @@ from .callback_adapter import (
     WecomCallbackAdapter,
     check_wecom_callback_requirements,
     ensure_wecom_callback_requirements,
+    standalone_callback_send,
 )
 
 logger = logging.getLogger(__name__)
@@ -124,12 +125,15 @@ def platform_kwargs() -> dict[str, Any]:
 
 def callback_platform_kwargs() -> dict[str, Any]:
     """``wecom_callback``: self-built apps over the HTTP callback endpoint (binds a host port)."""
+    from gateway.platforms.send_targets import parse_nonempty
+
     kwargs: dict[str, Any] = dict(
         name=CALLBACK_PLATFORM_NAME, label="WeCom Callback (self-built apps)", adapter_factory=_build_callback_adapter,
         check_fn=check_wecom_callback_requirements, ensure_deps_fn=ensure_wecom_callback_requirements,
         is_connected=_callback_is_connected, validate_config=_config_has_callback_app,
         required_env=["WECOM_CALLBACK_CORP_ID", "WECOM_CALLBACK_CORP_SECRET"], install_hint=_INSTALL_HINT,
         emoji="💼", allow_update_command=True, display_tier="low",
+        standalone_sender_fn=standalone_callback_send, target_ref_syntax_fn=parse_nonempty,
         dashboard_label="WeCom (app)", dashboard_description="Two-way WeCom integration via callback app.",
         docs_url="https://developer.work.weixin.qq.com/document/path/90930",
         dashboard_env_vars=(
