@@ -105,6 +105,38 @@ def extract_text(message: Any) -> str:
     return fallback(message) if fallback else content
 
 
+def _card_texts(node: Any) -> list[str]:
+    """Every ``{"elementType": "TEXT", "value": ...}`` below an AI card's ``cardContent``, in order."""
+    if isinstance(node, list):
+        return [text for child in node for text in _card_texts(child)]
+    if not isinstance(node, dict):
+        return []
+    own = [str(node.get("value") or "")] if str(node.get("elementType", "")).upper() == "TEXT" else []
+    return own + [text for child in node.values() if isinstance(child, (dict, list)) for text in _card_texts(child)]
+
+
+def extract_quote(message: Any) -> tuple[Optional[str], Optional[str]]:
+    """``(message id, text)`` of the message this one quotes, or ``(None, None)``.
+
+    Kept apart from the message's own text: a quote must neither hide a command nor match a wake word. Clients put
+    ``isReplyMsg`` / ``repliedMsg`` next to the text, under ``content`` or under ``text``."""
+    extensions = _extensions(message)
+    holders = (getattr(getattr(message, "text", None), "extensions", None), extensions.get("content"), extensions.get("text"),
+               getattr(message, "reply_content", None))
+    replied = next((h["repliedMsg"] for h in holders if isinstance(h, dict) and h.get("isReplyMsg")
+                    and isinstance(h.get("repliedMsg"), dict)), None)
+    if not replied or not replied.get("msgId"):
+        return None, None
+    content = replied.get("content")
+    if isinstance(content, dict):
+        plain = content.get("text") or content.get("content") or ""
+        parts = [plain] if isinstance(plain, str) and plain.strip() else [
+            _rich_item_text(item) for item in content.get("richText") or ()] or _card_texts(content.get("cardContent"))
+        content = " ".join(part.strip() for part in parts if part.strip())
+    text = content.strip() if isinstance(content, str) else ""
+    return (str(replied["msgId"]), text) if text else (None, None)
+
+
 def extract_media(message: Any) -> tuple[MessageType, list[str], list[str]]:
     """Return ``(MessageType, [download codes/urls], [mime types])`` for a message."""
     msg_type = MessageType.TEXT

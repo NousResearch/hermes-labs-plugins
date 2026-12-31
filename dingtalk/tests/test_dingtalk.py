@@ -472,6 +472,31 @@ class TestExtractMedia:
         assert event.media_urls == ["https://dl.example/v.mp4"]
         assert event.media_types == ["video/mp4"]
 
+    @pytest.mark.parametrize("payload, quoted", [
+        ({"msgtype": "text", "text": {"content": "/stop"}}, {"text": "the build failed"}),
+        ({"msgtype": "richText", "content": {"richText": [{"text": "/stop"}]}}, {"richText": [{"text": "the build"}, {"text": "failed"}]}),
+        ({"msgtype": "text", "text": {"content": "/stop"}},
+         {"cardContent": [{"elementType": "CARD", "children": [{"elementType": "TEXT", "value": "the build failed"}]}]}),
+    ])
+    @pytest.mark.asyncio
+    async def test_quoted_message_is_context_and_a_command_stays_one(self, monkeypatch, payload, quoted):
+        sdk = pytest.importorskip("dingtalk_stream")
+        import dingtalk_plugin.adapter as dt
+
+        monkeypatch.setattr(dt, "ChatbotMessage", sdk.ChatbotMessage)
+        adapter = dt.DingTalkAdapter(PlatformConfig(enabled=True, extra={"client_id": "id", "client_secret": "s"}))
+        adapter._send_emotion = AsyncMock()
+        done = asyncio.Event()
+        adapter.handle_message = AsyncMock(side_effect=lambda event: done.set())
+        holder = "text" if payload["msgtype"] == "text" else "content"
+        payload = {**payload, holder: {**payload[holder], "isReplyMsg": True, "repliedMsg": {"msgId": "q", "content": quoted}}}
+        await dt._IncomingHandler(adapter).process(SimpleNamespace(data={
+            "msgId": "m", "conversationId": "c", "conversationType": "1", "senderId": "u", **payload}))
+        await asyncio.wait_for(done.wait(), 5)
+        event = adapter.handle_message.await_args.args[0]
+        assert event.get_command() == "stop"
+        assert (event.reply_to_message_id, event.reply_to_text) == ("q", "the build failed")
+
     @pytest.mark.parametrize("codes, expected", [
         ({"downloadCode": "bad", "pictureDownloadCode": "good"}, "https://dl.example/good"),
         ({"pictureDownloadCode": "good"}, "https://dl.example/good"),
