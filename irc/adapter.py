@@ -165,6 +165,7 @@ class IRCAdapter(BasePlatformAdapter):
         self._writer: Optional[asyncio.StreamWriter] = None
         self._recv_task: Optional[asyncio.Task] = None
         self._current_nick = self.nickname
+        self._nick_taken = False  # our nick was in use at login: we run under a suffixed one for now
         self._registered = False  # IRC registration complete
         self._registration_event = asyncio.Event()  # registration settled: welcomed, refused or closed
         self._registration_error: Optional[tuple[str, str, bool]] = None  # (code, message, retryable)
@@ -196,6 +197,7 @@ class IRCAdapter(BasePlatformAdapter):
         await self._send_raw(f"NICK {self.nickname}")
         await self._send_raw(f"USER {self.nickname} 0 * :Hermes Agent")
         self._registration_error = None
+        self._current_nick, self._nick_taken = self.nickname, False
         self._recv_task = asyncio.create_task(self._receive_loop())
         try:  # wait for registration (001 RPL_WELCOME)
             await asyncio.wait_for(self._registration_event.wait(), timeout=30.0)
@@ -334,6 +336,8 @@ class IRCAdapter(BasePlatformAdapter):
         command, params = msg["command"], msg["params"]
         if command == "PING":
             await self._send_raw(f"PONG :{params[0] if params else ''}")
+            if self._registered and self._nick_taken:  # the server's PINGs are the timer
+                await self._send_raw(f"NICK {self.nickname}")
         elif command == "001":  # RPL_WELCOME — registration complete
             self._registered = True
             self._registration_event.set()
@@ -349,7 +353,8 @@ class IRCAdapter(BasePlatformAdapter):
             detail = f"{message}: {reason[-1]}" if reason else message
             self._registration_error = self._registration_error or (code, detail, command not in _LOGIN_REFUSED)
             self._registration_event.set()
-        elif command == "433":  # ERR_NICKNAMEINUSE — retry: hermes_, hermes_1, hermes_2...
+        elif command == "433" and not self._registered:  # ERR_NICKNAMEINUSE — retry: hermes_, hermes_1, hermes_2...
+            self._nick_taken = True
             if suffix_match := re.search(r"_(\d+)$", self._current_nick):
                 self._current_nick = f"{self.nickname.rstrip('_0123456789')}_{int(suffix_match.group(1)) + 1}"
             else:
@@ -359,6 +364,7 @@ class IRCAdapter(BasePlatformAdapter):
             await self._handle_privmsg(_extract_nick(msg["prefix"]), params[0], params[1])
         elif command == "NICK" and params and _extract_nick(msg["prefix"]).lower() == self._current_nick.lower():
             self._current_nick = params[0]  # track our own nick changes
+            self._nick_taken = False  # ours again, or the network renamed us: do not fight it
 
     async def _handle_privmsg(self, sender_nick: str, target: str, text: str) -> None:
         if sender_nick.lower() == self._current_nick.lower():

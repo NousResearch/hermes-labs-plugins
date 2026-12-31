@@ -91,3 +91,42 @@ async def test_a_connection_lost_right_after_the_welcome_is_not_called_connected
         adapter = make(server, nickserv_password="pw")
         assert await adapter.connect() is False
         assert (adapter.fatal_error_code, adapter.fatal_error_retryable) == ("connection_lost", True)
+
+
+@pytest.mark.asyncio
+async def test_the_bot_takes_its_name_back_once_it_is_free(make):
+    """After a lost connection the server can still hold the old one, so the login lands on ``hermes_``."""
+    held = True
+
+    async def serve(reader, writer):
+        nonlocal held
+        registered = False
+        while line := (await reader.readline()).decode().strip():
+            if line.startswith("NICK "):
+                wanted = line[5:]
+                if held and wanted == "hermes":
+                    writer.write(b":srv 433 * hermes :Nickname is already in use\r\n")
+                elif registered:
+                    writer.write(f":hermes_!u@h NICK :{wanted}\r\n".encode())
+                else:
+                    registered = True
+                    writer.write(f":srv 001 {wanted} :Welcome\r\n".encode())
+            elif line.startswith("JOIN "):
+                writer.write(b"PING :one\r\n")
+            elif line == "PONG :one":
+                held = False
+                writer.write(b"PING :two\r\n")
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    server_port = server.sockets[0].getsockname()[1]
+    adapter = make(type("Port", (), {"port": server_port}))
+    try:
+        assert await adapter.connect() is True
+        assert adapter._current_nick == "hermes_"
+        async with asyncio.timeout(5):
+            while adapter._current_nick != "hermes":
+                await asyncio.sleep(0.02)
+        assert adapter._nick_taken is False
+    finally:
+        await adapter.disconnect()
+        server.close()
