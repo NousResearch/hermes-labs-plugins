@@ -528,6 +528,32 @@ class TestSend:
 
 class TestInboundMessages:
     @pytest.mark.asyncio
+    async def test_failed_downloads_and_quoted_files_reach_the_agent(self, monkeypatch):
+        from wecom_plugin.adapter import WeComAdapter
+
+        adapter = WeComAdapter(PlatformConfig(enabled=True, extra={"dm_policy": "allowlist", "allow_from": ["*"]}))
+        adapter._text_batch_delay_seconds = 0
+        adapter.handle_message = AsyncMock()
+        monkeypatch.setattr(adapter, "_download_remote_bytes", AsyncMock(side_effect=RuntimeError("expired")))
+
+        async def receive(msgid, **body):
+            await adapter._on_message({"headers": {"req_id": msgid}, "body": {
+                "msgid": msgid, "chattype": "single", "from": {"userid": "user-1"}, **body}})
+            return adapter.handle_message.await_args.args[0]
+
+        event = await receive("file", msgtype="file", file={"filename": "report.pdf", "url": "https://example.com/x"})
+        assert "report.pdf" in event.text and "could not be downloaded" in event.text
+
+        # The usual voice message is only a transcript: nothing was lost, so there is no note.
+        event = await receive("voice", msgtype="voice", voice={"content": "hello"})
+        assert event.text == "hello"
+
+        event = await receive("quote", msgtype="text", text={"content": "/summarize"}, quote={
+            "msgtype": "appmsg", "appmsg": {"title": "plan.pdf", "file": {"url": "https://example.com/y"}}})
+        assert event.reply_to_text == "plan.pdf"
+        assert event.text.startswith("/summarize\n") and "(plan.pdf)" in event.text
+
+    @pytest.mark.asyncio
     async def test_on_message_builds_event(self):
         from wecom_plugin.adapter import WeComAdapter
 
