@@ -12,7 +12,7 @@ author: Nous Research
 homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/irc
 requires_env:
   - name: IRC_SERVER
-    description: "IRC server hostname (e.g. irc.libera.chat)"
+    description: "IRC server hostname (e.g. irc.example.org)"
     prompt: "IRC server"
     password: false
   - name: IRC_CHANNEL

@@ -41,6 +41,8 @@ _LOGIN_REFUSED = {
 # idle client every minute or two, so a healthy link never stays silent this long.
 _IDLE_SECONDS = 120.0
 _PONG_SECONDS = 60.0  # then our own PING must bring something back
+_LIBERA_WARNING = ("Libera.Chat does not allow autonomous AI clients and may ban this bot. Use your own IRC server "
+                   "(for example Ergo) or a network that permits them.")
 _EOF = object()  # _standalone_send: server closed the connection
 _MARKDOWN_RULES = (
     *EMPHASIS_RULES,
@@ -78,6 +80,11 @@ def _ms_id() -> str:
 def _env_or_extra(extra: dict, env: str, key: str, default: Any = "") -> Any:
     """Env var overrides config.yaml ``extra``."""
     return _get_scoped_secret(env) or extra.get(key, default)
+
+
+def _is_libera(server: str) -> bool:
+    host = server.strip().rstrip(".").lower()
+    return host == "libera.chat" or host.endswith(".libera.chat")
 
 
 def _use_tls(extra: dict) -> bool:
@@ -183,6 +190,8 @@ class IRCAdapter(BasePlatformAdapter):
         if not self.server or not self.channel:
             logger.error("IRC: server and channel must be configured")
             return self._fail("config_missing", "IRC_SERVER and IRC_CHANNEL must be set", retryable=False)
+        if _is_libera(self.server):
+            logger.warning("IRC: %s", _LIBERA_WARNING)
         # Prevent two profiles from using the same IRC identity
         if not self._acquire_platform_lock("irc", f"{self.server}:{self.nickname}", f"IRC identity {self.nickname}@{self.server}"):
             return False
@@ -435,10 +444,12 @@ def interactive_setup() -> None:
     if declines_reconfigure("IRC", "Reconfigure IRC?", "IRC_SERVER"):
         return
     info("Connect Hermes to an IRC network. Uses Python stdlib — no extra packages needed.",
-         "   Works with Libera.Chat, OFTC, your own ZNC/InspIRCd, etc.")
+         "   Use your own server (Ergo, InspIRCd) or a network that permits AI clients. Libera.Chat does not.")
     print()
-    if not _required("IRC server hostname (e.g. irc.libera.chat)", "IRC_SERVER", existing_server or "", "Server"):
+    if not _required("IRC server hostname (e.g. irc.example.org)", "IRC_SERVER", existing_server or "", "Server"):
         return
+    if _is_libera(get_env_value("IRC_SERVER") or ""):
+        print_warning(_LIBERA_WARNING)
     use_tls = prompt_yes_no("Use TLS (recommended)?", True)
     save_env_value("IRC_USE_TLS", "true" if use_tls else "false")
     default_port = "6697" if use_tls else "6667"
