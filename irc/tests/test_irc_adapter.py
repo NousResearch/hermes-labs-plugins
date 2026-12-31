@@ -1,22 +1,17 @@
 """Tests for the IRC platform adapter plugin."""
 
 import asyncio
+import importlib
 import pytest
 from unittest.mock import AsyncMock
 
-from tests.gateway._plugin_adapter_loader import load_plugin_adapter
-
-# Load plugins/platforms/irc/adapter.py under a unique module name
-# (plugin_adapter_irc) so it cannot collide with other plugin adapters
-# loaded by sibling tests in the same process.
-_irc_mod = load_plugin_adapter("irc")
+_irc_mod = importlib.import_module("irc_plugin.adapter")
 
 _parse_irc_message = _irc_mod._parse_irc_message
 _extract_nick = _irc_mod._extract_nick
 IRCAdapter = _irc_mod.IRCAdapter
 check_requirements = _irc_mod.check_requirements
 validate_config = _irc_mod.validate_config
-register = _irc_mod.register
 _standalone_send = _irc_mod._standalone_send
 is_connected = _irc_mod.is_connected
 _env_enablement = _irc_mod._env_enablement

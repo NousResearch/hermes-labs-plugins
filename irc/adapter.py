@@ -14,17 +14,18 @@ import re
 import ssl
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from gateway.platforms._shared import (
     coerce_port, get_scoped_secret as _get_scoped_secret, seed_extra_from_env as _seed_extra_from_env, send_error
 )
-from agent.i18n import t
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.helpers import (
     EMPHASIS_RULES, MD_LINK_LABEL, cancel_task, link_label_and_url, strip_prose_markdown)
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.config import Platform
+
+from ._i18n import t
 
 
 logger = logging.getLogger(__name__)
@@ -197,7 +198,7 @@ class IRCAdapter(BasePlatformAdapter):
         self._mark_disconnected()
         if self._writer and not self._writer.is_closing():
             with contextlib.suppress(Exception):
-                await self._send_raw("QUIT :" + t("platform.irc.quit_message"))
+                await self._send_raw("QUIT :" + t("quit_message"))
                 await asyncio.sleep(0.5)
             with contextlib.suppress(Exception):
                 self._writer.close()
@@ -335,7 +336,7 @@ class IRCAdapter(BasePlatformAdapter):
                                                message_id=uuid.uuid4().hex, timestamp=datetime.datetime.now()))
 
 
-# ── Plugin registration ──────────────────────────────────────────────────────
+# ── Plugin hooks ──────────────────────────────────────────────────────
 
 def check_requirements() -> bool:
     """Check if IRC is configured via env (server + channel; no pip packages needed)."""
@@ -350,8 +351,8 @@ def validate_config(config) -> bool:
 
 def interactive_setup() -> None:
     """`hermes gateway setup` flow (lazy hermes_cli imports keep the plugin importable outside the CLI)."""
-    from hermes_cli.setup import (
-        prompt, prompt_yes_no, save_env_value, get_env_value, print_header, print_info, print_warning, print_success)
+    from hermes_cli.cli_output import print_header, print_info, print_success, print_warning, prompt, prompt_yes_no
+    from hermes_cli.config import get_env_value, save_env_value
     from hermes_cli.setup_platforms import declines_reconfigure
 
     def info(*lines: str) -> None:
@@ -580,7 +581,7 @@ async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Op
             await asyncio.sleep(0.3)
         if not lines:
             return _sa_error("empty message after stripping")
-        await conn.raw("QUIT :" + t("platform.irc.standalone_quit"))
+        await conn.raw("QUIT :" + t("standalone_quit"))
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(reader.read(1024), timeout=2.0)
         return {"success": True, "message_id": _ms_id()}
@@ -591,36 +592,3 @@ async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Op
         return send_error(f"IRC standalone send failed: {e}")
     finally:
         await conn.close()
-
-
-def register(ctx):
-    """Plugin entry point: called by the Hermes plugin system."""
-    ctx.register_platform(
-        name="irc",
-        dashboard_description="Relay messages between an IRC channel (or DMs) and Hermes.",
-        docs_url="https://hermes-agent.nousresearch.com/docs/user-guide/messaging/irc",
-        label="IRC",
-        adapter_factory=IRCAdapter,
-        check_fn=check_requirements,
-        # ACTIVE lazy-installer — create_adapter() calls this when check_fn is False, right before the
-        # gateway connects Teams (#79812).
-        validate_config=validate_config,
-        is_connected=is_connected,
-        required_env=["IRC_SERVER", "IRC_CHANNEL", "IRC_NICKNAME"],
-        install_hint="No extra packages needed (stdlib only)",
-        setup_fn=interactive_setup,
-        env_enablement_fn=_env_enablement,  # env-only setups show in gateway status
-        cron_deliver_env_var="IRC_HOME_CHANNEL",  # defaults to IRC_CHANNEL (see _env_enablement)
-        standalone_sender_fn=_standalone_send,  # cron running separately from the gateway
-        allowed_users_env="IRC_ALLOWED_USERS",
-        allow_all_env="IRC_ALLOW_ALL_USERS",
-        max_message_length=450,  # IRC line limit after protocol overhead
-        emoji="💬",
-        pii_safe=False,  # IRC doesn't have phone numbers to redact
-        allow_update_command=True,
-        platform_hint=(
-            "You are chatting via IRC. IRC does not support markdown formatting "
-            "— use plain text only. Messages are limited to ~450 characters per "
-            "line (long messages are automatically split). In channels, users "
-            "address you by prefixing your nick. Keep responses concise and "
-            "conversational."))

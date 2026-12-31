@@ -1,6 +1,7 @@
 """Distinct IRC lines must remain distinct inputs in the gateway's durable FIFO."""
 
 import asyncio
+import importlib
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +13,6 @@ from gateway.run import GatewayRunner
 from gateway.session_authority import SessionAuthority, initialize_session_authority
 from gateway.session_ingress_context import native_callback
 from hermes_constants import get_hermes_home
-from tests.gateway._plugin_adapter_loader import load_plugin_adapter
 
 
 @pytest.mark.asyncio
@@ -20,16 +20,11 @@ from tests.gateway._plugin_adapter_loader import load_plugin_adapter
 async def test_same_millisecond_irc_lines_get_separate_admissions(monkeypatch, texts):
     home = get_hermes_home()
     monkeypatch.setenv("IRC_ALLOWED_USERS", "sender")
-    module = load_plugin_adapter("irc")
+    module = importlib.import_module("irc_plugin.adapter")
+    register = importlib.import_module("irc_plugin.register")
     registry = PlatformRegistry()
     monkeypatch.setattr(platform_registry, "platform_registry", registry)
-    module.register(
-        SimpleNamespace(
-            register_platform=lambda **kwargs: registry.register(
-                PlatformEntry(**kwargs)
-            )
-        )
-    )
+    registry.register(PlatformEntry(**register.platform_kwargs()))
     # Freeze only this adapter's clock, not asyncio's scheduling clock.
     monkeypatch.setattr(module, "time", SimpleNamespace(time=lambda: 1_700_000_000.0))
     monkeypatch.setattr(SessionAuthority, "_schedule", lambda self, ref: None)

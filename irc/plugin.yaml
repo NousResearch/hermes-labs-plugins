@@ -1,15 +1,15 @@
-name: irc-platform
+name: irc
 label: IRC
 kind: platform
-version: 1.0.0
+version: 2.0.0
 description: >
-  IRC gateway adapter for Hermes Agent.
+  IRC gateway adapter for Hermes Agent (Hermes Labs plugin: built by
+  Nous Research, not supported). Formerly built into Hermes core.
   Connects to an IRC server and relays messages between an IRC channel
   (or DMs) and the Hermes agent.  No external dependencies — uses
   Python's stdlib asyncio for the IRC protocol.
 author: Nous Research
-# ``requires_env`` entries are surfaced in ``hermes config`` UI via the
-# platform-plugin env var injector in ``hermes_cli/config.py``.
+homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/irc
 requires_env:
   - name: IRC_SERVER
     description: "IRC server hostname (e.g. irc.libera.chat)"
