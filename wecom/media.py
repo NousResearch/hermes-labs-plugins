@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
 
-from gateway.platforms.base import SendResult, cache_document_from_bytes_async, cache_image_from_bytes_async
+from gateway.platforms.base import SendResult, cache_document_from_bytes_async, cache_image_from_bytes_async, safe_url_for_log
 
 from ._i18n import t
 from .streaming import STREAM_NOT_SUBSCRIBED_ERRCODE
@@ -139,7 +139,10 @@ class WeComMediaMixin:
             step = "decrypt"
             raw = self._decrypt_file_bytes(raw, aes_key) if aes_key else raw
         except Exception as exc:
-            logger.warning("[%s] Failed to %s %s (host=%s): %s (media_keys=%s)", self.name, step, kind, urlparse(url).hostname, exc, sorted(media.keys()))
+            # Never the exception text: httpx puts the whole signed download link in it.
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            logger.warning("[%s] Failed to %s %s from %s: %s%s (media_keys=%s)", self.name, step, kind, safe_url_for_log(url),
+                           type(exc).__name__, f" HTTP {status}" if status else "", sorted(media.keys()))
             return None
         content_type = str(headers.get("content-type") or "").split(";", 1)[0].strip() or "application/octet-stream"
         if kind in ("video", "voice") and content_type == "application/octet-stream":
@@ -152,7 +155,7 @@ class WeComMediaMixin:
         # Images: never forward the CDN's generic octet-stream label — downstream classifiers
         # reject non-image MIMEs; derive it from the resolved extension instead.
         image_mime = content_type if content_type.startswith("image/") else ""
-        return await self._store_media(kind, raw, ext, image_mime, self._guess_filename(url, headers.get("content-disposition"), content_type), content_type, f" from {url}")
+        return await self._store_media(kind, raw, ext, image_mime, self._guess_filename(url, headers.get("content-disposition"), content_type), content_type, f" from {safe_url_for_log(url)}")
 
     async def _store_media(self, kind, raw, ext, image_mime, filename, doc_mime, origin) -> Optional[tuple[str, str]]:
         """Cache bytes as an image (``kind == "image"``) or a document; returns (path, mime)."""
@@ -238,7 +241,7 @@ class WeComMediaMixin:
         from tools.url_safety import create_ssrf_safe_async_client, is_safe_url
         from . import adapter as _adapter_mod
         if not is_safe_url(url):
-            raise ValueError(f"Blocked unsafe URL (SSRF protection): {url[:80]}")
+            raise ValueError(f"Blocked unsafe URL (SSRF protection): {safe_url_for_log(url)}")
         if not _adapter_mod.HTTPX_AVAILABLE:
             raise RuntimeError("httpx is required for WeCom media download")
         client = self._http_client or create_ssrf_safe_async_client(timeout=30.0, follow_redirects=True, event_hooks={"response": [ssrf_redirect_guard]})
