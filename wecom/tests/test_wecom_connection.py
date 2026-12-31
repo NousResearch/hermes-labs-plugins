@@ -92,3 +92,16 @@ async def test_a_message_without_an_acknowledgement_is_never_sent_again(server, 
     result = await asyncio.wait_for(sending, 10)
     assert not result.success and not result.retryable
     assert server.messages == 1
+
+
+@pytest.mark.asyncio
+async def test_a_group_known_before_a_reconnect_still_gets_files_and_messages(server, adapter, tmp_path):
+    await server.push_text("g1", "hi", req_id="before", group=True)
+    await _until(lambda: "g1" in adapter._last_chat_req_ids)
+    await server.current.close()
+    await _until(lambda: len(server.subscribed_at) == 2 and adapter._ws is not None and not adapter._ws.closed)
+    report = tmp_path / "report.txt"
+    report.write_text("a report")
+    result = await adapter.send_document("g1", str(report))
+    assert result.success, result.error
+    assert server.delivered == [("g1", "file", "media-1")]

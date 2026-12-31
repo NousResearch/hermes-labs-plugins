@@ -307,6 +307,9 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                     await self._open_connection()
                     backoff_idx = 0
                     self._mark_connected()
+                    # Inbound req_ids belong to the old connection; replying to one fails with 846605.
+                    self._reply_req_ids.clear()
+                    self._last_chat_req_ids.clear()
                     logger.info("[%s] Reconnected", self.name)
                 except Exception as reconnect_exc:
                     logger.warning("[%s] Reconnect failed: %s", self.name, reconnect_exc)
