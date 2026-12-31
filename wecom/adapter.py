@@ -672,7 +672,10 @@ def qr_scan_for_bot_info(*, timeout_seconds: int = _QR_POLL_TIMEOUT) -> Optional
     def _get_json(url: str, timeout: int) -> dict[str, Any]:
         req = urllib.request.Request(url, headers={"User-Agent": "HermesAgent/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            data = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("expected JSON object from WeCom endpoint")
+        return data
 
     def _fail(log_msg: str, detail: Any, shown: Any) -> None:
         logger.error(log_msg, detail)
