@@ -162,18 +162,21 @@ def extract_media(message: Any) -> tuple[MessageType, list[str], list[str]]:
     return msg_type, media_urls, media_types
 
 
-def collect_download_codes(message: Any) -> list[tuple[Any, str]]:
-    """Return ``(container, key)`` pairs whose download code should be resolved to a URL."""
-    codes: list[tuple[Any, str]] = []
-    img_content = getattr(message, "image_content", None)
-    if img_content and getattr(img_content, "download_code", None):
-        codes.append((img_content, "download_code"))
-    rich_text = getattr(message, "rich_text_content", None)
-    for item in (getattr(rich_text, "rich_text_list", []) or []) if rich_text else []:
+def collect_download_codes(message: Any) -> list[tuple[Any, str, list[str]]]:
+    """Return ``(container, key, codes)`` per attachment. A picture can carry several codes for the same file: they
+    are tried in order and the result goes to ``container[key]``, the one place ``extract_media`` reads."""
+    codes: list[tuple[Any, str, list[str]]] = []
+
+    def add(container: Any, key: str, *candidates: Any) -> None:
+        if found := [code for code in candidates if isinstance(code, str) and code]:
+            codes.append((container, key, found))
+
+    if img_content := getattr(message, "image_content", None):
+        add(img_content, "download_code", getattr(img_content, "download_code", None), getattr(img_content, "picture_download_code", None))
+    for item in _rich_list(message) or ():
         if isinstance(item, dict):
-            codes.extend((item, key) for key in ("downloadCode", "pictureDownloadCode", "download_code") if item.get(key))
+            add(item, "downloadCode", *(item.get(key) for key in ("downloadCode", "pictureDownloadCode", "download_code")))
     if (getattr(message, "message_type", "") or "") in ("file", "image", "video"):
-        ext_content = _ext_content(message)
-        if ext_content and ext_content.get("downloadCode"):
-            codes.append((ext_content, "downloadCode"))
+        if ext_content := _ext_content(message):
+            add(ext_content, "downloadCode", ext_content.get("downloadCode"))
     return codes
