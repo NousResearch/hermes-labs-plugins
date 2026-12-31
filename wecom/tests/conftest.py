@@ -95,6 +95,7 @@ def _isolated_hermes_home(tmp_path, monkeypatch):
     home = tmp_path / ".hermes-home"
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("HERMES_GATEWAY_LOCK_DIR", str(home / "locks"))
     for name in [n for n in os.environ if n.startswith(_ENV_PREFIXES)]:
         monkeypatch.delenv(name, raising=False)
     yield home
