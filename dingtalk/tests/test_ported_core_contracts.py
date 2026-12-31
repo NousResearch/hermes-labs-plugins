@@ -121,6 +121,23 @@ def test_standalone_send_reaches_the_named_chat_or_fails(robot_api, chat_id, rec
     assert json.loads(sent["msgParam"])["text"] == "for this chat only"
 
 
+def test_gateway_send_without_a_session_webhook_uses_the_robot_api(robot_api):
+    """After a restart, or once the webhook expired, a scheduled message has no session webhook (#40818)."""
+    import httpx
+
+    from dingtalk_plugin.adapter import DingTalkAdapter
+
+    async def run():
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True, extra={"client_id": "id", "client_secret": "secret"}))
+        adapter._http_client, adapter._get_access_token = httpx.AsyncClient(), AsyncMock(return_value="token")
+        return [await adapter.send(chat_id, "scheduled") for chat_id in (GROUP, DM, UNSEEN)]
+
+    group, direct, unseen = asyncio.run(run())
+    assert group.success and direct.success
+    assert robot_api["batchSend"]["userIds"] == ["alice"]
+    assert not unseen.success and "robot does not exist" in unseen.error
+
+
 def _bare_adapter(extra=None):
     from dingtalk_plugin.adapter import DingTalkAdapter
 

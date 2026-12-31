@@ -166,8 +166,8 @@ display:
 - **"DINGTALK_CLIENT_ID and DINGTALK_CLIENT_SECRET required"**: set both in `.env` (or `extra`).
 - **"dingtalk-stream cannot open its websocket"**: the installed `websockets` does not match
   `dingtalk-stream` 0.24.3; reinstall the plugin.
-- **"No session_webhook available"**: the reply came after the inbound message's webhook expired (or a
-  restart); send a new message.
+- **"DingTalk refused the message to ..."**: a message that is not a reply was rejected; the text in brackets is
+  DingTalk's own reason. Check the robot's send permission and that it is in the group (see step 4).
 
 ## Disclosure
 
