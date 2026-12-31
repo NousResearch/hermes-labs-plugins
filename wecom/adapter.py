@@ -416,6 +416,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
             body = body_dict or {}
             if "disconnected_event" in (_dict_or_empty(body, "event").get("eventtype"), body.get("event_type")):
                 raise WeComTakenOver("another connection took over this bot")
+        elif not cmd and req_id.startswith(f"{APP_CMD_PING}-"):
+            logger.debug("[%s] Heartbeat acknowledged: req_id=%s", self.name, req_id)
         elif cmd != APP_CMD_PING:
             logger.info("[%s] Unrouted websocket payload dropped: cmd=%r req_id=%s body_keys=%s", self.name, cmd or "(empty)", req_id or "(none)", list(body_dict.keys()) if body_dict is not None else None)
 
