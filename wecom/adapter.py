@@ -178,6 +178,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         self._last_chat_req_ids: dict[str, str] = {}
         self._last_forced_reconnect_at: Optional[float] = None  # monotonic; see _force_reconnect_on_stale_subscription
         self._down_since: Optional[float] = None  # monotonic start of the current outage
+        self._one_off = False  # a `hermes send` process: borrows the bot for a moment, so it neither needs nor takes the lock
         self._subscribed_at, self._takeovers = 0.0, 0  # monotonic; consecutive contested takeovers
         # Turns keyed f"{chat_id}:{req_id|turn_id}"; expired chats clear on the next inbound req_id.
         self._stream_turns: dict[str, StreamTurn] = {}
@@ -196,6 +197,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                 return self._startup_failure("wecom_missing_dependency", f"WeCom startup failed: {dep} not installed", "[%s] %s. Run: pip install %s", dep)
         if not self._bot_id or not self._secret:
             return self._startup_failure("wecom_missing_credentials", "WeCom startup failed: WECOM_BOT_ID and WECOM_SECRET are required", "[%s] %s")
+        if not self._one_off and not self._acquire_platform_lock("wecom-bot-id", self._bot_id, "WeCom bot"):
+            return False
         try:
             # Tighter keepalive so idle CLOSE_WAIT drains promptly.
             # See #18451.
@@ -247,8 +250,9 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
             setattr(self, attr, None)
 
     async def _teardown(self) -> None:
-        """_cleanup_ws, then close the httpx client."""
+        """_cleanup_ws, then close the httpx client and give up the bot lock."""
         await self._cleanup_ws()
+        self._release_platform_lock()
         if self._http_client:
             await self._http_client.aclose()
             self._http_client = None
@@ -874,6 +878,7 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
         return send_error("WeCom requirements not met. Need aiohttp + WECOM_BOT_ID/SECRET.")
     try:
         adapter = WeComAdapter(pconfig)
+        adapter._one_off = True
         if not await adapter.connect():
             return send_error(f"WeCom: failed to connect - {getattr(adapter, 'fatal_error_message', None) or 'unknown error'}")
         try:

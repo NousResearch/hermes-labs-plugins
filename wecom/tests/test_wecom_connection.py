@@ -132,3 +132,20 @@ async def test_two_gateways_stop_kicking_each_other(server, adapter, monkeypatch
         await asyncio.sleep(1)
         assert len(server.subscribed_at) == 4
         assert (await other.send("u1", "from the other gateway")).success
+
+
+@pytest.mark.asyncio
+async def test_a_bot_held_by_another_gateway_process_is_not_taken_over(server, monkeypatch):
+    from wecom_plugin.adapter import WeComAdapter, _standalone_send
+
+    held = {"pid": 4242, "hermes_home": "/another/home"}
+    monkeypatch.setattr("gateway.status.acquire_scoped_lock", lambda scope, identity, metadata=None: (False, held))
+    config = PlatformConfig(enabled=True, extra={"bot_id": "bot", "secret": "secret", "websocket_url": server.url})
+    gateway = WeComAdapter(config)
+    assert not await gateway.connect()
+    assert gateway.fatal_error_code == "wecom-bot-id_lock" and "4242" in gateway.fatal_error_message
+    assert server.subscribed_at == []
+
+    # `hermes send` keeps working next to a running gateway, which comes back after the takeover.
+    assert (await _standalone_send(config, "u1", "hello")).get("success")
+    assert server.delivered == [("u1", "markdown", "hello")]
