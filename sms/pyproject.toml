@@ -1,6 +1,6 @@
 [project]
 name = "hermes-sms"
-version = "2.1.1"
+version = "2.1.2"
 description = "SMS (Twilio) gateway platform for Hermes Agent (Hermes Labs plugin, unsupported)"
 readme = "README.md"
 license = { text = "MIT" }

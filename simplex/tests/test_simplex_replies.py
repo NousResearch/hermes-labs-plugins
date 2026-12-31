@@ -2,7 +2,6 @@
 
 import contextlib
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -28,13 +27,31 @@ def texts(daemon):
 
 
 def test_replies_are_not_streamed_into_a_chat_that_cannot_edit():
-    from gateway.run import GatewayRunner
+    assert SimplexAdapter.SUPPORTS_MESSAGE_EDITING is False  # what core asks before it streams a reply
 
-    adapter = SimplexAdapter(PlatformConfig(enabled=True, extra={"ws_url": "ws://127.0.0.1:1"}))
-    source = adapter.build_source(chat_id="4", user_id="4")
-    with pytest.raises(RuntimeError, match="skip streaming"):
-        object.__new__(GatewayRunner)._build_stream_consumer_config(
-            source, SimpleNamespace(cursor="|"), adapter, on_missing_cursor="raise")
+
+@pytest.mark.asyncio
+async def test_a_refused_text_of_a_long_reply_can_be_sent_later_without_repeating_the_others(monkeypatch):
+    """Core sends the rest of a split reply by asking ``send_chunks``'s callback for the failed text again."""
+    asked, refused = [], []
+
+    async def send_chunks(parts, deliver):
+        for part in parts:
+            asked.append((await deliver(part)).success)
+            if not asked[-1]:
+                asked.append((await deliver(part)).success)
+    monkeypatch.setattr(_simplex, "send_chunks", send_chunks)
+
+    def busy_once(cmd):
+        if "(2/3)" in cmd and not refused:
+            refused.append(cmd)
+            return {"type": "chatCmdError", "chatError": {"type": "errorStore", "storeError": {"type": "dbBusyError"}}}
+        return daemon.accept(cmd)
+
+    async with FakeDaemon(reply=busy_once) as daemon, connected(daemon) as adapter:
+        await adapter.send("4", "word " * 4000)
+        assert asked == [True, False, True, True]
+        assert [text[-5:] for text in texts(daemon)] == ["(1/3)", "(2/3)", "(3/3)", "(2/3)"]
 
 
 @pytest.mark.plugin_registry

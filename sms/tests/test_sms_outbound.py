@@ -1,7 +1,6 @@
 """Outbound SMS against a stand-in for the Twilio REST API on 127.0.0.1."""
 
 import contextlib
-from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
@@ -11,7 +10,7 @@ from gateway.config import PlatformConfig
 
 
 @contextlib.asynccontextmanager
-async def twilio(monkeypatch, **env):
+async def twilio(monkeypatch, status=201, **env):
     """Yields the list of forms Twilio received."""
     import sms_plugin.adapter as sms
 
@@ -19,7 +18,7 @@ async def twilio(monkeypatch, **env):
 
     async def messages(request):
         forms.append(dict(await request.post()))
-        return web.json_response({"sid": f"SM{len(forms)}"}, status=201)
+        return web.json_response({"sid": f"SM{len(forms)}"}, status=status)
     app = web.Application()
     app.router.add_post("/{account}/Messages.json", messages)
     for name, value in {"TWILIO_ACCOUNT_SID": "AC1", "TWILIO_AUTH_TOKEN": "tok", "TWILIO_PHONE_NUMBER": "+15550000000",
@@ -67,11 +66,19 @@ def test_a_mistyped_webhook_port_does_not_keep_sms_from_starting(monkeypatch):
 
 
 def test_replies_are_not_streamed_into_texts_that_cannot_be_edited():
-    from gateway.run import GatewayRunner
     from sms_plugin.adapter import SmsAdapter
 
-    adapter = SmsAdapter(PlatformConfig(enabled=True))
-    source = adapter.build_source(chat_id="+15550000001", user_id="+15550000001")
-    with pytest.raises(RuntimeError, match="skip streaming"):
-        object.__new__(GatewayRunner)._build_stream_consumer_config(
-            source, SimpleNamespace(cursor="|"), adapter, on_missing_cursor="raise")
+    assert SmsAdapter.SUPPORTS_MESSAGE_EDITING is False  # what core asks before it streams a reply
+
+
+@pytest.mark.asyncio
+async def test_a_text_twilio_refused_is_reported_as_not_delivered(monkeypatch):
+    from gateway.platforms import helpers
+
+    if not hasattr(helpers, "failed_send"):
+        pytest.skip("this core does not repeat a failed text")
+    from sms_plugin.adapter import SmsAdapter
+
+    async with twilio(monkeypatch, status=503):
+        result = await SmsAdapter(PlatformConfig(enabled=True)).send("+15550000001", "hi")
+    assert not result.success and result.raw_response["never_landed"]

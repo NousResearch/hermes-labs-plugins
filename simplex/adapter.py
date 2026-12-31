@@ -173,7 +173,8 @@ def _send_result(resp: dict) -> SendResult:
     if resp.get("type") == "chatCmdError":
         error = _as_dict(resp.get("chatError"))
         detail = next((d for k in ("errorType", "storeError", "agentError") if (d := _as_dict(error.get(k)))), error)
-        return SendResult(success=False, error=f"SimpleX refused the message: {detail.get('type') or 'unknown error'}")
+        return SendResult(success=False, error=f"SimpleX refused the message: {detail.get('type') or 'unknown error'}",
+                          raw_response={"never_landed": True})  # cores that can repeat one text of a split reply read this
     items = resp.get("chatItems")
     meta = _as_dict(_as_dict(_as_dict(items[0]).get("chatItem")).get("meta")) if isinstance(items, list) and items else {}
     return SendResult(success=True, message_id=str(meta["itemId"]) if meta.get("itemId") is not None else None)
@@ -859,7 +860,14 @@ class SimplexAdapter(BasePlatformAdapter):
         notes or documents. A text the daemon neither accepted nor refused in time counts as sent, without a
         message ID: sending it again could deliver it twice."""
         media_paths: list[str] = []
-        parts: list = []  # in order: the reply to each text part (or why it was not written), then the files
+        parts: list = []  # in order: each text with its first outcome (None: not written yet), then the files
+
+        async def write(chunk: str) -> asyncio.Future | SendResult:
+            try:
+                return await self._start_command(_send_cmd(chat_id, [{"msgContent": {"type": "text", "text": chunk}}]))
+            except ConnectionError as e:
+                return SendResult(success=False, error=str(e), retryable=True, raw_response={"never_left": True, "never_landed": True})
+
         # Texts leave in call order: one without a tag must not overtake one whose files are being checked.
         async with self._text_order.setdefault(chat_id, asyncio.Lock()):
             if "MEDIA:" in content:
@@ -874,18 +882,17 @@ class SimplexAdapter(BasePlatformAdapter):
                 except (Exception, SystemExit) as exc:  # health: allow BLE001 -- the text still goes out (a config backend outage is a SystemExit)
                     logger.warning("SimpleX: cannot apply a profile's delivery policy, sending the text without its files: %s", exc)
             for chunk in self.truncate_message(content, self.MAX_MESSAGE_LENGTH, _json_text_len) if content else ():
-                try:
-                    parts.append(await self._start_command(
-                        _send_cmd(chat_id, [{"msgContent": {"type": "text", "text": chunk}}])))
-                except ConnectionError as e:
-                    parts.append(SendResult(success=False, error=str(e), retryable=True))
-                    break
+                # Nothing is written after a text that was not: it would arrive ahead of it.
+                stopped = parts and not isinstance(parts[-1][1], asyncio.Future)
+                parts.append([chunk, None if stopped else await write(chunk)])
 
         async def deliver(part) -> SendResult:
-            if isinstance(part, SendResult):
-                return part
-            if isinstance(part, asyncio.Future):
-                resp = await self._reply(part, _SEND_REPLY_SECONDS)
+            if isinstance(part, list):
+                # An outcome counts once: asked for this text again (a core that sends the rest later), write it again.
+                sent, part[1] = part[1] or await write(part[0]), None
+                if isinstance(sent, SendResult):
+                    return sent
+                resp = await self._reply(sent, _SEND_REPLY_SECONDS)
                 return SendResult(success=True) if resp is None else _send_result(resp)
             is_voice = os.path.splitext(part)[1].lower() in _VOICE_TAG_EXTS
             return await (self.send_voice if is_voice else self.send_document)(chat_id, part)
