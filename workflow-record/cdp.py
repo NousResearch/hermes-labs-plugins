@@ -154,7 +154,12 @@ async def record_over_cdp(
                 remaining = deadline - loop.time()
                 if remaining <= 0:
                     raise TimeoutError(f"CDP {method} timed out")
-                reply = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
+                try:
+                    reply = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
+                except ValueError:
+                    continue
+                if not isinstance(reply, dict):
+                    continue
                 if reply.get("id") == call_id:
                     if "error" in reply:
                         raise RuntimeError(f"CDP {method} failed: {reply['error']}")
@@ -182,4 +187,9 @@ async def record_over_cdp(
                 raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
             except asyncio.TimeoutError:
                 continue
-            handle_cdp_message(json.loads(raw), events)
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(msg, dict):
+                handle_cdp_message(msg, events)
