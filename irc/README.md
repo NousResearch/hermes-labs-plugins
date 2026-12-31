@@ -103,7 +103,7 @@ hermes gateway start
 
 Check status with `hermes gateway status` — IRC connection state is reported there, including for env-only setups.
 
-If the server refuses the login (wrong server password, host not accepted, or a ban), the status shows that reason and Hermes stops retrying: fix the cause, then restart the gateway. A refused nickname is shown there too. It is retried, because some servers hold a nickname only for a while, and so is a connection that is only dropped or throttled. A connection that dies without closing (a router that forgets it, a Wi-Fi or VPN switch, sleep) is noticed within about three minutes and reconnected; messages sent to the bot in between are lost, because IRC does not store them.
+If the server refuses the login (wrong server password, host not accepted, or a ban), the status shows that reason and Hermes stops retrying: fix the cause, then restart the gateway. A server password that worked since the gateway started and is then refused is retried, after 30 seconds at first and at most every 5 minutes, because servers also refuse it while they restart. A refused nickname is shown there too. It is retried, because some servers hold a nickname only for a while, and so is a connection that is only dropped or throttled. A connection that dies without closing (a router that forgets it, a Wi-Fi or VPN switch, sleep) is noticed within about three minutes and reconnected; messages sent to the bot in between are lost, because IRC does not store them.
 
 ## Notes
 

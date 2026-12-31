@@ -48,6 +48,9 @@ _LIBERA_WARNING = ("Libera.Chat does not allow autonomous AI clients and may ban
                    "(for example Ergo) or a network that permits them.")
 # The server turned a JOIN down: no such channel, too many, full, invite-only, banned, key needed, nick not registered.
 _JOIN_REFUSED = {"403", "405", "471", "473", "474", "475", "477"}
+# Logins this process has seen accepted (hashes of :meth:`IRCAdapter._login`). Every reconnect builds a new adapter, so
+# the adapter itself cannot remember one.
+_accepted_logins: set[int] = set()
 _EOF = object()  # _standalone_send: server closed the connection
 _MARKDOWN_RULES = (
     *EMPHASIS_RULES,
@@ -217,6 +220,9 @@ class IRCAdapter(BasePlatformAdapter):
     @property
     def name(self) -> str:
         return "IRC"
+
+    def _login(self) -> int:
+        return hash((self.server.lower(), self.port, self.nickname, self.server_password))
 
     def _fail(self, code: str, message: str, *, retryable: bool) -> bool:
         self._set_fatal_error(code, message, retryable=retryable)
@@ -393,6 +399,7 @@ class IRCAdapter(BasePlatformAdapter):
                 await self._send_raw(f"NICK {self.nickname}")
         elif command == "001":  # RPL_WELCOME — registration complete
             self._registered = True
+            _accepted_logins.add(self._login())
             self._registration_event.set()
             if params:
                 self._current_nick = params[0]  # server may confirm our nick
@@ -402,9 +409,15 @@ class IRCAdapter(BasePlatformAdapter):
             code, message = _LOGIN_REFUSED.get(command, ("registration_closed", "IRC server refused the login"))
             if command == "432":  # the server now waits for another NICK, so no welcome follows
                 code, message = "nick_rejected", f"IRC server refused the nickname {self._current_nick} (check IRC_NICKNAME)"
+            passing = command not in _LOGIN_REFUSED
+            if command == "464" and self._login() in _accepted_logins:
+                # The same password worked before, so the server is likely restarting or its accounts are away. The
+                # gateway's retry queue tries again after 30 s, then ever slower up to 5 minutes.
+                passing, message = True, ("IRC server rejected the password it accepted earlier; Hermes keeps trying "
+                                          "(if it was changed, update IRC_SERVER_PASSWORD)")
             reason = params if command == "ERROR" else params[1:]  # a numeric's first parameter is our nick
             detail = f"{message}: {reason[-1]}" if reason else message
-            self._registration_error = self._registration_error or (code, detail, command not in _LOGIN_REFUSED)
+            self._registration_error = self._registration_error or (code, detail, passing)
             self._registration_event.set()
         elif command == "433" and not self._registered:  # ERR_NICKNAMEINUSE — retry: hermes_, hermes_1, hermes_2...
             self._nick_taken = True
