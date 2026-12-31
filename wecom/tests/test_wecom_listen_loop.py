@@ -131,8 +131,7 @@ async def test_a_socket_closed_between_frames_goes_to_the_reconnect_backoff(monk
 
 @pytest.mark.asyncio
 async def test_a_stop_during_the_read_ends_the_loop_without_a_reconnect(monkeypatch):
-    # A server kick (disconnected_event) or disconnect() clears _running, and the read loop returns: that
-    # return is the stop, not a closed socket.
+    # disconnect() clears _running, and the read loop returns: that return is the stop, not a closed socket.
     import wecom_plugin.adapter as wecom_module
 
     class OneFrame:
@@ -143,10 +142,10 @@ async def test_a_stop_during_the_read_ends_the_loop_without_a_reconnect(monkeypa
 
     adapter, sleeps, opened = _running_adapter(monkeypatch, OneFrame(), [])
 
-    async def kicked(data, is_binary):
+    async def stopped(data, is_binary):
         adapter._running = False
 
-    monkeypatch.setattr(adapter, "_handle_frame", kicked)
+    monkeypatch.setattr(adapter, "_handle_frame", stopped)
 
     await adapter._listen_loop()
 

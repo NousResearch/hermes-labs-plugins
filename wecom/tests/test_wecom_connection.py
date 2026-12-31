@@ -117,3 +117,18 @@ async def test_a_send_in_progress_ends_when_the_adapter_disconnects(server, adap
     await adapter.disconnect()
     with pytest.raises(RuntimeError, match="shutting down"):
         await asyncio.wait_for(sending, 5)
+
+
+@pytest.mark.asyncio
+async def test_two_gateways_stop_kicking_each_other(server, adapter, monkeypatch):
+    import wecom_plugin.adapter as wecom_module
+
+    monkeypatch.setattr(wecom_module, "TAKEOVER_BACKOFF", [0.2, 60])
+    adapter._subscribed_at -= 3600  # connected for a while
+    async with _connected(server) as other:
+        other._subscribed_at -= 3600
+        # Each comes back once after the short wait; the first to be kicked right after its return then stays away.
+        await _until(lambda: len(server.subscribed_at) == 4)
+        await asyncio.sleep(1)
+        assert len(server.subscribed_at) == 4
+        assert (await other.send("u1", "from the other gateway")).success
