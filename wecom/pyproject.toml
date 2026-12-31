@@ -1,6 +1,6 @@
 [project]
 name = "hermes-wecom"
-version = "2.0.1"
+version = "2.0.2"
 description = "WeCom (Enterprise WeChat) gateway platform for Hermes Agent: AI Bot and callback-app modes (Hermes Labs plugin, unsupported)"
 readme = "README.md"
 license = { text = "MIT" }
@@ -15,7 +15,7 @@ dependencies = [
   # ``wecom`` extra.
   "defusedxml>=0.7.1,<0.8",
   # AES-CBC for callback message crypto and inbound media decryption. Core's patched floor.
-  "cryptography>=50.0.0,<51",
+  "cryptography>=50.0.0,<52",
 ]
 
 [project.urls]
