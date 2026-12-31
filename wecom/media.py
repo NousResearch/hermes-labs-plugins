@@ -7,7 +7,11 @@ import base64
 import hashlib
 import logging
 import mimetypes
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, Optional
@@ -36,6 +40,11 @@ INBOUND_MEDIA_MAX_BYTES = 100 * 1024 * 1024
 UPLOAD_CHUNK_SIZE = 512 * 1024
 MAX_UPLOAD_CHUNKS = 100
 VOICE_SUPPORTED_MIMES = {"audio/amr"}
+VOICE_AMR_MIME = "audio/amr"
+_VOICE_AMR_MAGIC = b"#!AMR\n"
+_VOICE_TRANSCODE_ENV = "HERMES_WECOM_VOICE_TRANSCODE"
+_VOICE_TRANSCODE_TIMEOUT_S = 60
+_VOICE_TRANSCODE_DISABLED = {"0", "false", "no", "off"}
 
 _IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", ".png"), (b"\xff\xd8\xff", ".jpg"), ((b"GIF87a", b"GIF89a"), ".gif"))
 _MIME_PREFIX_KINDS = (("image/", "image"), ("video/", "video"), ("audio/", "voice"))
@@ -49,6 +58,59 @@ _TYPE_LIMITS = {"image": (IMAGE_MAX_BYTES, "platform.wecom.media.kind_image", "1
 
 def _size_verdict(final_type: str, *, reject: Optional[str] = None, downgrade: Optional[str] = None) -> dict[str, Any]:
     return {"final_type": final_type, "rejected": reject is not None, "reject_reason": reject, "downgraded": downgrade is not None, "downgrade_note": downgrade}
+
+
+def _voice_transcode_enabled() -> bool:
+    """Best-effort AMR transcode is on unless explicitly disabled via ``HERMES_WECOM_VOICE_TRANSCODE``."""
+    raw = str(os.environ.get(_VOICE_TRANSCODE_ENV) or "").strip().lower()
+    return raw not in _VOICE_TRANSCODE_DISABLED
+
+
+def _transcode_voice_to_amr(data: bytes, content_type: str = "", *, timeout: int = _VOICE_TRANSCODE_TIMEOUT_S) -> Optional[bytes]:
+    """Best-effort ffmpeg transcode of non-AMR audio to the AMR-NB WeCom voice bubbles require.
+
+    Mirrors core's ``transcode_to_ogg_opus`` best-effort contract: returns
+    validated ``#!AMR\\n`` bytes, or None when ffmpeg is missing, the encode
+    fails/times out, or the output is not AMR. The source bytes are never
+    touched: ffmpeg reads a scratch copy and writes a separate sidecar file.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not data:
+        return None
+    normalized_type = str(content_type or "").split(";", 1)[0].strip().lower()
+    input_suffix = mimetypes.guess_extension(normalized_type) or ".audio"
+    with tempfile.TemporaryDirectory(prefix="wecom_voice_amr_") as tmpdir:
+        src = Path(tmpdir) / f"source{input_suffix}"
+        dst = Path(tmpdir) / "voice.amr"
+        try:
+            src.write_bytes(data)
+        except OSError as exc:
+            logger.info("[wecom] voice transcode could not stage source: %s", exc)
+            return None
+        cmd = [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+            "-i", str(src), "-vn", "-ar", "8000", "-ac", "1",
+            "-c:a", "libopencore_amrnb", "-b:a", "12.2k",
+            "-f", "amr", str(dst),
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.info("[wecom] voice transcode to AMR failed: %s", exc)
+            return None
+        if proc.returncode != 0:
+            lines = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+            logger.info("[wecom] voice transcode to AMR failed (ffmpeg exit %s): %s", proc.returncode, (lines[-1] if lines else "")[:200])
+            return None
+        try:
+            amr = dst.read_bytes() if dst.is_file() else b""
+        except OSError as exc:
+            logger.info("[wecom] voice transcode output unreadable: %s", exc)
+            return None
+        if not amr.startswith(_VOICE_AMR_MAGIC) or len(amr) <= len(_VOICE_AMR_MAGIC):
+            logger.info("[wecom] voice transcode did not produce an AMR payload; keeping the original audio")
+            return None
+        return amr
 
 
 def _dict_at(container: dict[str, Any], key: str) -> dict[str, Any]:
@@ -303,9 +365,17 @@ class WeComMediaMixin:
         resolved_name = file_name or local_path.name
         return local_path.read_bytes(), self._normalize_content_type("", resolved_name), resolved_name
 
-    async def _prepare_outbound_media(self, media_source: str, file_name: Optional[str] = None) -> dict[str, Any]:
+    async def _prepare_outbound_media(self, media_source: str, file_name: Optional[str] = None, *, as_voice: bool = False) -> dict[str, Any]:
         data, content_type, resolved_name = await self._load_outbound_media(media_source, file_name=file_name)
         detected_type = self._detect_wecom_media_type(content_type)
+        if (as_voice and detected_type == "voice" and content_type not in VOICE_SUPPORTED_MIMES
+                and _voice_transcode_enabled()):
+            converted = _transcode_voice_to_amr(data, content_type)
+            if converted:
+                data = converted
+                content_type = VOICE_AMR_MIME
+                resolved_name = f"{Path(resolved_name).stem or 'voice'}.amr"
+                logger.info("[%s] transcoded outbound voice to AMR (%d bytes): %s", self.name, len(data), media_source)
         return {"data": data, "content_type": content_type, "file_name": resolved_name, "detected_type": detected_type, **self._apply_file_size_limits(len(data), detected_type, content_type)}
 
     async def _checked_request(self, cmd: str, body: dict[str, Any], operation: str) -> dict[str, Any]:
@@ -344,11 +414,11 @@ class WeComMediaMixin:
             logger.warning("[%s] Follow-up markdown send failed: %s", self.name, result.error)
         return result
 
-    async def _send_media_source(self, chat_id: str, media_source: str, caption: Optional[str] = None, file_name: Optional[str] = None, reply_to: Optional[str] = None) -> SendResult:
+    async def _send_media_source(self, chat_id: str, media_source: str, caption: Optional[str] = None, file_name: Optional[str] = None, reply_to: Optional[str] = None, *, as_voice: bool = False) -> SendResult:
         if not chat_id:
             return SendResult(success=False, error="chat_id is required")
         try:
-            prepared = await self._prepare_outbound_media(media_source, file_name=file_name)
+            prepared = await self._prepare_outbound_media(media_source, file_name=file_name, as_voice=as_voice)
         except Exception as exc:
             if not isinstance(exc, FileNotFoundError):
                 logger.error("[%s] Failed to prepare outbound media %s: %s", self.name, media_source, exc)
@@ -402,7 +472,7 @@ class WeComMediaMixin:
         return await self._send_media_source(chat_id=chat_id, media_source=file_path, caption=caption, file_name=file_name, reply_to=reply_to)
 
     async def send_voice(self, chat_id: str, audio_path: str, caption: Optional[str] = None, reply_to: Optional[str] = None, **kwargs) -> SendResult:
-        return await self._send_media_source(chat_id=chat_id, media_source=audio_path, caption=caption, reply_to=reply_to)
+        return await self._send_media_source(chat_id=chat_id, media_source=audio_path, caption=caption, reply_to=reply_to, as_voice=True)
 
     async def send_video(self, chat_id: str, video_path: str, caption: Optional[str] = None, reply_to: Optional[str] = None, **kwargs) -> SendResult:
         return await self._send_media_source(chat_id=chat_id, media_source=video_path, caption=caption, reply_to=reply_to)
