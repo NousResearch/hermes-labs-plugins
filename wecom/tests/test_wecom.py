@@ -314,6 +314,18 @@ class TestCallbackDispatch:
         adapter._on_message.assert_awaited_once()
 
 
+    @pytest.mark.asyncio
+    async def test_only_a_heartbeat_ack_is_left_out_of_the_dropped_payload_log(self, caplog):
+        from wecom_plugin.adapter import WeComAdapter
+
+        adapter = WeComAdapter(PlatformConfig(enabled=True))
+        with caplog.at_level("INFO", logger="plugins.platforms.wecom.adapter"):
+            await adapter._dispatch_payload({"headers": {"req_id": "ping-1"}, "errcode": 0})
+            assert "dropped" not in caplog.text
+            await adapter._dispatch_payload({"headers": {"req_id": "other-1"}, "errcode": 0})
+            assert "Unrouted websocket payload dropped" in caplog.text
+
+
 class TestPolicyHelpers:
 
     def test_dm_allowlist_honors_env_only_allowed_users(self, monkeypatch):
