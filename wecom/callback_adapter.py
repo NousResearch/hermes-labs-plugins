@@ -7,6 +7,7 @@ import asyncio
 import logging
 import socket as _socket
 import time
+from pathlib import Path
 from typing import Any, Optional
 
 # Untrusted pre-auth bodies are parsed with defusedxml (billion-laughs / XXE).
@@ -47,6 +48,11 @@ _MAX_BODY = 65_536  # pre-auth body cap: callbacks are small encrypted XML envel
 ACCESS_TOKEN_TTL_SECONDS = 7200
 MESSAGE_DEDUP_TTL_SECONDS = 300
 _SEND_URL = "https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token="
+_UPLOAD_URL = "https://qyapi.weixin.qq.com/cgi-bin/media/upload?access_token="
+# Limits of the temporary-media API (path/90253); anything else goes out as a plain file.
+_NATIVE_MEDIA_KINDS = {".jpg": "image", ".jpeg": "image", ".png": "image", ".mp4": "video"}
+_NATIVE_MEDIA_MAX_BYTES, _FILE_MAX_BYTES = 10 * 1024 * 1024, 20 * 1024 * 1024
+_UPLOAD_TIMEOUT_SECONDS = 120.0
 _TOKEN_URL = "https://qyapi.weixin.qq.com/cgi-bin/gettoken"
 
 
@@ -188,11 +194,22 @@ class WecomCallbackAdapter(BasePlatformAdapter):
         return await send_chunks(chunks, lambda chunk: self._send_text(app, chat_id, chunk))
 
     async def _send_text(self, app: dict[str, Any], chat_id: str, content: str) -> SendResult:
+        return await self._send_payload(app, chat_id, "text", {"content": content})
+
+    async def _send_payload(self, app: dict[str, Any], chat_id: str, msgtype: str, body: dict[str, Any]) -> SendResult:
         try:
-            payload = {"touser": chat_id.split(":", 1)[-1], "msgtype": "text", "agentid": int(str(app.get("agent_id") or 0)), "text": {"content": content}, "safe": 0}
+            agent_id = int(str(app.get("agent_id") or 0))
+        except ValueError:
+            return SendResult(success=False, error=f"WeCom agent ID must be a number, got {app.get('agent_id')!r}")
+        payload = {"touser": chat_id.split(":", 1)[-1], "msgtype": msgtype, "agentid": agent_id, msgtype: body, "safe": 0}
+        return await self._post_with_token(app, _SEND_URL, "", json=payload)
+
+    async def _post_with_token(self, app: dict[str, Any], url: str, query: str, **request: Any) -> SendResult:
+        """POST to a WeCom API, once more with a fresh token when the cached one was rejected."""
+        try:
             for _attempt in range(2):
                 token = await self._get_access_token(app)
-                resp = await self._http_client.post(f"{_SEND_URL}{token}", json=payload)
+                resp = await self._http_client.post(f"{url}{token}{query}", **request)
                 data = resp.json()
                 errcode = data.get("errcode")
                 if errcode in {40001, 42001} and _attempt == 0:  # token rejected — evict so the retry fetches a fresh one
@@ -202,14 +219,45 @@ class WecomCallbackAdapter(BasePlatformAdapter):
                 return SendResult(success=True, message_id=str(data.get("msgid", "")), raw_response=data) if errcode == 0 else SendResult(success=False, error=str(data))
             return SendResult(success=False, error="send failed after token refresh")
         except Exception as exc:
-            return SendResult(success=False, error=str(exc))
+            return SendResult(success=False, error=str(exc) or type(exc).__name__)
+
+    async def _send_file(self, chat_id: str, path: str, caption: Optional[str], *, native: bool, file_name: Optional[str] = None) -> SendResult:
+        """Upload a local file as temporary media, send it by ``media_id``, then the caption as text."""
+        app, name = self._resolve_app_for_chat(chat_id), file_name or Path(path).name
+        try:
+            data = await asyncio.to_thread(Path(path).read_bytes)
+        except OSError as exc:
+            return SendResult(success=False, error=f"Cannot read {name}: {exc.strerror or type(exc).__name__}")
+        if len(data) > _FILE_MAX_BYTES:
+            return SendResult(success=False, error=f"{name} is larger than WeCom's 20 MB limit")
+        kind = _NATIVE_MEDIA_KINDS.get(Path(name).suffix.lower(), "file") if native and len(data) <= _NATIVE_MEDIA_MAX_BYTES else "file"
+        result = await self._post_with_token(app, _UPLOAD_URL, f"&type={kind}", files={"media": (name, data)}, timeout=_UPLOAD_TIMEOUT_SECONDS)
+        if result.success:
+            result = await self._send_payload(app, chat_id, kind, {"media_id": result.raw_response.get("media_id")})
+        if result.success and caption and not (sent := await self.send(chat_id, caption)).success:
+            logger.warning("[WecomCallback] The caption of %s was not sent: %s", name, sent.error)
+        return result
+
+    async def send_image_file(self, chat_id: str, image_path: str, caption: Optional[str] = None, **kwargs) -> SendResult:
+        return await self._send_file(chat_id, image_path, caption, native=True)
+
+    async def send_video(self, chat_id: str, video_path: str, caption: Optional[str] = None, **kwargs) -> SendResult:
+        return await self._send_file(chat_id, video_path, caption, native=True)
+
+    async def send_voice(self, chat_id: str, audio_path: str, caption: Optional[str] = None, **kwargs) -> SendResult:
+        return await self._send_file(chat_id, audio_path, caption, native=False)
+
+    async def send_document(self, chat_id: str, file_path: str, caption: Optional[str] = None, file_name: Optional[str] = None, **kwargs) -> SendResult:
+        return await self._send_file(chat_id, file_path, caption, native=False, file_name=file_name)
 
     def _resolve_app_for_chat(self, chat_id: str) -> dict[str, Any]:
         app_name = self._user_app_map.get(chat_id)
         if not app_name and ":" not in chat_id:  # legacy bare user_id — unique match only
             matching = [k for k in self._user_app_map if k.endswith(f":{chat_id}")]
             app_name = self._user_app_map.get(matching[0]) if len(matching) == 1 else app_name
-        return self._get_app_by_name(app_name) or self._apps[0]
+        # A process that never received a message (cron, `hermes send`) still knows the corp from the chat id.
+        corp_id = chat_id.partition(":")[0] if ":" in chat_id else ""
+        return self._get_app_by_name(app_name) or next((a for a in self._apps if corp_id and a.get("corp_id") == corp_id), self._apps[0])
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         return {"name": chat_id, "type": "dm"}
@@ -307,3 +355,27 @@ class WecomCallbackAdapter(BasePlatformAdapter):
         self._access_tokens[app["name"]] = {"token": token, "expires_at": time.time() + expires_in}
         logger.info("[WecomCallback] Token refreshed for app '%s' (corp=%s), expires in %ss", app.get("name", "default"), app.get("corp_id", ""), expires_in)
         return token
+
+
+async def standalone_callback_send(pconfig, chat_id, message, *, thread_id=None, media_files=None, force_document=False):
+    """Deliver from a process without the gateway (cron, ``hermes send``). ``message/send`` is a plain HTTPS
+    call, so this neither binds the callback port nor disturbs a running gateway."""
+    from gateway.platforms._shared import send_error
+    if not check_wecom_callback_requirements():
+        return send_error("WeCom callback requirements not met: reinstall the plugin (hermes plugins install wecom --force)")
+    adapter = WecomCallbackAdapter(pconfig)
+    if not adapter._apps:
+        return send_error("WeCom callback: no app configured")
+    result = None
+    async with httpx.AsyncClient(timeout=20.0) as adapter._http_client:
+        if (message or "").strip():
+            result = await adapter.send(chat_id, message)
+        for path, _is_voice in media_files or ():
+            if result is not None and not result.success:
+                break
+            result = await adapter._send_file(chat_id, path, None, native=not force_document)
+    if result is None:
+        return send_error("WeCom callback send failed: no deliverable text or media")
+    if not result.success:
+        return send_error(f"WeCom callback send failed: {result.error}")
+    return {"success": True, "platform": PLATFORM_NAME, "chat_id": chat_id, "message_id": result.message_id}

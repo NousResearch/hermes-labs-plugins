@@ -152,6 +152,47 @@ class TestWecomCallbackSendTokenRefresh:
         assert adapter._access_tokens["test-app"]["token"] == "fresh"
 
 
+class TestWecomCallbackStandaloneSend:
+    @pytest.mark.asyncio
+    async def test_sends_text_and_files_without_a_gateway(self, tmp_path, monkeypatch):
+        import json
+
+        import httpx
+        from wecom_plugin import callback_adapter
+        from wecom_plugin.register import callback_platform_kwargs
+
+        uploads, sent = [], []
+
+        def wecom_api(request):
+            query = dict(request.url.params)
+            if request.url.path.endswith("/gettoken"):
+                return httpx.Response(200, json={"errcode": 0, "access_token": f"tok-{query['corpid']}", "expires_in": 7200})
+            assert query["access_token"] == "tok-corpB"
+            if request.url.path.endswith("/media/upload"):
+                uploads.append(query["type"])
+                return httpx.Response(200, json={"errcode": 0, "media_id": f"M{len(uploads)}"})
+            body = json.loads(request.content)
+            sent.append((body["touser"], body["agentid"], body["msgtype"], body[body["msgtype"]]))
+            return httpx.Response(200, json={"errcode": 0, "msgid": f"id-{len(sent)}"})
+
+        client = httpx.AsyncClient
+        monkeypatch.setattr(callback_adapter.httpx, "AsyncClient",
+                            lambda **kwargs: client(transport=httpx.MockTransport(wecom_api), **kwargs))
+        chart, report = tmp_path / "chart.png", tmp_path / "report.pdf"
+        chart.write_bytes(b"picture")
+        report.write_bytes(b"document")
+        config = PlatformConfig(enabled=True, extra={"apps": [
+            {"name": name, "corp_id": name, "corp_secret": "s", "agent_id": agent} for name, agent in (("corpA", 1), ("corpB", 2))]})
+
+        send = callback_platform_kwargs()["standalone_sender_fn"]
+        result = await send(config, "corpB:alice", "hello", media_files=[(str(chart), False), (str(report), False)])
+
+        assert result["success"] and result["message_id"] == "id-3"
+        assert uploads == ["image", "file"]
+        assert sent == [("alice", 2, "text", {"content": "hello"}), ("alice", 2, "image", {"media_id": "M1"}),
+                        ("alice", 2, "file", {"media_id": "M2"})]
+
+
 class TestWecomCallbackPollLoop:
     @requires_defusedxml
     @pytest.mark.asyncio
