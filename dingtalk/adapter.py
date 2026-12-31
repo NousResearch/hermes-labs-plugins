@@ -703,34 +703,42 @@ class DingTalkAdapter(BasePlatformAdapter):
             logger.debug("[%s] _send_emotion %s failed", self.name, action, exc_info=True)
 
     async def _resolve_media_codes(self, message: ChatbotMessage) -> None:
-        """Resolve download codes in the message to real URLs (in place, in parallel)."""
-        token = await self._get_access_token()
-        if not token:
-            return
-        robot_code = getattr(message, "robot_code", None) or self._client_id
-        pairs = [(getattr(obj, key, None) if hasattr(obj, key) else obj.get(key), obj, key) for obj, key in collect_download_codes(message)]
-        tasks = [self._fetch_download_url(code, robot_code, token, obj, key) for code, obj, key in pairs if code]
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        """Resolve download codes in the message to real URLs (in place, in parallel).
 
-    async def _fetch_download_url(self, code: str, robot_code: str, token: str, obj, key: str) -> None:
-        """Fetch the download URL for one code via the robot SDK and write it back to ``obj[key]``."""
+        An attachment none of whose codes work keeps its first code, so core tells the agent that one is missing."""
+        attachments = collect_download_codes(message)
+        token = await self._get_access_token() if attachments else None
+        robot_code = getattr(message, "robot_code", None) or self._client_id
+
+        async def resolve(obj, key: str, codes: list[str]) -> None:
+            result = codes[0]
+            for code in codes if token else ():
+                if url := await self._fetch_download_url(code, robot_code, token):
+                    result = url
+                    break
+            if isinstance(obj, dict):
+                obj[key] = result
+            else:
+                setattr(obj, key, result)
+
+        await asyncio.gather(*(resolve(*attachment) for attachment in attachments))
+
+    async def _fetch_download_url(self, code: str, robot_code: str, token: str) -> Optional[str]:
+        """The download URL for one code via the robot SDK, or None. The code itself stays out of the log."""
         if not self._robot_sdk:
-            return logger.warning("[%s] Robot SDK not initialized, cannot resolve media code", self.name)
+            logger.warning("[%s] Robot SDK not initialized, cannot resolve media code", self.name)
+            return None
         try:
             response = await self._sdk_call(self._robot_sdk.robot_message_file_download_with_options_async,
                                             dingtalk_robot_models.RobotMessageFileDownloadRequest(download_code=code, robot_code=robot_code),
                                             dingtalk_robot_models.RobotMessageFileDownloadHeaders, token)
             body = response.body if response else None
-            url = getattr(body, "download_url", None) if body else None
-            if not body or not url:
-                logger.warning("[%s] Failed to download media: empty download_url for code %s (body=%r)", self.name, code, body)
-            elif hasattr(obj, key):
-                setattr(obj, key, url)
-            elif isinstance(obj, dict):
-                obj[key] = url
+            if url := getattr(body, "download_url", None) if body else None:
+                return url
+            logger.warning("[%s] Failed to download media: DingTalk gave no download URL", self.name)
         except Exception as e:
-            logger.error("[%s] Error resolving media code %s: %s", self.name, code, e)
+            logger.warning("[%s] DingTalk refused a media download code: %s", self.name, str(e).replace(code, "***"))
+        return None
 
     @staticmethod
     def _sniff_image_mime(data: bytes) -> str:
@@ -868,6 +876,9 @@ class _IncomingHandler(dingtalk_stream.ChatbotHandler if DINGTALK_STREAM_AVAILAB
                 chatbot_msg.session_webhook = webhook
             if not getattr(chatbot_msg, "is_in_at_list", False) and data.get("isInAtList"):
                 chatbot_msg.is_in_at_list = True
+            content = data.get("content")
+            if getattr(chatbot_msg, "image_content", None) and isinstance(content, dict):  # the SDK keeps only downloadCode
+                chatbot_msg.image_content.picture_download_code = content.get("pictureDownloadCode")
             msg_id, conversation_id = getattr(chatbot_msg, "message_id", None) or "", getattr(chatbot_msg, "conversation_id", None) or ""
             if msg_id and conversation_id:
                 self._adapter._spawn_bg(self._adapter._send_emotion(msg_id, conversation_id, t("platform.dingtalk.emotion.thinking"), recall=False))

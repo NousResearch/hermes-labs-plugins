@@ -472,6 +472,38 @@ class TestExtractMedia:
         assert event.media_urls == ["https://dl.example/v.mp4"]
         assert event.media_types == ["video/mp4"]
 
+    @pytest.mark.parametrize("codes, expected", [
+        ({"downloadCode": "bad", "pictureDownloadCode": "good"}, "https://dl.example/good"),
+        ({"pictureDownloadCode": "good"}, "https://dl.example/good"),
+        ({"downloadCode": "bad", "pictureDownloadCode": "bad2"}, "bad"),  # kept: core reports it as missing
+    ])
+    @pytest.mark.parametrize("msgtype", ["picture", "richText"])
+    @pytest.mark.asyncio
+    async def test_picture_survives_a_failing_download_code(self, monkeypatch, msgtype, codes, expected):
+        """A picture carries up to two codes for the same file; one working code is enough (#77633)."""
+        sdk = pytest.importorskip("dingtalk_stream")
+        import dingtalk_plugin.adapter as dt
+
+        monkeypatch.setattr(dt, "ChatbotMessage", sdk.ChatbotMessage)
+        adapter = dt.DingTalkAdapter(PlatformConfig(enabled=True, extra={"client_id": "id", "client_secret": "s"}))
+
+        async def download(request, *args):
+            if request.download_code != "good":
+                raise RuntimeError("invalid code")
+            return SimpleNamespace(body=SimpleNamespace(download_url="https://dl.example/good"))
+
+        adapter._get_access_token = AsyncMock(return_value="token")
+        adapter._robot_sdk = SimpleNamespace(robot_message_file_download_with_options_async=download)
+        adapter._cache_media_locally = AsyncMock(side_effect=lambda urls, types, message: (urls, types))
+        adapter._send_emotion = AsyncMock()
+        done = asyncio.Event()
+        adapter.handle_message = AsyncMock(side_effect=lambda event: done.set())
+        content = dict(codes) if msgtype == "picture" else {"richText": [{"type": "picture", **codes}]}
+        await dt._IncomingHandler(adapter).process(SimpleNamespace(data={
+            "msgId": "m", "conversationId": "c", "conversationType": "1", "senderId": "u", "msgtype": msgtype, "content": content}))
+        await asyncio.wait_for(done.wait(), 5)
+        assert adapter.handle_message.await_args.args[0].media_urls == [expected]
+
 # ---------------------------------------------------------------------------
 # Group gating — require_mention + allowed_users (parity with other platforms)
 # ---------------------------------------------------------------------------
