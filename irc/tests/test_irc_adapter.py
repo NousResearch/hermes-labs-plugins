@@ -1,0 +1,730 @@
+"""Tests for the IRC platform adapter plugin."""
+
+import asyncio
+import base64
+import importlib
+import pytest
+from unittest.mock import AsyncMock
+
+_irc_mod = importlib.import_module("irc_plugin.adapter")
+
+_parse_irc_message = _irc_mod._parse_irc_message
+_extract_nick = _irc_mod._extract_nick
+_sasl_step = _irc_mod._sasl_step
+IRCAdapter = _irc_mod.IRCAdapter
+validate_config = _irc_mod.validate_config
+_standalone_send = _irc_mod._standalone_send
+is_connected = _irc_mod.is_connected
+_env_enablement = _irc_mod._env_enablement
+
+
+class TestIRCProtocolHelpers:
+
+    def test_parse_simple_command(self):
+        msg = _parse_irc_message("PING :server.example.com")
+        assert msg["command"] == "PING"
+        assert msg["params"] == ["server.example.com"]
+        assert msg["prefix"] == ""
+
+
+# ── IRC Adapter ──────────────────────────────────────────────────────────
+
+
+class TestIRCAdapterLockConflict:
+
+    @pytest.mark.asyncio
+    async def test_connect_fails_when_identity_lock_held(self, monkeypatch):
+        """``acquire_scoped_lock`` returns ``(acquired, existing)``; a live foreign holder must stop
+        connect() before any socket is opened (the tuple is truthy, so a bare ``if not`` never fired)."""
+        import gateway.status as gateway_status
+        from gateway.config import PlatformConfig
+
+        monkeypatch.setattr(
+            gateway_status, "acquire_scoped_lock",
+            lambda scope, identity, metadata=None: (False, {"pid": 4242, "profile": "other"}))
+        opened = []
+
+        async def _no_connect(*a, **k):
+            opened.append(a)
+            raise AssertionError("socket must not be opened on a lock conflict")
+        monkeypatch.setattr(asyncio, "open_connection", _no_connect)
+        adapter = IRCAdapter(PlatformConfig(enabled=True, extra={
+            "server": "irc.example", "nickname": "hermes", "channel": "#x"}))
+        assert await adapter.connect() is False
+        assert adapter._fatal_error_code == "irc_lock"
+        assert "other" in adapter._fatal_error_message
+        assert opened == []
+
+
+class TestIRCDefaultPort:
+    """Without a configured port, plain connections use 6667 and TLS uses 6697, live and for cron delivery."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("env_tls, extra, port", [
+        ("false", {}, 6667), (None, {"use_tls": False}, 6667), ("true", {"use_tls": False}, 6697), (None, {}, 6697),
+        ("false", {"port": 6697}, 6697), ("", {}, 6697)])
+    async def test_port_follows_tls(self, monkeypatch, env_tls, extra, port):
+        from gateway.config import PlatformConfig
+
+        if env_tls is not None:
+            monkeypatch.setenv("IRC_USE_TLS", env_tls)
+        config = PlatformConfig(enabled=True, extra={"server": "irc.example", "channel": "#x", **extra})
+        opened = []
+
+        async def _open(host, port, ssl=None):
+            opened.append((port, ssl is not None))
+            raise OSError("no network in tests")
+
+        monkeypatch.setattr(_irc_mod.asyncio, "open_connection", _open)
+        await _standalone_send(config, "#x", "hi")
+        adapter = IRCAdapter(config)
+        assert opened == [(adapter.port, adapter.use_tls)]
+        assert adapter.port == port
+
+
+class TestIRCPlainTextOnlyOnRequest:
+    """A password goes out without TLS only after an explicit no, live and for cron delivery."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("source", ["env", "config"])
+    @pytest.mark.parametrize("value, tls, warned", [
+        ("on", True, False), ("ON ", True, False), ("yes", True, False), ("1", True, False), ("true", True, False),
+        ("off", False, False), (" No", False, False), ("0", False, False), ("false", False, False),
+        ("flase", True, True), ("enabled", True, True), ("none", True, True)])
+    async def test_only_an_explicit_no_turns_tls_off(self, monkeypatch, caplog, source, value, tls, warned):
+        from gateway.config import PlatformConfig
+        from utils.booleans import parse_bool
+
+        assert parse_bool(value, default=True) is tls  # the same words as everywhere in Hermes
+        extra = {"server": "irc.example", "channel": "#x", "sasl_password": "pw", "server_password": "pw"}
+        if source == "env":
+            monkeypatch.setenv("IRC_USE_TLS", value)
+            extra["use_tls"] = False  # the variable outranks config.yaml, readable or not
+        else:
+            extra["use_tls"] = value
+        config = PlatformConfig(enabled=True, extra=extra)
+        opened = []
+
+        async def _open(host, port, ssl=None):
+            opened.append((port, ssl is not None))
+            raise OSError("no network in tests")
+
+        monkeypatch.setattr(_irc_mod.asyncio, "open_connection", _open)
+        monkeypatch.setattr("gateway.status.acquire_scoped_lock", lambda scope, identity, metadata=None: (True, None))
+        with caplog.at_level("WARNING"):
+            await _standalone_send(config, "#x", "hi")
+            await IRCAdapter(config).connect()
+        assert opened == [(6697 if tls else 6667, tls)] * 2
+        assert any("TLS stays on" in r.getMessage() for r in caplog.records) is warned
+
+    @pytest.mark.parametrize("value, tls", [(True, True), (False, False), (1, True), (0, False), (None, True)])
+    def test_yaml_values(self, value, tls):
+        assert _irc_mod._use_tls({"use_tls": value}) is tls
+
+    @pytest.mark.parametrize("value, tls", [("on", True), ("off", False), ("flase", True)])
+    def test_the_seeded_setting_agrees(self, monkeypatch, value, tls):
+        for name, text in {"IRC_SERVER": "irc.example", "IRC_CHANNEL": "#x", "IRC_USE_TLS": value}.items():
+            monkeypatch.setenv(name, text)
+        assert _irc_mod._env_enablement()["use_tls"] is tls
+
+
+class TestIRCLoginOutcome:
+    """connect() against a real local server that turns the login down."""
+
+    @staticmethod
+    async def _connect(monkeypatch, *replies):
+        from gateway.config import PlatformConfig
+
+        monkeypatch.setattr(
+            "gateway.status.acquire_scoped_lock", lambda scope, identity, metadata=None: (True, None))
+
+        async def serve(reader, writer):
+            while not (await reader.readline()).startswith(b"USER"):
+                pass
+            for line in replies:
+                writer.write(line.encode() + b"\r\n")
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        adapter = IRCAdapter(PlatformConfig(enabled=True, extra={
+            "server": "127.0.0.1", "port": server.sockets[0].getsockname()[1], "use_tls": False,
+            "nickname": "hermes", "channel": "#x", "server_password": "wrong"}))
+        try:
+            # Well under the adapter's own 30 s registration timeout.
+            assert await asyncio.wait_for(adapter.connect(), timeout=10) is False
+        finally:
+            server.close()
+        return adapter
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("numeric, code", [("463", "host_denied"), ("464", "auth_rejected"), ("465", "banned")])
+    async def test_refused_login_names_the_cause_and_is_not_retried(self, monkeypatch, numeric, code):
+        adapter = await self._connect(
+            monkeypatch, f":srv {numeric} hermes :No entry", "ERROR :Closing Link")
+        assert (adapter.fatal_error_code, adapter.fatal_error_retryable) == (code, False)
+        assert "No entry" in adapter.fatal_error_message
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("replies", [["ERROR :Trying to reconnect too fast."], []])
+    async def test_connection_closed_during_login_is_retried(self, monkeypatch, replies):
+        adapter = await self._connect(monkeypatch, *replies)
+        assert (adapter.fatal_error_code, adapter.fatal_error_retryable) == ("registration_closed", True)
+
+    @pytest.mark.asyncio
+    async def test_refused_nickname_is_named_at_once(self, monkeypatch):
+        """A server answers a nickname it does not allow with 432 and then waits for another NICK, so
+        nothing else arrives and the connection stays open."""
+        from gateway.config import PlatformConfig
+
+        monkeypatch.setattr(
+            "gateway.status.acquire_scoped_lock", lambda scope, identity, metadata=None: (True, None))
+
+        async def serve(reader, writer):
+            while line := (await reader.readline()).decode().strip():
+                if line.startswith("NICK "):
+                    writer.write(f":srv 432 * {line[5:]} :Erroneous Nickname\r\n".encode())
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        adapter = IRCAdapter(PlatformConfig(enabled=True, extra={
+            "server": "127.0.0.1", "port": server.sockets[0].getsockname()[1], "use_tls": False,
+            "nickname": "3hermes", "channel": "#x"}))
+        connecting = asyncio.create_task(adapter.connect())
+        await asyncio.wait({connecting}, timeout=5)
+        try:
+            assert connecting.done(), "still waiting for a welcome that cannot come"
+            assert connecting.result() is False
+            assert (adapter.fatal_error_code, adapter.fatal_error_retryable) == ("nick_rejected", True)
+            assert "3hermes (check IRC_NICKNAME): Erroneous Nickname" in adapter.fatal_error_message
+        finally:
+            connecting.cancel()
+            await adapter.disconnect()
+            server.close()
+
+
+class TestIRCAdapterSend:
+
+    @pytest.fixture
+    def adapter(self, monkeypatch):
+        for key in ("IRC_SERVER", "IRC_PORT", "IRC_NICKNAME", "IRC_CHANNEL", "IRC_USE_TLS"):
+            monkeypatch.delenv(key, raising=False)
+        from gateway.config import PlatformConfig
+        cfg = PlatformConfig(
+            enabled=True,
+            extra={
+                "server": "localhost",
+                "port": 6667,
+                "nickname": "testbot",
+                "channel": "#test",
+                "use_tls": False,
+            },
+        )
+        return IRCAdapter(cfg)
+
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("content", ["hello\rQUIT :bye\x00 world", "hello\r\nworld\x00"])
+    async def test_send_frames_each_line_once_without_cr_or_nul(self, adapter, monkeypatch, content):
+        monkeypatch.setattr(_irc_mod.asyncio, "sleep", AsyncMock())
+        conn = _FakeIRCConnection([])
+        adapter._writer = conn
+
+        assert (await adapter.send("#test", content)).success is True
+        assert conn.writes, "nothing was written"
+        for wire in conn.writes:
+            assert wire.startswith(b"PRIVMSG #test :")
+            assert wire.endswith(b"\r\n")
+            assert not any(ch in wire[:-2] for ch in (b"\r", b"\n", b"\x00"))
+        sent = b" ".join(conn.writes)
+        assert b"hello" in sent and b"world" in sent
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("target", ["#te\rst", "#te\nst", "#te\x00st", "#test #other", "#test\r", "#test\n", " ", ""])
+    async def test_send_refuses_a_target_that_is_not_one_word(self, adapter, monkeypatch, target):
+        monkeypatch.setattr(_irc_mod.asyncio, "sleep", AsyncMock())
+        conn = _FakeIRCConnection([])
+        adapter._writer = conn
+
+        result = await adapter.send(target, "hello")
+
+        assert result.success is False
+        assert result.error == "chat_id contains illegal IRC characters"
+        assert conn.writes == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("target", ["#test ", " #test", "  #test  "])
+    async def test_send_delivers_to_a_one_word_target_saved_with_outer_spaces(self, adapter, monkeypatch, target):
+        monkeypatch.setattr(_irc_mod.asyncio, "sleep", AsyncMock())
+        conn = _FakeIRCConnection([])
+        adapter._writer = conn
+
+        assert (await adapter.send(target, "hello")).success is True
+        assert conn.writes == [b"PRIVMSG #test :hello\r\n"]
+
+
+class TestIRCAdapterMessageParsing:
+
+    @pytest.fixture
+    def adapter(self, monkeypatch):
+        for key in ("IRC_SERVER", "IRC_PORT", "IRC_NICKNAME", "IRC_CHANNEL", "IRC_USE_TLS"):
+            monkeypatch.delenv(key, raising=False)
+        from gateway.config import PlatformConfig
+        cfg = PlatformConfig(
+            enabled=True,
+            extra={
+                "server": "localhost",
+                "port": 6667,
+                "nickname": "hermes",
+                "channel": "#test",
+                "use_tls": False,
+            },
+        )
+        a = IRCAdapter(cfg)
+        a._current_nick = "hermes"
+        a._registered = True
+        return a
+
+
+    @pytest.mark.asyncio
+    async def test_handle_addressed_channel_message(self, adapter):
+        """Messages addressed to the bot (nick: msg) should be dispatched."""
+        handler = AsyncMock(return_value="response")
+        adapter._message_handler = handler
+
+        # Mock handle_message to capture the event
+        dispatched = []
+
+        async def capture_dispatch(**kwargs):
+            dispatched.append(kwargs)
+
+        adapter._dispatch_message = capture_dispatch
+
+        await adapter._handle_line(":user!u@host PRIVMSG #test :hermes: hello there")
+        assert len(dispatched) == 1
+        assert dispatched[0]["text"] == "hello there"
+        assert dispatched[0]["chat_id"] == "#test"
+
+    @pytest.mark.asyncio
+    async def test_ignores_unaddressed_channel_message(self, adapter):
+        dispatched = []
+
+        async def capture_dispatch(**kwargs):
+            dispatched.append(kwargs)
+
+        adapter._dispatch_message = capture_dispatch
+        adapter._message_handler = AsyncMock()
+
+        await adapter._handle_line(":user!u@host PRIVMSG #test :just talking")
+        assert len(dispatched) == 0
+
+
+    @pytest.mark.asyncio
+    async def test_ctcp_action_converted(self, adapter):
+        """CTCP ACTION (/me) should be converted to text."""
+        dispatched = []
+
+        async def capture_dispatch(**kwargs):
+            dispatched.append(kwargs)
+
+        adapter._dispatch_message = capture_dispatch
+        adapter._message_handler = AsyncMock()
+
+        await adapter._handle_line(":user!u@host PRIVMSG hermes :\x01ACTION waves\x01")
+        assert len(dispatched) == 1
+        assert dispatched[0]["text"] == "* user waves"
+
+
+    @pytest.mark.asyncio
+    async def test_unauthorized_user_blocked(self, monkeypatch):
+        """Nicks not in allowlist should be ignored."""
+        for key in ("IRC_SERVER", "IRC_PORT", "IRC_NICKNAME", "IRC_CHANNEL", "IRC_USE_TLS"):
+            monkeypatch.delenv(key, raising=False)
+        from gateway.config import PlatformConfig
+        cfg = PlatformConfig(
+            enabled=True,
+            extra={
+                "server": "localhost",
+                "port": 6667,
+                "nickname": "hermes",
+                "channel": "#test",
+                "use_tls": False,
+                "allowed_users": ["Admin", "BOB"],
+            },
+        )
+        adapter = IRCAdapter(cfg)
+        adapter._current_nick = "hermes"
+        adapter._registered = True
+        dispatched = []
+
+        async def capture_dispatch(**kwargs):
+            dispatched.append(kwargs)
+
+        adapter._dispatch_message = capture_dispatch
+        adapter._message_handler = AsyncMock()
+
+        await adapter._handle_line(":eve!u@host PRIVMSG #test :hermes: hello")
+        assert len(dispatched) == 0
+
+
+class TestIRCAdapterSplitting:
+
+    def test_split_respects_byte_limit(self):
+        """Multi-byte characters should not exceed IRC byte limit."""
+        # 100 japanese chars = 300 bytes in utf-8
+        text = "あ" * 100
+        from gateway.config import PlatformConfig
+        cfg = PlatformConfig(enabled=True, extra={"server": "x", "channel": "#x"})
+        adapter = IRCAdapter(cfg)
+        adapter._current_nick = "bot"
+        lines = adapter._split_message(text, "#test")
+        for line in lines:
+            overhead = len(f"PRIVMSG #test :{line}\r\n".encode())
+            assert overhead <= 512, f"line over 512 bytes: {overhead}"
+
+
+class TestIRCProtocolHelpersExtra:
+
+    def test_parse_malformed_no_space(self):
+        """A line starting with : but no space should not crash."""
+        msg = _parse_irc_message(":justaprefix")
+        assert msg["prefix"] == "justaprefix"
+        assert msg["command"] == ""
+        assert msg["params"] == []
+
+
+class TestIRCAdapterMarkdown:
+
+
+    def test_strip_link(self):
+        result = IRCAdapter._strip_markdown("[click here](https://example.com)")
+        assert result == "click here (https://example.com)"
+
+    def test_strip_image(self):
+        result = IRCAdapter._strip_markdown("![alt](https://example.com/img.png)")
+        assert result == "https://example.com/img.png"
+
+
+# ── Requirements / validation ────────────────────────────────────────────
+
+
+class TestIRCRequirements:
+
+    def test_validate_config_from_extra(self, monkeypatch):
+        for key in ("IRC_SERVER", "IRC_CHANNEL"):
+            monkeypatch.delenv(key, raising=False)
+        from gateway.config import PlatformConfig
+        cfg = PlatformConfig(extra={"server": "irc.test.net", "channel": "#test"})
+        assert validate_config(cfg) is True
+
+
+# ── Plugin registration ──────────────────────────────────────────────────
+
+
+# ── _standalone_send (out-of-process cron delivery) ──────────────────────
+
+
+class _FakeIRCConnection:
+    """A scripted reader/writer pair used to simulate an IRC server.
+
+    Construct with the lines the server should respond with (already
+    framed by ``\\r\\n``).  Captures every line written by the client so
+    tests can assert NICK/USER/PRIVMSG/QUIT order.
+    """
+
+    def __init__(self, scripted_lines):
+        self.writes: list[bytes] = []
+        self._closed = False
+        self._scripted = list(scripted_lines)
+        self._buffer = b""
+
+    # writer side ────────────────────────────────────────────────────
+    def write(self, data: bytes) -> None:
+        self.writes.append(data)
+
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        self._closed = True
+
+    async def wait_closed(self) -> None:
+        return None
+
+    def is_closing(self) -> bool:
+        return self._closed
+
+    # reader side ────────────────────────────────────────────────────
+    async def readuntil(self, separator: bytes = b"\r\n") -> bytes:
+        if not self._scripted:
+            raise asyncio.IncompleteReadError(b"", None)
+        line = self._scripted.pop(0)
+        if not line.endswith(b"\r\n"):
+            line = line + b"\r\n"
+        return line
+
+    async def read(self, n: int = -1) -> bytes:
+        return b""
+
+
+class TestIRCStandaloneSend:
+
+    @pytest.mark.asyncio
+    async def test_standalone_send_completes_handshake_and_sends_privmsg(self, monkeypatch):
+        from gateway.config import PlatformConfig
+
+        monkeypatch.setenv("IRC_SERVER", "irc.test.net")
+        monkeypatch.setenv("IRC_CHANNEL", "#cron")
+        monkeypatch.setenv("IRC_NICKNAME", "hermesbot")
+        monkeypatch.setenv("IRC_USE_TLS", "false")
+
+        # Server greets us with 001 RPL_WELCOME, then nothing for QUIT drain.
+        conn = _FakeIRCConnection([b":server 001 hermesbot-cron :Welcome"])
+
+        async def _fake_open(host, port, **kwargs):
+            return conn, conn  # reader and writer share the same fake
+
+        monkeypatch.setattr(_irc_mod.asyncio, "open_connection", _fake_open)
+
+        result = await _standalone_send(
+            PlatformConfig(enabled=True, extra={}),
+            "#cron",
+            "hello from cron",
+        )
+
+        assert result["success"] is True
+        assert "message_id" in result
+
+        sent_lines = b"".join(conn.writes).decode("utf-8").splitlines()
+        # NICK uses the cron-suffixed identity to avoid colliding with the
+        # long-running gateway adapter that may already hold the nickname.
+        assert any(line.startswith("NICK hermesbot-cron") for line in sent_lines)
+        assert any(line.startswith("USER hermesbot-cron 0 * :Hermes Agent (cron)")
+                   for line in sent_lines)
+        assert any(line == "PRIVMSG #cron :hello from cron" for line in sent_lines)
+        assert any(line.startswith("QUIT ") for line in sent_lines)
+
+
+    @pytest.mark.asyncio
+    async def test_standalone_send_returns_error_on_registration_timeout(self, monkeypatch):
+        from gateway.config import PlatformConfig
+
+        monkeypatch.setenv("IRC_SERVER", "irc.test.net")
+        monkeypatch.setenv("IRC_CHANNEL", "#cron")
+        monkeypatch.setenv("IRC_NICKNAME", "hermesbot")
+        monkeypatch.setenv("IRC_USE_TLS", "false")
+
+        # No 001 response: the readuntil call returns IncompleteReadError so
+        # the registration loop times out via the asyncio wait_for inside.
+        conn = _FakeIRCConnection([])
+
+        async def _fake_open(host, port, **kwargs):
+            return conn, conn
+
+        monkeypatch.setattr(_irc_mod.asyncio, "open_connection", _fake_open)
+
+        # Patch wait_for to raise TimeoutError immediately so the test is fast
+        async def _fast_timeout(coro, timeout):
+            try:
+                return await coro
+            except asyncio.IncompleteReadError:
+                raise TimeoutError()
+
+        monkeypatch.setattr(_irc_mod.asyncio, "wait_for", _fast_timeout)
+
+        result = await _standalone_send(
+            PlatformConfig(enabled=True, extra={}),
+            "#cron",
+            "hi",
+        )
+
+        assert "error" in result
+        assert "registration" in result["error"].lower() or "timeout" in result["error"].lower()
+
+
+    @pytest.mark.asyncio
+    async def test_standalone_send_logs_in_with_sasl_before_registration(self, monkeypatch):
+        from gateway.config import PlatformConfig
+
+        monkeypatch.setenv("IRC_SERVER", "irc.test.net")
+        monkeypatch.setenv("IRC_CHANNEL", "#cron")
+        monkeypatch.setenv("IRC_NICKNAME", "hermesbot")
+        monkeypatch.setenv("IRC_USE_TLS", "false")
+        monkeypatch.delenv("IRC_SASL_USERNAME", raising=False)
+        monkeypatch.setenv("IRC_SASL_PASSWORD", "sekrit")
+        conn = _FakeIRCConnection([
+            b":server CAP * ACK :sasl",
+            b"AUTHENTICATE +",
+            b":server 903 * :SASL authentication successful",
+            b":server 001 hermesbot-cron :Welcome",
+        ])
+
+        async def _fake_open(host, port, **kwargs):
+            return conn, conn
+
+        monkeypatch.setattr(_irc_mod.asyncio, "open_connection", _fake_open)
+        result = await _standalone_send(PlatformConfig(enabled=True, extra={}), "#cron", "hi")
+
+        assert result["success"] is True
+        sent = b"".join(conn.writes).decode("utf-8").splitlines()
+        # the account defaults to the configured nickname, not the -cron nick
+        token = base64.b64encode(b"hermesbot\0hermesbot\0sekrit").decode()
+        assert sent.index("CAP REQ :sasl") < sent.index("NICK hermesbot-cron")
+        assert sent.index("AUTHENTICATE PLAIN") < sent.index(f"AUTHENTICATE {token}") < sent.index("CAP END")
+        assert "PRIVMSG #cron :hi" in sent
+
+
+    @pytest.mark.asyncio
+    async def test_standalone_send_returns_error_on_sasl_failure(self, monkeypatch):
+        from gateway.config import PlatformConfig
+
+        monkeypatch.setenv("IRC_SERVER", "irc.test.net")
+        monkeypatch.setenv("IRC_CHANNEL", "#cron")
+        monkeypatch.setenv("IRC_NICKNAME", "hermesbot")
+        monkeypatch.setenv("IRC_USE_TLS", "false")
+        monkeypatch.setenv("IRC_SASL_PASSWORD", "wrong")
+        conn = _FakeIRCConnection([
+            b":server CAP * ACK :sasl",
+            b"AUTHENTICATE +",
+            b":server 904 * :SASL authentication failed",
+        ])
+
+        async def _fake_open(host, port, **kwargs):
+            return conn, conn
+
+        monkeypatch.setattr(_irc_mod.asyncio, "open_connection", _fake_open)
+        result = await _standalone_send(PlatformConfig(enabled=True, extra={}), "#cron", "hi")
+
+        assert "SASL" in result["error"] and "904" in result["error"]
+        assert not any(w.startswith(b"PRIVMSG") for w in conn.writes)
+
+
+class TestIRCSasl:
+
+    def test_sasl_step_plain_exchange(self):
+        assert _sasl_step("CAP", ["*", "ACK", "sasl"], "bot", "pw") == ["AUTHENTICATE PLAIN"]
+        assert _sasl_step("CAP", ["*", "NAK", "sasl"], "bot", "pw") == ["CAP END"]
+        assert _sasl_step("AUTHENTICATE", ["+"], "bot", "pw") == [
+            "AUTHENTICATE " + base64.b64encode(b"bot\0bot\0pw").decode()]
+        assert _sasl_step("903", ["*", "ok"], "bot", "pw") == ["CAP END"]
+        assert _sasl_step("904", ["*", "failed"], "bot", "pw") == ["CAP END"]
+        assert _sasl_step("PRIVMSG", ["#x", "hi"], "bot", "pw") is None
+
+    def test_sasl_step_splits_long_token(self):
+        lines = _sasl_step("AUTHENTICATE", ["+"], "bot", "p" * 400)
+        assert all(len(line) <= len("AUTHENTICATE ") + 400 for line in lines)
+        assert "".join(line.split(" ", 1)[1] for line in lines if line != "AUTHENTICATE +") == \
+            base64.b64encode(b"bot\0bot\0" + b"p" * 400).decode()
+
+    @pytest.mark.asyncio
+    async def test_adapter_answers_sasl_exchange(self, monkeypatch):
+        from gateway.config import PlatformConfig
+
+        for key in ("IRC_SERVER", "IRC_NICKNAME", "IRC_CHANNEL", "IRC_SASL_USERNAME", "IRC_SASL_PASSWORD"):
+            monkeypatch.delenv(key, raising=False)
+        adapter = IRCAdapter(PlatformConfig(enabled=True, extra={
+            "server": "irc.example", "nickname": "hermes", "channel": "#x",
+            "sasl_username": "acct", "sasl_password": "pw"}))
+        conn = _FakeIRCConnection([])
+        adapter._writer = conn
+        for line in (":server CAP * ACK :sasl", "AUTHENTICATE +",
+                     ":server 903 hermes :SASL authentication successful"):
+            await adapter._handle_line(line)
+
+        token = base64.b64encode(b"acct\0acct\0pw").decode()
+        assert b"".join(conn.writes).decode().splitlines() == [
+            "AUTHENTICATE PLAIN", f"AUTHENTICATE {token}", "CAP END"]
+
+
+# ---------------------------------------------------------------------------
+# Multiplex secondary-profile scope
+# ---------------------------------------------------------------------------
+#
+# __init__'s server/port/nickname/channel/use_tls, check_requirements/
+# validate_config/is_connected's server/channel, and _env_enablement's
+# server/channel/port/nickname/use_tls/home_channel, all previously read raw
+# os.getenv unconditionally (only IRC_SERVER_PASSWORD/IRC_NICKSERV_PASSWORD
+# were already scoped). Under multiplex, os.environ holds the DEFAULT
+# profile's YAML-to-env bridge output -- a secondary profile with its own
+# (different or absent) IRC config would silently connect to the default
+# profile's server/channel, or (for _env_enablement) get auto-enabled using
+# the default's channel as its cron home_channel -- a real message-
+# misdelivery risk, not just cosmetic. Mirrors the LINE/Buzz/SimpleX fix for
+# #98738.
+
+@pytest.fixture
+def multiplex_scope():
+    """Install multiplex + a secondary-profile secret scope; restore after."""
+    tokens = []
+
+    def install(scope=None):
+        from agent.secret_scope import set_multiplex_active, set_secret_scope
+
+        set_multiplex_active(True)
+        tokens.append(set_secret_scope(scope or {}))
+        return tokens[-1]
+
+    yield install
+
+    from agent.secret_scope import reset_secret_scope, set_multiplex_active
+
+    for token in reversed(tokens):
+        reset_secret_scope(token)
+    set_multiplex_active(False)
+
+
+@pytest.fixture
+def default_profile_env(monkeypatch):
+    """The default profile's YAML-to-env bridge output in os.environ."""
+    monkeypatch.setenv("IRC_SERVER", "default.example.net")
+    monkeypatch.setenv("IRC_CHANNEL", "#default")
+    monkeypatch.setenv("IRC_PORT", "6667")
+    monkeypatch.setenv("IRC_NICKNAME", "default-bot")
+    monkeypatch.setenv("IRC_USE_TLS", "false")
+
+
+class TestMultiplexProfileScope:
+
+    def test_secondary_extra_wins_over_default_profile_env(
+        self, multiplex_scope, default_profile_env
+    ):
+        """The secondary profile's own config.yaml extra is authoritative,
+        not the default profile's bridged server/channel/port/nick/tls."""
+        from gateway.config import PlatformConfig
+
+        multiplex_scope()
+        cfg = PlatformConfig(
+            enabled=True,
+            extra={
+                "server": "profile.example.net",
+                "channel": "#profile",
+                "port": 6697,
+                "nickname": "profile-bot",
+                "use_tls": True,
+            },
+        )
+        adapter = IRCAdapter(cfg)
+        assert adapter.server == "profile.example.net"
+        assert adapter.channel == "#profile"
+        assert adapter.port == 6697
+        assert adapter.nickname == "profile-bot"
+        assert adapter.use_tls is True
+
+    def test_secondary_missing_keys_fail_closed(
+        self, multiplex_scope, default_profile_env
+    ):
+        """Keys absent from the profile's own scope must NOT borrow the
+        default profile's bridged env values -- that would silently connect
+        the secondary profile's bot to the wrong IRC server/channel."""
+        from gateway.config import PlatformConfig
+
+        multiplex_scope()
+        adapter = IRCAdapter(PlatformConfig(enabled=True, extra={}))
+        assert adapter.server == ""
+        assert adapter.channel == ""
+        assert adapter.port != 6667
+        assert adapter.nickname != "default-bot"
+        assert adapter.use_tls is True  # not the default profile's IRC_USE_TLS=false
+        # Nor may the registry auto-enable IRC for this profile off the default's channel.
+        assert _env_enablement() is None
+        assert is_connected(PlatformConfig(enabled=True, extra={})) is False
