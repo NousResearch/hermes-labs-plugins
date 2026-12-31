@@ -53,6 +53,8 @@ gateway:
         use_tls: true
         server_password: ""       # optional server password
         nickserv_password: ""     # optional NickServ identification
+        sasl_username: ""         # optional SASL account, defaults to the nickname
+        sasl_password: ""         # optional SASL PLAIN login before registration
         allowed_users: []         # nicks that may talk to the bot; empty = nobody (see Access control)
         max_message_length: 450   # IRC line limit (safe default)
 ```
@@ -68,6 +70,8 @@ gateway:
 | `IRC_USE_TLS` | — | Use TLS (`true`/`false`; default `true` on port 6697) |
 | `IRC_SERVER_PASSWORD` | — | Server password for the `PASS` command |
 | `IRC_NICKSERV_PASSWORD` | — | NickServ password for automatic IDENTIFY on connect |
+| `IRC_SASL_USERNAME` | — | Account for SASL PLAIN login (default: the nickname) |
+| `IRC_SASL_PASSWORD` | — | Password for SASL PLAIN login on connect |
 | `IRC_ALLOWED_USERS` | — | Comma-separated nicks allowed to talk to the bot |
 | `IRC_ALLOW_ALL_USERS` | — | Allow anyone in the channel to talk to the bot (dev only) |
 | `IRC_HOME_CHANNEL` | — | Channel for cron / notification delivery (defaults to `IRC_CHANNEL`) |
@@ -81,6 +85,8 @@ The same applies to the lists. `allowed_users` and [`approvals.approvers`](https
 The admin lists `allow_admin_from` (private messages) and `group_allow_admin_from` (channels) have the same limit, and more depends on them: a sender with a listed admin nick can run every [slash command](https://hermes-agent.nousresearch.com/docs/reference/slash-commands#permissions-and-adminuser-split) and answer approvals, even when `approvals.approvers` is narrowed. Write nicks in the admin lists and in `approvals.approvers` with the exact capitalization the person uses; unlike `allowed_users`, these lists are case-sensitive.
 
 If your network registers nicks, set `IRC_NICKSERV_PASSWORD` (or `nickserv_password`) so the bot identifies to NickServ on connect and keeps its registered nick.
+
+If your network requires SASL, as some do for certain address ranges and Ergo does with `require-sasl`, set `IRC_SASL_PASSWORD` (or `sasl_password`) instead. The bot then logs in before registration completes, which NickServ IDENTIFY cannot do. `IRC_SASL_USERNAME` defaults to the nickname, and the `-cron` connection used for out-of-process delivery logs in to the same account. Keep TLS on: SASL PLAIN sends the password itself.
 
 ## Channels vs. DMs
 
