@@ -93,6 +93,32 @@ def _is_sdk_incompat(exc: BaseException | None) -> bool:
     return False
 
 
+def _is_missing_socks_runtime(exc: BaseException | None) -> bool:
+    """True for NousResearch/hermes-agent#135646: ``websockets`` picked a SOCKS proxy (environment or system
+    settings) but cannot use it without python-socks. The SDK would retry that forever while shown as connected."""
+    for _ in range(4):
+        if exc is None:
+            return False
+        if isinstance(exc, ImportError) and "python-socks" in str(exc):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def _reinstall_only_error(exc: BaseException) -> str | None:
+    """What to tell the user about an SDK error that only a reinstall fixes; None for any other error."""
+    if _is_sdk_incompat(exc):
+        return (f"dingtalk-stream cannot open its websocket with the installed websockets package ({exc}). "
+                "The dingtalk plugin pins dingtalk-stream==0.24.3 with websockets==15.0.1; reinstall the plugin "
+                "so those versions are used (`hermes plugins update dingtalk`, or uninstall and "
+                "`hermes plugins install dingtalk`).")
+    if _is_missing_socks_runtime(exc):
+        return ("DingTalk's websocket goes through a SOCKS proxy (environment or system settings), but python-socks is "
+                "not installed. Reinstall the plugin, which brings it (`hermes plugins update dingtalk`), or exempt "
+                "DingTalk with NO_PROXY=dingtalk.com.")
+    return None
+
+
 class _SdkLogGuard(logging.Filter):
     """Collapse repeated dingtalk_stream.client records; never raises on bad format args.
 
@@ -280,7 +306,8 @@ class DingTalkAdapter(BasePlatformAdapter):
 
         dingtalk-stream's ``start()`` runs its own catch-all retry loop, so most
         errors never reach us: ``_SdkLogGuard`` collapses that loop's repeated
-        log records, and a dingtalk-stream/websockets incompatibility (#24851)
+        log records, and an error only a reinstall fixes (a
+        dingtalk-stream/websockets incompatibility, #24851; a SOCKS proxy without python-socks)
         is handed to the gateway's reconnect watcher via ``_set_fatal_error``
         instead of retrying forever.  For errors that do escape ``start()``,
         exponential backoff (RECONNECT_BACKOFF) applies; after
@@ -314,7 +341,7 @@ class DingTalkAdapter(BasePlatformAdapter):
             except Exception as e:
                 if not self._running:
                     return
-                if _is_sdk_incompat(e):
+                if _reinstall_only_error(e):
                     self._on_sdk_error(e, cancel=False)
                     await self._notify_fatal_error()
                     return
@@ -343,13 +370,10 @@ class DingTalkAdapter(BasePlatformAdapter):
                 backoff_idx += 1
 
     def _on_sdk_error(self, exc: BaseException, *, cancel: bool = True) -> None:
-        """Called (sync, possibly from the SDK logger) with an SDK exception; hands off on incompat."""
-        if not _is_sdk_incompat(exc) or getattr(self, "_fatal_error_code", None) == "dingtalk_stream_error":
+        """Called (sync, possibly from the SDK logger) with an SDK exception; hands off when only a reinstall helps."""
+        msg = _reinstall_only_error(exc)
+        if msg is None or getattr(self, "_fatal_error_code", None) == "dingtalk_stream_error":
             return
-        msg = (f"dingtalk-stream cannot open its websocket with the installed websockets package ({exc}). "
-               "The dingtalk plugin pins dingtalk-stream==0.24.3 with websockets==15.0.1; reinstall the plugin "
-               "so those versions are used (`hermes plugins update dingtalk`, or uninstall and "
-               "`hermes plugins install dingtalk`).")
         logger.error("[%s] %s", self.name, msg)
         # Not retryable: only a reinstall + restart fixes it, and connect() returns True before the
         # socket exists, so a gateway reconnect would re-fail every watcher tick forever.
