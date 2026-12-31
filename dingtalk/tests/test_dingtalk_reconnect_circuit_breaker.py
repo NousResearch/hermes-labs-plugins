@@ -46,8 +46,12 @@ async def test_repeated_identical_error_trips_breaker_and_stays_silent(caplog):
     assert sleeps[trips:] == [300] * (len(sleeps) - trips), sleeps
 
 
+@pytest.mark.parametrize("error, told", [
+    (TypeError("'coroutine' object does not support the asynchronous context manager protocol"), "websockets==15.0.1"),
+    (ImportError("python-socks is required to use a SOCKS proxy"), "SOCKS proxy"),
+])
 @pytest.mark.asyncio
-async def test_real_sdk_start_with_issue_type_error_is_bounded_and_fatal(caplog):
+async def test_real_sdk_start_with_a_reinstall_only_error_is_bounded_and_fatal(caplog, error, told):
     dingtalk_stream = pytest.importorskip("dingtalk_stream")
     import websockets.exceptions  # noqa: F401 -- loaded so the SDK's except clause resolves it (#24851)
 
@@ -57,7 +61,7 @@ async def test_real_sdk_start_with_issue_type_error_is_bounded_and_fatal(caplog)
     adapter._stream_client = client
 
     def bad_connect(uri):
-        raise TypeError("'coroutine' object does not support the asynchronous context manager protocol")
+        raise error
 
     real_sleep = asyncio.sleep
 
@@ -74,4 +78,5 @@ async def test_real_sdk_start_with_issue_type_error_is_bounded_and_fatal(caplog)
     sdk = [r for r in caplog.records if r.name == "dingtalk_stream.client"]
     assert len(sdk) <= 5, len(sdk)
     assert getattr(adapter, "_fatal_error_code", None) == "dingtalk_stream_error"
+    assert told in adapter._fatal_error_message
     assert adapter._fatal_error_retryable is False  # reinstall + restart only; no gateway reconnect churn

@@ -13,6 +13,10 @@ dependencies = [
   "qrcode==7.4.2",
   # dingtalk-stream 0.24.3 cannot open its socket on websockets 16 (#24851); same pin core carried.
   "websockets>=15.0.1,<16",
+  # The SDK uses the system or environment proxy: a SOCKS one needs python-socks for its websocket (websockets) and
+  # PySocks for its sign-in calls (requests).
+  "python-socks>=2.7,<3",
+  "PySocks>=1.7.1,<2",
 ]
 
 [project.urls]

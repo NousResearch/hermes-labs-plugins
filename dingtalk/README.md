@@ -21,8 +21,8 @@ the `platforms.dingtalk` (and `gateway.platforms.dingtalk`) config keys and `DIN
 hermes plugins install dingtalk
 ```
 
-The plugin brings its own dependencies (`dingtalk-stream`, `alibabacloud-dingtalk`, `qrcode`, and the
-`websockets` version `dingtalk-stream` needs). If the gateway reports `dingtalk-stream not installed` or a
+The plugin brings its own dependencies (`dingtalk-stream`, `alibabacloud-dingtalk`, `qrcode`, SOCKS
+proxy support, and the `websockets` version `dingtalk-stream` needs). If the gateway reports `dingtalk-stream not installed` or a
 websocket incompatibility, reinstall the plugin (`hermes plugins update dingtalk`).
 
 Needs a Hermes release in which DingTalk has left core. On an older Hermes the plugin stays inactive and
@@ -164,6 +164,9 @@ display:
 - **Bot not responding**: check the robot capability is on with Stream Mode, and that your user ID is in
   `DINGTALK_ALLOWED_USERS`. Without an allowlist the gateway denies everyone.
 - **"DINGTALK_CLIENT_ID and DINGTALK_CLIENT_SECRET required"**: set both in `.env` (or `extra`).
+- **Behind a SOCKS proxy** (`HTTPS_PROXY=socks5://...` or the system proxy): the plugin brings what that needs. If
+  Hermes still reports a missing `python-socks`, reinstall the plugin. `ALL_PROXY` alone does not cover the
+  websocket.
 - **"dingtalk-stream cannot open its websocket"**: the installed `websockets` does not match
   `dingtalk-stream` 0.24.3; reinstall the plugin.
 - **"DingTalk refused the message to ..."**: a message that is not a reply was rejected; the text in brackets is
