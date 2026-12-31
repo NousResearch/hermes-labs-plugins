@@ -13,6 +13,7 @@ from .adapter import (
     PLATFORM_NAME, DingTalkAdapter, _apply_yaml_config, _is_connected, _standalone_send, dingtalk_deps_present,
     ensure_dingtalk_deps, interactive_setup,
 )
+from .robot_api import CONVERSATION_REF_RE
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,8 @@ _OPTIONAL_ENTRY_KWARGS: dict[str, Any] = {
     "display_tier": "low",
     "env_enable_credentials": gateway_env.ENV_ENABLE_CREDENTIALS,
     **gateway_env.AUTHZ,
+    # ``dingtalk:cid...`` names a chat even when the channel directory has not seen it yet.
+    "target_ref_syntax_fn": lambda ref: (m.group(1), None) if (m := CONVERSATION_REF_RE.fullmatch(ref)) else None,
 }
 
 
@@ -37,7 +40,7 @@ def _supported_entry_fields() -> set:
 
 
 def _standalone_send_kwargs(supported: set) -> dict[str, Any]:
-    """Text sends go straight to the robot webhook (``gateway.platforms.send_targets`` is core's
+    """Text sends go straight to the plugin's sender (``gateway.platforms.send_targets`` is core's
     send-contract module for platform plugins; a core without the field gets the plain sender)."""
     if "standalone_send" not in supported:
         return {}

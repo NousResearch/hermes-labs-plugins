@@ -62,6 +62,7 @@ from gateway.platforms._shared import (
 
 from ._i18n import t
 from .inbound import collect_download_codes, extract_media, extract_text
+from .robot_api import ROBOT_API, KnownChats, RobotRefused, fetch_access_token, robot_send
 
 
 logger = logging.getLogger(__name__)
@@ -233,6 +234,7 @@ class DingTalkAdapter(BasePlatformAdapter):
         self._dedup = MessageDeduplicator(max_size=1000)
         self._session_webhooks: dict[str, tuple[str, int]] = {}  # chat_id -> (webhook, expired_time_ms)
         self._message_contexts: dict[str, Any] = {}  # chat_id -> last inbound ChatbotMessage (per-chat: no clobber)
+        self._known_chats = KnownChats()  # who is behind each chat, for messages without a session webhook
         self._card_template_id: Optional[str] = extra.get("card_template_id")
         self._done_emoji_fired: set[str] = set()  # chats whose Done reaction fired this turn; reset per inbound
         # Open streaming cards: chat_id -> {out_track_id: last_content}. ``edit_message(finalize=False)``
@@ -493,6 +495,7 @@ class DingTalkAdapter(BasePlatformAdapter):
         if chat_id:
             self._message_contexts[chat_id] = message
             self._done_emoji_fired.discard(chat_id)
+            self._known_chats.remember(chat_id, is_group=is_group, staff_id=sender_staff_id)
         session_webhook = getattr(message, "session_webhook", None) or ""
         if session_webhook and chat_id and _DINGTALK_WEBHOOK_RE.match(session_webhook):
             if len(self._session_webhooks) >= _SESSION_WEBHOOKS_MAX:
@@ -869,30 +872,51 @@ class _IncomingHandler(dingtalk_stream.ChatbotHandler if DINGTALK_STREAM_AVAILAB
             logger.exception("[%s] Error processing incoming message", self._adapter.name)
 
 
+def _is_home_channel(pconfig, chat_id: str) -> bool:
+    home = getattr(pconfig, "home_channel", None)
+    return bool(chat_id) and chat_id == str(getattr(home, "chat_id", "") or _get_scoped_secret("DINGTALK_HOME_CHANNEL", "") or "")
+
+
 async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_files=None, force_document=False):
-    """Out-of-process delivery (standalone_sender_fn) via the static robot webhook (DINGTALK_WEBHOOK_URL / extra
-    ``webhook_url``) — per-session webhooks aren't available to cron jobs."""
+    """Out-of-process delivery (standalone_sender_fn) to exactly *chat_id* through the robot API.
+
+    The static robot webhook (DINGTALK_WEBHOOK_URL / extra ``webhook_url``) always posts to the one group it was made
+    in, whatever chat was asked for. So it only stands in for a home channel known to be a group."""
     try:
         import httpx
     except ImportError:
         return send_error("httpx not installed")
     # Scoped: the webhook URL carries the robot's access_token and IS the delivery target — a raw
     # environ read would post a secondary profile's cron output to the default profile's robot.
-    webhook_url = (getattr(pconfig, "extra", {}) or {}).get("webhook_url") or _get_scoped_secret("DINGTALK_WEBHOOK_URL", "")
-    if not webhook_url:
-        return send_error("DingTalk not configured. Set DINGTALK_WEBHOOK_URL env var or webhook_url in dingtalk platform extra config.")
+    extra = getattr(pconfig, "extra", {}) or {}
+    webhook_url = extra.get("webhook_url") or _get_scoped_secret("DINGTALK_WEBHOOK_URL", "")
+    client_id, client_secret = _credentials(extra)
+    chat = KnownChats().get(chat_id)
+    refusal = "DingTalk needs DINGTALK_CLIENT_ID and DINGTALK_CLIENT_SECRET to send to a chosen chat"
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
+            if client_id and client_secret:
+                try:
+                    token = await fetch_access_token(client, client_id, client_secret)
+                    message_id = await robot_send(client, token, extra.get("robot_code") or client_id, chat_id, chat,
+                                                  DingTalkAdapter._normalize_markdown(message))
+                    return {"success": True, "platform": "dingtalk", "chat_id": chat_id, "message_id": message_id}
+                except RobotRefused as e:
+                    refusal = str(e)
+            if not webhook_url or chat.get("type") != "group" or not _is_home_channel(pconfig, chat_id):
+                return send_error(refusal)
+            logger.warning("DingTalk: %s. Using the robot webhook configured for the home channel.", refusal)
             resp = await client.post(webhook_url, json={"msgtype": "text", "text": {"content": message}})
             resp.raise_for_status()
             data = resp.json()
         if data.get("errcode", 0) != 0:
             return send_error(f"DingTalk API error: {data.get('errmsg', 'unknown')}")
-        return {"success": True, "platform": "dingtalk", "chat_id": chat_id}
+        return {"success": True, "platform": "dingtalk", "chat_id": chat_id,
+                "warnings": [f"Sent through DINGTALK_WEBHOOK_URL, to the group that webhook belongs to: {refusal}"]}
     except Exception as e:  # httpx reads HTTPS_PROXY itself: the text may echo it
         # The webhook URL carries the robot's access_token; the error text may echo it.
         return send_error(_redact_access_token(
-            f"DingTalk send failed: {describe_proxy_error(e, env_proxy_for_redaction(webhook_url)) or e}"))
+            f"DingTalk send failed: {describe_proxy_error(e, env_proxy_for_redaction(webhook_url or ROBOT_API)) or e}"))
 
 
 _ACCESS_TOKEN_RE = re.compile(r"(access_token)\s*=\s*[^&#\s,;]+", re.IGNORECASE)
