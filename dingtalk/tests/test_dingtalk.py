@@ -710,6 +710,23 @@ class TestCardLifecycle:
         assert result.message_id in a._streaming_cards.get("chat-1", {})
 
     @pytest.mark.asyncio
+    async def test_threaded_stream_preview_stays_streaming(self, adapter_with_card):
+        """A streamed first send is threaded to the user's message (reply_to)
+        but marked expect_edits: the card stays open and Done does not fire."""
+        a = adapter_with_card
+        fired: list[str] = []
+        a._fire_done_reaction = lambda cid: fired.append(cid)
+        result = await a.send(
+            "chat-1", "Partial", reply_to="user-msg-1",
+            metadata={"expect_edits": True},
+        )
+        assert result.success
+        call = a._card_sdk.streaming_update_with_options_async.call_args
+        assert call[0][0].is_finalize is False
+        assert result.message_id in a._streaming_cards.get("chat-1", {})
+        assert fired == []
+
+    @pytest.mark.asyncio
     async def test_edit_message_finalize_fires_done(self, adapter_with_card):
         """Stream consumer's final edit_message(finalize=True) fires Done."""
         a = adapter_with_card
