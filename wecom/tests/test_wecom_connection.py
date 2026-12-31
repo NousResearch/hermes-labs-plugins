@@ -104,4 +104,6 @@ async def test_a_group_known_before_a_reconnect_still_gets_files_and_messages(se
     report.write_text("a report")
     result = await adapter.send_document("g1", str(report))
     assert result.success, result.error
-    assert server.delivered == [("g1", "file", "media-1")]
+    result = await adapter.send("g1", "hello group")
+    assert result.success, result.error
+    assert server.delivered == [("g1", "file", "media-1"), ("g1", "markdown", "hello group")]

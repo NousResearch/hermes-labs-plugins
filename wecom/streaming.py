@@ -337,7 +337,7 @@ class WeComStreamMixin:
         # Frames are capped at MAX_STREAM_CONTENT_LENGTH bytes; delivering only the head would
         # silently lose the tail (see _split_stream_final). Seal the stream with the head, then
         # deliver the remainder as regular messages through send() — which re-chunks at
-        # MAX_MESSAGE_LENGTH — on the same inbound req_id (groups reject proactive sends).
+        # MAX_MESSAGE_LENGTH — on the same inbound req_id.
         head, tail = self._split_stream_final(final_text)
         await self._send_stream_reply(turn.req_id, turn.stream_id, head, finish=True)
         turn.finalized = True

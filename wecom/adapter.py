@@ -171,7 +171,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         self._down_since: Optional[float] = None  # monotonic start of the current outage
         # Turns keyed f"{chat_id}:{req_id|turn_id}"; expired chats clear on the next inbound req_id.
         self._stream_turns: dict[str, StreamTurn] = {}
-        self._stream_expired_chats, self._group_chat_ids = set(), set()  # groups can't receive proactive APP_CMD_SEND
+        self._stream_expired_chats, self._group_chat_ids = set(), set()  # groups prefer a passive reply
         # Per-chat FIFO send queues (normal + control lanes) + token buckets — see send_queue.py.
         self._chat_queues, self._chat_workers, self._control_queues, self._control_workers, self._chat_token_usage = {}, {}, {}, {}, {}
 
@@ -476,7 +476,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         is_group = str(body.get("chattype") or "").lower() == "group"
         if not self._admit_inbound(is_group, chat_id, sender_id):
             return
-        # Post-policy: cache req_id so sends can fall back to passive reply (required in groups).
+        # Post-policy: cache req_id so sends can answer as a passive reply.
         self._remember_chat_req_id(chat_id, req_id)
         text, reply_text = self._extract_text(body)
         if is_group and text:
@@ -694,10 +694,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                     maybe_delivered = not isinstance(passive_err, WeComNotConnected) and "errcode" not in str(passive_err)
                     logger.warning("[%s] Passive reply failed (%s), falling back to proactive send", self.name, passive_err)
                     response = await self._send_proactive_markdown(chat_id, content)
-            elif chat_id in self._group_chat_ids:
-                logger.warning("[%s] No cached req_id for group chat %s — cannot send (groups require passive reply via req_id)", self.name, chat_id)
-                return SendResult(success=False, error="No req_id available for group chat (passive reply required)")
-            else:
+            else:  # groups too: WeCom takes new messages in any chat where someone wrote to the bot
                 response = await self._send_proactive_markdown(chat_id, content)
             error = self._response_error(response)
             refused = response.get("errcode") == STREAM_NOT_SUBSCRIBED_ERRCODE
