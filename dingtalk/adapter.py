@@ -221,6 +221,26 @@ def ensure_dingtalk_deps() -> bool:
     return True
 
 
+def _rebind_card_sdk() -> None:
+    """Pick up a card/robot SDK that became importable after this module was loaded (AI Cards, reactions, incoming
+    media). A failure here must not keep the plugin from connecting."""
+    global CARD_SDK_AVAILABLE, dingtalk_card_client, dingtalk_card_models, dingtalk_robot_client, dingtalk_robot_models
+    global open_api_models, tea_util_models
+    if CARD_SDK_AVAILABLE:
+        return
+    try:
+        from alibabacloud_dingtalk.card_1_0 import client as _card_client, models as _card_models
+        from alibabacloud_dingtalk.robot_1_0 import client as _robot_client, models as _robot_models
+        from alibabacloud_tea_openapi import models as _open_api_models
+        from alibabacloud_tea_util import models as _tea_util_models
+    except Exception:
+        return
+    dingtalk_card_client, dingtalk_card_models = _card_client, _card_models
+    dingtalk_robot_client, dingtalk_robot_models = _robot_client, _robot_models
+    open_api_models, tea_util_models = _open_api_models, _tea_util_models
+    CARD_SDK_AVAILABLE = True
+
+
 def _credentials(extra: Optional[dict]) -> tuple:
     """(client_id, client_secret) from PlatformConfig.extra first, then env / scoped secret."""
     extra = extra or {}
@@ -281,6 +301,7 @@ class DingTalkAdapter(BasePlatformAdapter):
             self._http_client = httpx.AsyncClient(timeout=30.0, limits=platform_httpx_limits())
             self._stream_client = dingtalk_stream.DingTalkStreamClient(dingtalk_stream.Credential(self._client_id, self._client_secret))
             _offload_open_connection(self._stream_client)
+            _rebind_card_sdk()  # here: core calls ensure_dingtalk_deps() only when the stream SDK was missing too
             if CARD_SDK_AVAILABLE:
                 sdk_config = open_api_models.Config()
                 sdk_config.protocol, sdk_config.region_id = "https", "central"
