@@ -29,6 +29,12 @@ from gateway.platforms._shared import (
 )
 
 try:
+    from gateway.platforms.helpers import failed_send
+except ImportError:  # a core that does not repeat a failed part of a split text
+    def failed_send(exc: Optional[BaseException] = None, *, status: Optional[int] = None, error: str = "") -> SendResult:
+        return SendResult(success=False, error=error or str(exc))
+
+try:
     import aiohttp
     from aiohttp import web
     AIOHTTP_AVAILABLE = True
@@ -180,11 +186,11 @@ class SmsAdapter(BasePlatformAdapter):
                     if resp.status >= 400:
                         error_msg = body.get("message", str(body))
                         logger.error("[sms] send failed to %s: %s %s", redact_phone(chat_id), resp.status, error_msg)
-                        return SendResult(success=False, error=f"Twilio {resp.status}: {error_msg}")
+                        return failed_send(status=resp.status, error=f"Twilio {resp.status}: {error_msg}")
                     return SendResult(success=True, message_id=body.get("sid", ""))
             except Exception as e:
                 logger.error("[sms] send error to %s: %s", redact_phone(chat_id), e)
-                return SendResult(success=False, error=str(e))
+                return failed_send(e)
 
         try:
             return await send_chunks(self.truncate_message(self.format_message(content), self.MAX_MESSAGE_LENGTH), _send_one)

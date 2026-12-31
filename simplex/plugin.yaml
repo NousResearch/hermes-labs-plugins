@@ -1,7 +1,7 @@
 name: simplex
 label: SimpleX Chat
 kind: platform
-version: 2.1.0
+version: 2.1.1
 description: >
   SimpleX Chat gateway adapter for Hermes Agent (Hermes Labs plugin: built by
   Nous Research, not supported). Formerly built into Hermes core.

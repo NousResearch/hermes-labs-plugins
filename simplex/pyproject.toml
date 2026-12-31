@@ -1,6 +1,6 @@
 [project]
 name = "hermes-simplex"
-version = "2.1.0"
+version = "2.1.1"
 description = "SimpleX Chat gateway platform for Hermes Agent (Hermes Labs plugin, unsupported)"
 readme = "README.md"
 license = { text = "MIT" }
