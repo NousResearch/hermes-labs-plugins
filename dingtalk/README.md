@@ -94,8 +94,14 @@ DINGTALK_ALLOWED_USERS=user-id-1,user-id-2
 # DINGTALK_WEBHOOK_URL=https://oapi.dingtalk.com/robot/send?access_token=...
 ```
 
-`DINGTALK_WEBHOOK_URL` is a static robot webhook used for out-of-process sends (cron jobs, `send_message`
-from another platform): session webhooks are only available while replying to an inbound message.
+Messages that are not a reply (cron jobs, `send_message`) go through DingTalk's robot API to exactly the chat you
+name: a group by its conversation ID (`cid...`), a person by their direct chat or staff ID. In the Developer Console
+the app needs the permission for its robot to send messages (企业内机器人发送消息权限), and the robot must be in the
+group. DingTalk accepts a direct message only by staff ID, so send the bot one message in a direct chat first;
+Hermes then remembers who is behind it (`dingtalk_chats.json` in the profile's home).
+
+`DINGTALK_WEBHOOK_URL` is a custom robot's webhook. It always posts to the one group that robot was made in, so it is
+only used when the robot API refuses a message for your home channel, and that home channel is a group.
 
 ### 5. Config keys
 
@@ -166,8 +172,11 @@ display:
 ## Disclosure
 
 - Talks to DingTalk's endpoints only: the Stream Mode gateway, the session/robot webhooks
-  (`*.dingtalk.com`), the DingTalk OpenAPI (AI Cards, emoji reactions, media download) and, during QR setup,
+  (`*.dingtalk.com`), the DingTalk OpenAPI (AI Cards, emoji reactions, media download, messages
+  that are not a reply) and, during QR setup,
   the device-flow registration API (`https://oapi.dingtalk.com/app/registration/*`).
+- The chats the bot accepted messages from (conversation ID, and the staff ID in direct chats) are kept in
+  `dingtalk_chats.json` in the profile's home, to address messages Hermes sends on its own.
 - Received media is cached in the profile's Hermes media cache; QR setup writes the credentials to the
   profile's `.env`.
 - No telemetry of its own.

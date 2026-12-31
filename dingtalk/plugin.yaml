@@ -24,7 +24,7 @@ requires_env:
     password: true
 optional_env:
   - name: DINGTALK_WEBHOOK_URL
-    description: "Static robot webhook URL for cross-platform / cron delivery"
+    description: "Custom robot webhook, used for the home channel when the robot API refuses"
     prompt: "DingTalk robot webhook URL (optional)"
     password: false
   - name: DINGTALK_ALLOWED_USERS

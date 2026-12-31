@@ -3,6 +3,7 @@ plugin package (standalone send, allowlists, env-only credentials, the nested al
 multiplexed secondary-profile scope)."""
 
 import asyncio
+import json
 import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -13,9 +14,17 @@ from agent import secret_scope as ss
 from gateway.config import Platform, PlatformConfig
 
 
-def _send(extra, chat_id, message):
+def _send(extra, chat_id, message, home=None):
     from dingtalk_plugin.adapter import _standalone_send
-    return asyncio.run(_standalone_send(SimpleNamespace(token=None, extra=extra or {}), chat_id, message))
+    pconfig = SimpleNamespace(token=None, extra=extra or {}, home_channel=SimpleNamespace(chat_id=home))
+    return asyncio.run(_standalone_send(pconfig, chat_id, message))
+
+
+def _send_home(extra, message):
+    """To a home channel that is a known group: the one chat the static robot webhook may stand in for."""
+    from dingtalk_plugin.robot_api import KnownChats
+    KnownChats().remember("cidHome==", is_group=True, staff_id="")
+    return _send(extra, "cidHome==", message, home="cidHome==")
 
 
 def _httpx_resp(json_data=None):
@@ -39,8 +48,9 @@ class TestStandaloneSend:
     def test_success(self):
         ctx, client = _httpx_client(_httpx_resp())
         with patch("httpx.AsyncClient", return_value=ctx):
-            result = _send({"webhook_url": "https://oapi.dingtalk.com/robot/send?access_token=abc"}, "ignored", "hello dingtalk")
-        assert result == {"success": True, "platform": "dingtalk", "chat_id": "ignored"}
+            result = _send_home({"webhook_url": "https://oapi.dingtalk.com/robot/send?access_token=abc"}, "hello dingtalk")
+        assert result.pop("warnings")
+        assert result == {"success": True, "platform": "dingtalk", "chat_id": "cidHome=="}
         args = client.post.await_args
         assert args[0][0] == "https://oapi.dingtalk.com/robot/send?access_token=abc"
         assert args[1]["json"] == {"msgtype": "text", "text": {"content": "hello dingtalk"}}
@@ -52,7 +62,7 @@ class TestStandaloneSend:
             f"POST https://oapi.dingtalk.com/robot/send?access_token={robot_credential} returned 401"))
         ctx, _ = _httpx_client(resp)
         with patch("httpx.AsyncClient", return_value=ctx):
-            result = _send({"webhook_url": f"https://oapi.dingtalk.com/robot/send?access_token={robot_credential}"}, "ch", "hi")
+            result = _send_home({"webhook_url": f"https://oapi.dingtalk.com/robot/send?access_token={robot_credential}"}, "hi")
         assert robot_credential not in result["error"]
         assert "access_token=***" in result["error"]
 
@@ -60,9 +70,55 @@ class TestStandaloneSend:
         ctx, client = _httpx_client(_httpx_resp())
         with patch("httpx.AsyncClient", return_value=ctx), \
                 patch.dict(os.environ, {"DINGTALK_WEBHOOK_URL": "https://oapi.dingtalk.com/robot/send?access_token=env"}):
-            result = _send({}, "ch", "hi")
+            result = _send_home({}, "hi")
         assert result["success"] is True
         assert "access_token=env" in client.post.await_args[0][0]
+
+
+GROUP, DM, UNSEEN = "cidGroupAAAAAAAAAAAAAAAA==", "cidDirectAAAAAAAAAAAAAAA==", "cidUnseenAAAAAAAAAAAAAAA=="
+
+
+@pytest.fixture
+def robot_api(monkeypatch):
+    """DingTalk's robot API and one robot webhook behind the real httpx client: ``posts`` is what each URL received."""
+    import httpx
+
+    from dingtalk_plugin.robot_api import KnownChats
+
+    posts = {}
+
+    def answer(request):
+        body = json.loads(request.content)
+        name = request.url.path.rsplit("/", 1)[-1] if request.url.host == "api.dingtalk.com" else "webhook"
+        posts[name] = body
+        if name == "accessToken":
+            return httpx.Response(200, json={"accessToken": "token", "expireIn": 7200})
+        if body.get("openConversationId") in (DM, UNSEEN):
+            return httpx.Response(400, json={"code": "resource.not.found", "message": "robot does not exist"})
+        return httpx.Response(200, json={"processQueryKey": "key", "errcode": 0})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer), **kw))
+    chats = KnownChats()
+    chats.remember(GROUP, is_group=True, staff_id="alice")
+    chats.remember(DM, is_group=False, staff_id="alice")
+    return posts
+
+
+@pytest.mark.parametrize("chat_id, recipient", [
+    (GROUP, {"openConversationId": GROUP}), (DM, {"userIds": ["alice"]}), (UNSEEN, None)])
+def test_standalone_send_reaches_the_named_chat_or_fails(robot_api, chat_id, recipient):
+    """The static webhook posts to its own group whatever chat was named, so it must not be used here (#40818)."""
+    extra = {"client_id": "id", "client_secret": "secret", "webhook_url": "https://oapi.dingtalk.com/robot/send?access_token=x"}
+    result = _send(extra, chat_id, "for this chat only", home=UNSEEN)
+    assert "webhook" not in robot_api
+    if recipient is None:
+        assert "robot does not exist" in result["error"]
+        return
+    assert result == {"success": True, "platform": "dingtalk", "chat_id": chat_id, "message_id": "key"}
+    sent = robot_api.get("send") or robot_api["batchSend"]
+    assert recipient.items() <= sent.items()
+    assert json.loads(sent["msgParam"])["text"] == "for this chat only"
 
 
 def _bare_adapter(extra=None):
@@ -168,7 +224,7 @@ def test_client_id_follows_the_scoped_secret(secondary_scope):
 def test_standalone_send_posts_to_the_scoped_robot_webhook(secondary_scope):
     ctx, client = _httpx_client(_httpx_resp())
     with patch("httpx.AsyncClient", return_value=ctx):
-        result = _send({}, "c", "hi")
+        result = _send_home({}, "hi")
     assert result.get("success") is True
     assert client.post.await_args[0][0] == SECONDARY["DINGTALK_WEBHOOK_URL"]
 
