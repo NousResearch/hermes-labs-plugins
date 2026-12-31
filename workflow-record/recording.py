@@ -372,9 +372,10 @@ def list_recordings(directory: Optional[Path] = None) -> List[Dict[str, Any]]:
         entry: Dict[str, Any] = {"path": str(path), "name": path.name}
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
+            steps = doc.get("steps")
             entry.update(url=doc.get("url", ""), started_at=doc.get("started_at", ""),
-                         steps=len(doc.get("steps") or []))
-        except (OSError, ValueError, AttributeError):
+                         steps=len(steps) if isinstance(steps, list) else 0)
+        except (OSError, ValueError, AttributeError, TypeError):
             entry["error"] = "unreadable"
         out.append(entry)
     return out
