@@ -37,6 +37,10 @@ _LOGIN_REFUSED = {
     "464": ("auth_rejected", "IRC server rejected the password (check IRC_SERVER_PASSWORD)"),
     "465": ("banned", "IRC server has banned this client"),
 }
+# A path that dies without closing the socket (NAT, Wi-Fi or VPN change, sleep) looks like silence. Servers PING an
+# idle client every minute or two, so a healthy link never stays silent this long.
+_IDLE_SECONDS = 120.0
+_PONG_SECONDS = 60.0  # then our own PING must bring something back
 _EOF = object()  # _standalone_send: server closed the connection
 _MARKDOWN_RULES = (
     *EMPHASIS_RULES,
@@ -205,10 +209,17 @@ class IRCAdapter(BasePlatformAdapter):
             logger.error("IRC: %s", message)
             await self.disconnect()
             return self._fail(code, message, retryable=retryable)
-        if self.nickserv_password:
-            await self._send_raw(f"PRIVMSG NickServ :IDENTIFY {self.nickserv_password}")
-            await asyncio.sleep(2)  # Give NickServ time to process
-        await self._send_raw(f"JOIN {self.channel}")
+        try:
+            if self.nickserv_password:
+                await self._send_raw(f"PRIVMSG NickServ :IDENTIFY {self.nickserv_password}")
+                await asyncio.sleep(2)  # Give NickServ time to process
+            await self._send_raw(f"JOIN {self.channel}")
+            lost = self._recv_task.done()  # nobody is reading any more, so nobody would notice later
+        except OSError:
+            lost = True
+        if lost:
+            await self.disconnect()
+            return self._fail("connection_lost", "IRC connection closed right after login", retryable=True)
         self._mark_connected()
         logger.info("IRC: connected to %s:%s as %s, joined %s", self.server, self.port, self._current_nick, self.channel)
         self._wire_plugin_handlers(None)
@@ -279,12 +290,25 @@ class IRCAdapter(BasePlatformAdapter):
         self._writer.write(_encode_line(line))
         await self._writer.drain()
 
+    async def _read(self) -> bytes:
+        """The next bytes; empty once the server closed the connection or stopped answering."""
+        with contextlib.suppress(TimeoutError):
+            return await asyncio.wait_for(self._reader.read(4096), _IDLE_SECONDS)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(_PONG_SECONDS):
+                await self._send_raw(f"PING :{self.server}")
+                return await self._reader.read(4096)
+        logger.warning("IRC: nothing from %s for %.0f seconds, the connection is dead",
+                       self.server, _IDLE_SECONDS + _PONG_SECONDS)
+        self._writer.transport.abort()  # a polite close would wait for a peer that is gone
+        return b""
+
     async def _receive_loop(self) -> None:
         """Main receive loop — reads lines and dispatches them."""
         buffer = b""
         try:
             while self._reader and not self._reader.at_eof():
-                if not (data := await self._reader.read(4096)):
+                if not (data := await self._read()):
                     break
                 buffer += data
                 while b"\r\n" in buffer:
