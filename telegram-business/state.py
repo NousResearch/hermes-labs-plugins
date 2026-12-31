@@ -140,7 +140,8 @@ class BusinessStateDB:
     def _conn_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         d = dict(row)
         try:
-            d["paused_chats"] = json.loads(d.get("paused_chats") or "[]")
+            paused = json.loads(d.get("paused_chats") or "[]")
+            d["paused_chats"] = paused if isinstance(paused, list) else []
         except (TypeError, ValueError):
             d["paused_chats"] = []
         d["can_reply"] = bool(d.get("can_reply"))
