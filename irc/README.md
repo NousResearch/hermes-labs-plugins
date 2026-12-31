@@ -102,4 +102,5 @@ If the server refuses the login (wrong server password, host not accepted, or a 
 ## Notes
 
 - Long agent replies are automatically split into multiple `PRIVMSG` lines to stay within the IRC line limit (`max_message_length`, default 450 bytes after protocol overhead).
+- If the server refuses a channel (invite-only, banned, full), the gateway log names it. The bot stays connected for private messages and its other channels.
 - The adapter acquires a scoped credential lock per server+nick, so two Hermes agents won't fight over the same IRC identity.

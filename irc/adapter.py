@@ -21,7 +21,7 @@ from gateway.platforms._shared import (
 )
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.helpers import (
-    EMPHASIS_RULES, MD_LINK_LABEL, cancel_task, link_label_and_url, strip_prose_markdown)
+    EMPHASIS_RULES, MD_LINK_LABEL, cancel_task, link_label_and_url, send_chunks, strip_prose_markdown)
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.config import Platform
 
@@ -43,6 +43,8 @@ _IDLE_SECONDS = 120.0
 _PONG_SECONDS = 60.0  # then our own PING must bring something back
 _LIBERA_WARNING = ("Libera.Chat does not allow autonomous AI clients and may ban this bot. Use your own IRC server "
                    "(for example Ergo) or a network that permits them.")
+# The server turned a JOIN down: no such channel, too many, full, invite-only, banned, key needed, nick not registered.
+_JOIN_REFUSED = {"403", "405", "471", "473", "474", "475", "477"}
 _EOF = object()  # _standalone_send: server closed the connection
 _MARKDOWN_RULES = (
     *EMPHASIS_RULES,
@@ -146,6 +148,7 @@ def _ssl_ctx(use_tls: bool) -> Optional[ssl.SSLContext]:
 class IRCAdapter(BasePlatformAdapter):
     """Async IRC adapter implementing the BasePlatformAdapter interface."""
 
+    SUPPORTS_MESSAGE_EDITING = False  # a line once sent stays: streaming would leave cursors and duplicates
     serial_receive_loop = True  # the read loop awaits each PRIVMSG before reading the next line
 
     def __init__(self, config, **kwargs):
@@ -263,19 +266,23 @@ class IRCAdapter(BasePlatformAdapter):
         chat_id = str(chat_id).strip(" ")
         if not chat_id or any(ch in chat_id for ch in ("\r", "\n", "\x00", " ")):
             return SendResult(success=False, error="chat_id contains illegal IRC characters")
-        for line in self._split_message(content, chat_id):
+
+        async def send_one(line: str) -> SendResult:
             try:
-                await self._send_raw(f"PRIVMSG {chat_id} :{line}")
+                if not await self._send_raw(f"PRIVMSG {chat_id} :{line}"):
+                    return SendResult(success=False, error="Not connected")
                 await asyncio.sleep(0.3)  # Basic flood protection
             except Exception as e:
                 return SendResult(success=False, error=str(e))
-        return SendResult(success=True, message_id=_ms_id())
+            return SendResult(success=True, message_id=_ms_id())
+
+        return await send_chunks(self._split_message(content, chat_id), send_one)
 
     async def send_typing(self, chat_id: str, metadata=None) -> None:
         """IRC has no typing indicator — no-op."""
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
-        return {"name": chat_id, "type": "group" if chat_id.startswith(("#", "&")) else "dm"}
+        return {"name": chat_id, "type": "group" if _is_irc_channel(chat_id) else "dm"}
 
     def _split_message(self, content: str, target: str) -> list[str]:
         """Split a long message into IRC-safe chunks (510-byte line limit minus PRIVMSG overhead)."""
@@ -294,12 +301,13 @@ class IRCAdapter(BasePlatformAdapter):
 
         return strip_prose_markdown(text, strip)
 
-    async def _send_raw(self, line: str) -> None:
-        """Send a raw IRC protocol line."""
+    async def _send_raw(self, line: str) -> bool:
+        """Send a raw IRC protocol line; False when the connection is gone and nothing was written."""
         if not self._writer or self._writer.is_closing():
-            return
+            return False
         self._writer.write(_encode_line(line))
         await self._writer.drain()
+        return True
 
     async def _read(self) -> bytes:
         """The next bytes; empty once the server closed the connection or stopped answering."""
@@ -369,6 +377,9 @@ class IRCAdapter(BasePlatformAdapter):
             else:
                 self._current_nick = self.nickname + ("_" if self._current_nick == self.nickname else "_1")
             await self._send_raw(f"NICK {self._current_nick}")
+        elif command in _JOIN_REFUSED and len(params) >= 2 and _is_own_channel(params[1], self.channel):
+            # Not fatal: private messages and the other channels still work.
+            logger.error("IRC: could not join %s: %s (%s)", params[1], params[-1], command)
         elif command == "PRIVMSG" and len(params) >= 2:
             await self._handle_privmsg(_extract_nick(msg["prefix"]), params[0], params[1])
         elif command == "NICK" and params and _extract_nick(msg["prefix"]).lower() == self._current_nick.lower():
@@ -382,7 +393,7 @@ class IRCAdapter(BasePlatformAdapter):
             text = f"* {sender_nick} {text[8:-1]}"  # CTCP ACTION (/me)
         if text.startswith("\x01"):
             return  # other CTCP
-        is_channel = target.startswith(("#", "&"))
+        is_channel = _is_irc_channel(target)
         # In channels, only respond if addressed (nick: / nick, / nick )
         if is_channel:
             for prefix in (f"{self._current_nick}:", f"{self._current_nick},", f"{self._current_nick} "):
@@ -528,6 +539,11 @@ def _is_irc_channel(target: str) -> bool:
     return bool(target) and target[0] in "#&+!"
 
 
+def _is_own_channel(name: str, configured: str) -> bool:
+    """Whether ``name`` is one of the comma-separated channels in ``IRC_CHANNEL`` (keys may follow a space)."""
+    return name.lower() in {c.strip().lower() for c in configured.split(" ")[0].split(",")}
+
+
 def _sa_error(detail: str) -> dict[str, Any]:
     return send_error(f"IRC standalone send: {detail}")
 
@@ -598,7 +614,7 @@ async def _sa_register(conn: _StandaloneConn, nick_base: str, server_password: s
 async def _sa_join(conn: _StandaloneConn, target: str) -> Optional[dict[str, Any]]:
     """JOIN a channel target (+n channels drop PRIVMSG from non-members); error dict only on explicit rejection."""
     async def _on_join(cmd: str):
-        if cmd in {"403", "405", "471", "473", "474", "475"}:
+        if cmd in _JOIN_REFUSED:
             return _sa_error(f"JOIN {target} rejected ({cmd})")
         return True if cmd in {"366", "JOIN"} else None
     await conn.raw(f"JOIN {target}")
