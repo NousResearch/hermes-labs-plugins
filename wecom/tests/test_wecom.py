@@ -528,6 +528,23 @@ class TestSend:
 
 class TestInboundMessages:
     @pytest.mark.asyncio
+    async def test_download_failures_do_not_log_the_signed_link(self, monkeypatch, caplog):
+        import httpx
+
+        from wecom_plugin.adapter import WeComAdapter
+
+        monkeypatch.setattr("tools.url_safety.is_safe_url", lambda url: True)
+        url = "https://user:password@example.com/photo.jpg?signature=private-signature"
+        adapter = WeComAdapter(PlatformConfig(enabled=True))
+        for status, logged in ((403, "HTTPStatusError HTTP 403"), (200, "Rejected non-image bytes")):
+            reply = httpx.Response(status, content=b"<html>error</html>")
+            adapter._http_client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: reply))
+            with caplog.at_level("WARNING"):
+                assert await adapter._cache_media("image", {"url": url}) is None
+            assert logged in caplog.text and "example.com" in caplog.text
+        assert "password" not in caplog.text and "private-signature" not in caplog.text
+
+    @pytest.mark.asyncio
     async def test_failed_downloads_and_quoted_files_reach_the_agent(self, monkeypatch):
         from wecom_plugin.adapter import WeComAdapter
 
