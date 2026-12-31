@@ -55,6 +55,32 @@ class TestIRCAdapterLockConflict:
         assert opened == []
 
 
+class TestIRCDefaultPort:
+    """Without a configured port, plain connections use 6667 and TLS uses 6697, live and for cron delivery."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("env_tls, extra, port", [
+        ("false", {}, 6667), (None, {"use_tls": False}, 6667), ("true", {"use_tls": False}, 6697), (None, {}, 6697),
+        ("false", {"port": 6697}, 6697), ("", {}, 6697)])
+    async def test_port_follows_tls(self, monkeypatch, env_tls, extra, port):
+        from gateway.config import PlatformConfig
+
+        if env_tls is not None:
+            monkeypatch.setenv("IRC_USE_TLS", env_tls)
+        config = PlatformConfig(enabled=True, extra={"server": "irc.example", "channel": "#x", **extra})
+        opened = []
+
+        async def _open(host, port, ssl=None):
+            opened.append((port, ssl is not None))
+            raise OSError("no network in tests")
+
+        monkeypatch.setattr(_irc_mod.asyncio, "open_connection", _open)
+        await _standalone_send(config, "#x", "hi")
+        adapter = IRCAdapter(config)
+        assert opened == [(adapter.port, adapter.use_tls)]
+        assert adapter.port == port
+
+
 class TestIRCLoginOutcome:
     """connect() against a real local server that turns the login down."""
 

@@ -1,6 +1,6 @@
 """IRC Platform Adapter for Hermes Agent — stdlib asyncio only, zero external dependencies.
 
-config.yaml ``gateway.platforms.irc.extra`` keys: server, port (6697), nickname (hermes-bot), channel,
+config.yaml ``gateway.platforms.irc.extra`` keys: server, port (6697 with TLS, 6667 without), nickname (hermes-bot), channel,
 use_tls (true), server_password, nickserv_password, allowed_users ([] = allow all), max_message_length (450).
 Env vars override config.yaml: IRC_SERVER, IRC_PORT, IRC_NICKNAME, IRC_CHANNEL, IRC_USE_TLS,
 IRC_SERVER_PASSWORD, IRC_NICKSERV_PASSWORD.
@@ -76,6 +76,15 @@ def _env_or_extra(extra: dict, env: str, key: str, default: Any = "") -> Any:
     return _get_scoped_secret(env) or extra.get(key, default)
 
 
+def _use_tls(extra: dict) -> bool:
+    raw = _get_scoped_secret("IRC_USE_TLS")
+    return raw.lower() in _TRUTHY if raw else bool(extra.get("use_tls", True))
+
+
+def _default_port(use_tls: bool) -> int:
+    return 6697 if use_tls else 6667
+
+
 def _server_channel(config) -> tuple:
     extra = getattr(config, "extra", {}) or {}
     return _env_or_extra(extra, "IRC_SERVER", "server"), _env_or_extra(extra, "IRC_CHANNEL", "channel")
@@ -132,11 +141,11 @@ class IRCAdapter(BasePlatformAdapter):
         super().__init__(config=config, platform=Platform("irc"))
         extra = getattr(config, "extra", {}) or {}
         self.server = _env_or_extra(extra, "IRC_SERVER", "server")
-        self.port = coerce_port(_env_or_extra(extra, "IRC_PORT", "port", 6697), 6697)
+        self.use_tls = _use_tls(extra)
+        default_port = _default_port(self.use_tls)
+        self.port = coerce_port(_env_or_extra(extra, "IRC_PORT", "port", default_port), default_port)
         self.nickname = _env_or_extra(extra, "IRC_NICKNAME", "nickname", "hermes-bot")
         self.channel = _env_or_extra(extra, "IRC_CHANNEL", "channel")
-        _use_tls_raw = _get_scoped_secret("IRC_USE_TLS")
-        self.use_tls = _use_tls_raw.lower() in _TRUTHY if _use_tls_raw else extra.get("use_tls", True)
         self.server_password = _env_or_extra(extra, "IRC_SERVER_PASSWORD", "server_password")
         self.nickserv_password = _env_or_extra(extra, "IRC_NICKSERV_PASSWORD", "nickserv_password")
         self.allowed_users: list = extra.get("allowed_users", [])
@@ -566,13 +575,12 @@ async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Op
     server, channel = _server_channel(pconfig)
     if not server or not channel:
         return _sa_error("IRC_SERVER and IRC_CHANNEL must be configured")
-    port_value = _env_or_extra(extra, "IRC_PORT", "port", 6697)
+    use_tls = _use_tls(extra)
+    port_value = _env_or_extra(extra, "IRC_PORT", "port", _default_port(use_tls))
     try:
         port = int(port_value)
     except (TypeError, ValueError):
         return _sa_error(f"invalid port {port_value!r}")
-    use_tls_env = _get_scoped_secret("IRC_USE_TLS")
-    use_tls = use_tls_env.lower() in _TRUTHY if use_tls_env is not None else bool(extra.get("use_tls", True))
     # Reject control characters in chat_id to block IRC command injection.
     target = chat_id or channel
     if any(ch in target for ch in ("\r", "\n", "\x00", " ")):
