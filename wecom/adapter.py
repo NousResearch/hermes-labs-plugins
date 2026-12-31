@@ -245,9 +245,12 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         """Close the live websocket, then its session, if any."""
         for attr in ("_ws", "_session"):
             live = getattr(self, attr)
-            if live and not live.closed:
-                await live.close()
             setattr(self, attr, None)
+            try:
+                if live and not live.closed:
+                    await live.close()
+            except Exception as exc:  # must not keep the next connection from opening
+                logger.warning("[%s] Closing the old connection failed: %s", self.name, exc)
 
     async def _teardown(self) -> None:
         """_cleanup_ws, then close the httpx client and give up the bot lock."""
