@@ -526,13 +526,10 @@ class DingTalkAdapter(BasePlatformAdapter):
         return extract_media(message)
 
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None, metadata: Optional[dict[str, Any]] = None) -> SendResult:
-        """Send a reply via AI Card (when configured) or DingTalk session webhook markdown."""
+        """Send via AI Card (when configured) or the chat's session webhook; without one, through the robot API."""
         metadata = metadata or {}
         logger.debug("[%s] send() chat_id=%s card_enabled=%s", self.name, chat_id, bool(self._card_template_id and self._card_sdk))
         session_webhook = metadata.get("session_webhook") or (self._get_valid_webhook(chat_id) or ("",))[0]
-        if not session_webhook:
-            logger.warning("[%s] No valid session_webhook for chat_id=%s", self.name, chat_id)
-            return SendResult(success=False, error="No valid session_webhook available. Reply must follow an incoming message.")
         if not self._http_client:
             return SendResult(success=False, error="HTTP client not initialized")
         current_message = self._message_contexts.get(chat_id)
@@ -540,7 +537,7 @@ class DingTalkAdapter(BasePlatformAdapter):
         # tool-progress, commentary and stream first-sends leave it None. It decides (1) finalize-on-create
         # (intermediate cards stay open so edits don't flicker) and (2) whether to fire the Done reaction.
         is_final_reply = reply_to is not None
-        if self._card_template_id and current_message and self._card_sdk:
+        if session_webhook and self._card_template_id and current_message and self._card_sdk:
             await self._close_streaming_siblings(chat_id)  # close lingering tool-progress cards before creating a new one
             result = await self._create_and_stream_card(chat_id, current_message, content, finalize=is_final_reply)
             if result and result.success:
@@ -550,9 +547,17 @@ class DingTalkAdapter(BasePlatformAdapter):
                     self._streaming_cards.setdefault(chat_id, {})[result.message_id] = content
                 return result
             logger.warning("[%s] AI Card send failed, falling back to webhook", self.name)
-        logger.debug("[%s] Sending via webhook", self.name)
-        payload = {"msgtype": "markdown", "markdown": {"title": "Hermes", "text": self._normalize_markdown(content[: self.MAX_MESSAGE_LENGTH])}}
+        logger.debug("[%s] Sending via %s", self.name, "webhook" if session_webhook else "robot API")
+        text = self._normalize_markdown(content[: self.MAX_MESSAGE_LENGTH])
+        payload = {"msgtype": "markdown", "markdown": {"title": "Hermes", "text": text}}
         try:
+            if not session_webhook:  # scheduled or unprompted, or the webhook expired
+                if not (token := await self._get_access_token()):
+                    return SendResult(success=False, error="DingTalk gave no access token; check the Client ID and Client Secret")
+                message_id = await robot_send(self._http_client, token, self._robot_code, chat_id, self._known_chats.get(chat_id), text)
+                if is_final_reply:
+                    self._fire_done_reaction(chat_id)
+                return SendResult(success=True, message_id=message_id or uuid.uuid4().hex[:12])
             resp = await self._http_client.post(session_webhook, json=payload, timeout=15.0)
             if resp.status_code < 300:
                 if is_final_reply:
@@ -560,6 +565,9 @@ class DingTalkAdapter(BasePlatformAdapter):
                 return SendResult(success=True, message_id=uuid.uuid4().hex[:12])
             logger.warning("[%s] Send failed HTTP %d: %s", self.name, resp.status_code, resp.text[:200])
             return SendResult(success=False, error=f"HTTP {resp.status_code}: {resp.text[:200]}")
+        except RobotRefused as e:
+            logger.warning("[%s] %s", self.name, e)
+            return SendResult(success=False, error=str(e))
         except httpx.TimeoutException:
             return SendResult(success=False, error="Timeout sending message to DingTalk")
         except Exception as e:
