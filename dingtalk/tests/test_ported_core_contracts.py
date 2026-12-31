@@ -53,7 +53,7 @@ class TestStandaloneSend:
         assert result == {"success": True, "platform": "dingtalk", "chat_id": "cidHome=="}
         args = client.post.await_args
         assert args[0][0] == "https://oapi.dingtalk.com/robot/send?access_token=abc"
-        assert args[1]["json"] == {"msgtype": "text", "text": {"content": "hello dingtalk"}}
+        assert args[1]["json"] == {"msgtype": "markdown", "markdown": {"title": "Hermes", "text": "hello dingtalk"}}
 
     def test_http_error_redacts_access_token_in_exception_text(self):
         robot_credential = "robot-credential-123456789"
