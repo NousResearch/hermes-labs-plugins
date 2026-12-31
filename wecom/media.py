@@ -40,6 +40,8 @@ MAX_UPLOAD_CHUNKS = 100
 VOICE_SUPPORTED_MIMES = {"audio/amr"}
 
 _IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", ".png"), (b"\xff\xd8\xff", ".jpg"), ((b"GIF87a", b"GIF89a"), ".gif"))
+# WeCom refuses these as native images (846697 invalid image format), so they go out as files.
+_NON_NATIVE_IMAGE_MIMES = ("image/svg+xml", "image/vnd.adobe.photoshop")
 _MIME_PREFIX_KINDS = (("image/", "image"), ("video/", "video"), ("audio/", "voice"))
 # type -> (max bytes, catalog key of the kind label, human cap) for the "downgrade to file" notice;
 # the label resolves through ``t()`` at verdict time. Notices shipped in Chinese before i18n
@@ -283,6 +285,8 @@ class WeComMediaMixin:
     @staticmethod
     def _detect_wecom_media_type(content_type: str) -> str:
         mime_type = str(content_type or "").strip().lower()
+        if mime_type in _NON_NATIVE_IMAGE_MIMES:
+            return "file"
         return "voice" if mime_type == "application/ogg" else next((kind for prefix, kind in _MIME_PREFIX_KINDS if mime_type.startswith(prefix)), "file")
 
     @staticmethod
