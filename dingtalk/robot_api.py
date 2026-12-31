@@ -48,7 +48,8 @@ class KnownChats:
             logger.warning("DingTalk: could not save %s, unprompted messages may fail after a restart: %s", self._path.name, e)
 
 
-def _json(resp: Any) -> dict:
+def json_body(resp: Any) -> dict:
+    """The JSON object DingTalk answered with, or ``{}``."""
     try:
         body = resp.json()
     except ValueError:
@@ -64,7 +65,7 @@ def _refusal(resp: Any, body: dict) -> str:
 async def fetch_access_token(client: Any, client_id: str, client_secret: str) -> str:
     """App access token for a process without the stream client (which caches its own)."""
     resp = await client.post(f"{ROBOT_API}/oauth2/accessToken", json={"appKey": client_id, "appSecret": client_secret})
-    body = _json(resp)
+    body = json_body(resp)
     if not body.get("accessToken"):
         raise RobotRefused(f"DingTalk gave no access token ({_refusal(resp, body)}); check the Client ID and Client Secret")
     return str(body["accessToken"])
@@ -88,7 +89,7 @@ async def robot_send(client: Any, token: str, robot_code: str, chat_id: str, cha
         f"{ROBOT_API}/robot/{path}", headers={"x-acs-dingtalk-access-token": token}, timeout=15.0,
         json={"robotCode": robot_code, "msgKey": "sampleMarkdown",
               "msgParam": json.dumps({"title": "Hermes", "text": text}, ensure_ascii=False), **recipient})
-    body = _json(resp)
+    body = json_body(resp)
     if resp.status_code >= 500:  # may have been sent: not a refusal, so nothing else is tried
         raise RuntimeError(f"DingTalk could not confirm the message to {chat_id} ({_refusal(resp, body)})")
     if resp.status_code >= 300 or body.get("code"):
