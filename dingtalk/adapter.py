@@ -62,7 +62,7 @@ from gateway.platforms._shared import (
 
 from ._i18n import t
 from .inbound import collect_download_codes, extract_media, extract_text
-from .robot_api import ROBOT_API, KnownChats, RobotRefused, fetch_access_token, robot_send
+from .robot_api import ROBOT_API, KnownChats, RobotRefused, fetch_access_token, json_body, robot_send
 
 
 logger = logging.getLogger(__name__)
@@ -560,6 +560,10 @@ class DingTalkAdapter(BasePlatformAdapter):
                 return SendResult(success=True, message_id=message_id or uuid.uuid4().hex[:12])
             resp = await self._http_client.post(session_webhook, json=payload, timeout=15.0)
             if resp.status_code < 300:
+                if (body := json_body(resp)).get("errcode"):  # refused inside a 200: expired session, rate limit, ...
+                    error = f"DingTalk refused the message ({body['errcode']}: {body.get('errmsg', 'unknown')})"
+                    logger.warning("[%s] %s", self.name, error)
+                    return SendResult(success=False, error=error)
                 if is_final_reply:
                     self._fire_done_reaction(chat_id)
                 return SendResult(success=True, message_id=uuid.uuid4().hex[:12])

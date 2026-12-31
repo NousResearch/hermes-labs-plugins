@@ -138,6 +138,18 @@ class TestSend:
         assert payload["markdown"]["text"] == "Hello!"
 
     @pytest.mark.asyncio
+    async def test_refusal_inside_http_200_is_not_a_delivery(self):
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"errcode": 300001, "errmsg": "session is expired"}
+        adapter._http_client = AsyncMock(post=AsyncMock(return_value=response))
+
+        result = await adapter.send("chat-123", "Hello!", metadata={"session_webhook": "https://dingtalk.example/webhook"})
+        assert result.success is False
+        assert "session is expired" in result.error
+
+    @pytest.mark.asyncio
     async def test_send_image_renders_markdown_image(self):
         from dingtalk_plugin.adapter import DingTalkAdapter
         adapter = DingTalkAdapter(PlatformConfig(enabled=True))
