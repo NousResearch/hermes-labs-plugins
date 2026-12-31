@@ -228,7 +228,8 @@ class WeComMediaMixin:
             raise ValueError("encrypted_data is empty")
         if not aes_key:
             raise ValueError("aes_key is required")
-        key = base64.b64decode(aes_key + '=' * ((4 - len(aes_key) % 4) % 4))  # WeCom doesn't pad base64 keys
+        # WeCom doesn't pad base64 keys. b64decode silently drops the URL-safe "-" and "_", which leaves a short key.
+        key = base64.b64decode(aes_key.replace("-", "+").replace("_", "/") + '=' * ((4 - len(aes_key) % 4) % 4))
         if len(key) != 32:
             raise ValueError(f"Invalid WeCom AES key length: expected 32 bytes, got {len(key)}")
         try:

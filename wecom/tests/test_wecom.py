@@ -29,7 +29,8 @@ class TestWeComInboundImageExtension:
         assert ext == ".jpg"
         assert WeComAdapter._guess_extension("https://x/y.png", "image/png", fallback=".jpg") == ".png"
 
-    def test_encoded_aeskey_and_octet_stream_image_cached_as_real_image(self, monkeypatch):
+    @pytest.mark.parametrize("encode", [base64.b64encode, base64.urlsafe_b64encode])
+    def test_encoded_aeskey_and_octet_stream_image_cached_as_real_image(self, monkeypatch, encode):
         """End to end through `_cache_media`: a percent-encoded, unpadded `aeskey` decrypts, and an
         octet-stream-labelled PNG is stored with an image MIME, not application/octet-stream."""
         from urllib.parse import quote
@@ -37,12 +38,12 @@ class TestWeComInboundImageExtension:
         from wecom_plugin import media as wecom_media
         from wecom_plugin.adapter import WeComAdapter
 
-        key = os.urandom(32)
+        key = b"\xfb\xff" * 16  # "+" and "/", or "-" and "_" in the URL-safe alphabet
         png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
         pad = 16 - len(png) % 16
         enc = Cipher(algorithms.AES(key), modes.CBC(key[:16])).encryptor()
         encrypted = enc.update(png + bytes([pad]) * pad) + enc.finalize()
-        encoded_key = quote(base64.b64encode(key).decode().rstrip("="), safe="")
+        encoded_key = quote(encode(key).decode().rstrip("="), safe="")
 
         adapter = WeComAdapter.__new__(WeComAdapter)
         stored = {}
