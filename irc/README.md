@@ -67,7 +67,7 @@ gateway:
 | `IRC_CHANNEL` | ✅ | Channel(s) to join — comma-separate for multiple |
 | `IRC_NICKNAME` | ✅ | Bot nickname (default: `hermes-bot`) |
 | `IRC_PORT` | — | Server port (default: `6697` with TLS, `6667` without) |
-| `IRC_USE_TLS` | — | Use TLS (`true`/`false`; default `true` on port 6697) |
+| `IRC_USE_TLS` | — | Use TLS (default `true`, port 6697). Only `false`, `no`, `off` or `0` turns it off; any other text keeps TLS on and is named in the log |
 | `IRC_SERVER_PASSWORD` | — | Server password for the `PASS` command |
 | `IRC_NICKSERV_PASSWORD` | — | NickServ password for automatic IDENTIFY on connect |
 | `IRC_SASL_USERNAME` | — | Account for SASL PLAIN login (default: the nickname) |

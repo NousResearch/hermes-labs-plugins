@@ -82,6 +82,52 @@ class TestIRCDefaultPort:
         assert adapter.port == port
 
 
+class TestIRCPlainTextOnlyOnRequest:
+    """A password goes out without TLS only after an explicit no, live and for cron delivery."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("source", ["env", "config"])
+    @pytest.mark.parametrize("value, tls, warned", [
+        ("on", True, False), ("ON ", True, False), ("yes", True, False), ("1", True, False), ("true", True, False),
+        ("off", False, False), (" No", False, False), ("0", False, False), ("false", False, False),
+        ("flase", True, True), ("enabled", True, True), ("none", True, True)])
+    async def test_only_an_explicit_no_turns_tls_off(self, monkeypatch, caplog, source, value, tls, warned):
+        from gateway.config import PlatformConfig
+        from utils.booleans import parse_bool
+
+        assert parse_bool(value, default=True) is tls  # the same words as everywhere in Hermes
+        extra = {"server": "irc.example", "channel": "#x", "sasl_password": "pw", "server_password": "pw"}
+        if source == "env":
+            monkeypatch.setenv("IRC_USE_TLS", value)
+            extra["use_tls"] = False  # the variable outranks config.yaml, readable or not
+        else:
+            extra["use_tls"] = value
+        config = PlatformConfig(enabled=True, extra=extra)
+        opened = []
+
+        async def _open(host, port, ssl=None):
+            opened.append((port, ssl is not None))
+            raise OSError("no network in tests")
+
+        monkeypatch.setattr(_irc_mod.asyncio, "open_connection", _open)
+        monkeypatch.setattr("gateway.status.acquire_scoped_lock", lambda scope, identity, metadata=None: (True, None))
+        with caplog.at_level("WARNING"):
+            await _standalone_send(config, "#x", "hi")
+            await IRCAdapter(config).connect()
+        assert opened == [(6697 if tls else 6667, tls)] * 2
+        assert any("TLS stays on" in r.getMessage() for r in caplog.records) is warned
+
+    @pytest.mark.parametrize("value, tls", [(True, True), (False, False), (1, True), (0, False), (None, True)])
+    def test_yaml_values(self, value, tls):
+        assert _irc_mod._use_tls({"use_tls": value}) is tls
+
+    @pytest.mark.parametrize("value, tls", [("on", True), ("off", False), ("flase", True)])
+    def test_the_seeded_setting_agrees(self, monkeypatch, value, tls):
+        for name, text in {"IRC_SERVER": "irc.example", "IRC_CHANNEL": "#x", "IRC_USE_TLS": value}.items():
+            monkeypatch.setenv(name, text)
+        assert _irc_mod._env_enablement()["use_tls"] is tls
+
+
 class TestIRCLoginOutcome:
     """connect() against a real local server that turns the login down."""
 

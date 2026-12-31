@@ -32,7 +32,8 @@ from ._i18n import t
 
 logger = logging.getLogger(__name__)
 
-_TRUTHY = {"1", "true", "yes"}
+# Hermes' own boolean words (``utils.booleans.parse_bool``, which is not part of the plugin contract).
+_YES, _NO = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
 # Numerics that refuse the login for good: reconnecting with the same settings cannot succeed.
 _LOGIN_REFUSED = {
     "463": ("host_denied", "IRC server does not accept connections from this host"),
@@ -91,9 +92,22 @@ def _is_libera(server: str) -> bool:
     return host == "libera.chat" or host.endswith(".libera.chat")
 
 
+def _parse_tls(value: Any, where: str) -> bool:
+    """TLS unless *value* is an explicit no: passwords go over this connection, so a value nobody can read (a typo)
+    must never mean plain text."""
+    if isinstance(value, (bool, int)):
+        return bool(value)
+    word = str(value).strip().lower()
+    if word and word not in _YES | _NO:
+        logger.warning("IRC: %s is neither yes nor no, so TLS stays on. Set it to false for a server without TLS.", where)
+    return word not in _NO
+
+
 def _use_tls(extra: dict) -> bool:
-    raw = _get_scoped_secret("IRC_USE_TLS")
-    return raw.lower() in _TRUTHY if raw else bool(extra.get("use_tls", True))
+    if (raw := _get_scoped_secret("IRC_USE_TLS") or "").strip():
+        return _parse_tls(raw, "IRC_USE_TLS")
+    value = extra.get("use_tls")
+    return True if value is None else _parse_tls(value, "platforms.irc use_tls")
 
 
 def _default_port(use_tls: bool) -> int:
@@ -551,7 +565,7 @@ def _env_enablement() -> dict | None:
         return None
     seed = _seed_extra_from_env((
         ("IRC_PORT", "port", int), ("IRC_NICKNAME", "nickname", None),
-        ("IRC_USE_TLS", "use_tls", lambda v: v.lower() in _TRUTHY),
+        ("IRC_USE_TLS", "use_tls", lambda v: v.strip().lower() not in _NO),
         ("IRC_SERVER_PASSWORD", "server_password", None), ("IRC_NICKSERV_PASSWORD", "nickserv_password", None),
     ), home_env="IRC_HOME_CHANNEL", home_default=channel)
     return {"server": server, "channel": channel, **seed}
