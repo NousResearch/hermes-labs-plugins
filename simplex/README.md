@@ -200,4 +200,6 @@ hermes send --to simplex:<contact-id> "Done!"
 
 **"websockets not installed"** — Reinstall the plugin (`hermes plugins update simplex`).
 
+**The bot's messages do not arrive** — The gateway log says `was accepted but not delivered` when the daemon took a direct message and could not deliver it later. `auth` usually means that the contact deleted the conversation; `quota` that their device has been offline too long to take more messages.
+
 **Messages not received** — Check that the contact's ID is in `SIMPLEX_ALLOWED_USERS` or approve them via DM pairing.
