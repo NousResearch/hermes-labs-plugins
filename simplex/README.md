@@ -187,6 +187,18 @@ Or target a specific contact via the cron job's `deliver:` field, or from a shel
 hermes send --to simplex:<contact-id> "Done!"
 ```
 
+## Status of long turns
+
+Long turns are quiet by default. With this setting the bot sends one "still working" message after a few minutes and then
+updates that message in place. The answer still arrives as a new message.
+
+```yaml
+display:
+  platforms:
+    simplex:
+      long_running_notifications: true
+```
+
 ## Privacy notes
 
 - SimpleX never reveals phone numbers or email addresses — contacts use opaque IDs
