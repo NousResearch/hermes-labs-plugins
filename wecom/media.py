@@ -392,12 +392,12 @@ class WeComMediaMixin:
             if text:
                 await self._send_followup_markdown(chat_id, text, reply_to=reply_to)
             return SendResult(success=False, error=prepared["reject_reason"])
+        await self._resubscribed()  # first: a reconnect makes the reply ids of the old connection invalid
         reply_req_id = self._cached_reply_req_id(chat_id, reply_to)
         # Active/expired stream owns the req_id (passive replyMedia is never acked): go proactive.
         if self._find_active_turn_for_chat(chat_id) or chat_id in self._stream_expired_chats:
             reply_req_id = None
         try:
-            await self._resubscribed()
             ws = self._ws
             try:
                 upload_result, media_response = await self._upload_and_send(chat_id, prepared, reply_req_id)
