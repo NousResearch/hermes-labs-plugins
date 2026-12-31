@@ -365,6 +365,7 @@ class TestMediaHelpers:
         assert WeComAdapter._detect_wecom_media_type("video/mp4") == "video"
         assert WeComAdapter._detect_wecom_media_type("audio/amr") == "voice"
         assert WeComAdapter._detect_wecom_media_type("application/pdf") == "file"
+        assert WeComAdapter._detect_wecom_media_type("image/svg+xml") == "file"
 
     def test_voice_non_amr_downgrades_to_file(self):
         from wecom_plugin.adapter import WeComAdapter
