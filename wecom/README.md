@@ -56,6 +56,10 @@ Run `hermes gateway setup` and pick WeCom, or set the variables below in your pr
 The platform enables once both `WECOM_BOT_ID` and `WECOM_SECRET` are set. Per-group sender
 allowlists live in config.yaml under `platforms.wecom.extra.groups.<group_id>.allow_from`.
 
+WeCom allows one connection per bot, so run one gateway per bot. A second gateway on the same computer is
+refused. If the bot is connected somewhere else, the gateway waits (10 seconds, then 1 and 5 minutes while
+that goes on) and says so in the log. A `hermes send` in another process interrupts it for about 10 seconds.
+
 ### Self-built app (`wecom_callback`)
 
 | Variable | Required | Purpose |
