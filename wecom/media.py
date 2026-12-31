@@ -9,6 +9,7 @@ import logging
 import mimetypes
 import re
 import uuid
+from email.message import Message
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
@@ -208,10 +209,17 @@ class WeComMediaMixin:
 
     @staticmethod
     def _guess_filename(url: str, content_disposition: Optional[str], content_type: str) -> str:
-        match = re.search(r'filename="?([^";]+)"?', content_disposition or "")
-        if match:
-            return match.group(1)
-        name = Path(urlparse(url).path).name or "document"
+        header = Message()
+        header["Content-Disposition"] = content_disposition or "attachment"
+        try:
+            names = [value for key, value in header.get_params(header="content-disposition") if key == "filename"]
+            # ``filename*`` arrives as a (charset, language, value) tuple, already percent-decoded, and wins.
+            names = [n[2].encode("latin-1").decode(n[0] or "utf-8", "replace") for n in names if isinstance(n, tuple)] + [unquote(n) for n in names if isinstance(n, str)]
+        except (ValueError, LookupError):  # a malformed filename* (raw non-ASCII, unusable charset)
+            names = []
+        names.append(unquote(urlparse(url).path.rstrip("/").rpartition("/")[2]))
+        names = [n.replace("\\", "/").rpartition("/")[2].replace("\x00", "").strip() for n in names]
+        name = next((n for n in names if n not in ("", ".", "..")), "document")
         return name if "." in name else f"{name}{mimetypes.guess_extension(content_type) or '.bin'}"
 
     @staticmethod

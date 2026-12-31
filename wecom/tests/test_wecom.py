@@ -527,6 +527,22 @@ class TestSend:
 
 
 class TestInboundMessages:
+    @pytest.mark.parametrize(("header", "expected"), [
+        ('attachment; filename="report.pdf"', "report.pdf"),
+        ('attachment; filename="quarter; summary.txt"', "quarter; summary.txt"),
+        ('attachment; filename="%E6%96%87%E6%A1%A3.txt"', "文档.txt"),
+        ('attachment; filename="文档.txt"', "文档.txt"),
+        ("attachment; filename=wrong.txt; filename*=UTF-8''100%2525%20caf%C3%A9.pdf", "100%25 café.pdf"),
+        ("attachment; filename*=UTF-8''..%2Fsecret.bin", "secret.bin"),
+        ('attachment; filename=".."', "文档.txt"),
+        ("attachment; filename*=UTF-8''名.pdf", "文档.txt"),
+        (None, "文档.txt"),
+    ])
+    def test_guess_filename(self, header, expected):
+        from wecom_plugin.adapter import WeComAdapter
+
+        assert WeComAdapter._guess_filename("https://example.com/a/%E6%96%87%E6%A1%A3.txt?sign=x", header, "") == expected
+
     @pytest.mark.asyncio
     async def test_download_failures_do_not_log_the_signed_link(self, monkeypatch, caplog):
         import httpx
