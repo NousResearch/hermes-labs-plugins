@@ -1,0 +1,94 @@
+"""The real adapter over a real socket against a local stand-in for WeCom's gateway (``fake_wecom.py``)."""
+
+import asyncio
+import contextlib
+import importlib.util
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+
+from gateway.config import PlatformConfig
+
+_spec = importlib.util.spec_from_file_location("fake_wecom", Path(__file__).with_name("fake_wecom.py"))
+fake_wecom = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(fake_wecom)
+
+
+async def _until(condition, timeout=10.0):
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+@pytest_asyncio.fixture
+async def server():
+    server = fake_wecom.FakeWeCom()
+    server.url = await server.start()
+    yield server
+    await server.close()
+
+
+@contextlib.asynccontextmanager
+async def _connected(server):
+    from wecom_plugin.adapter import WeComAdapter
+
+    adapter = WeComAdapter(PlatformConfig(enabled=True, extra={
+        "bot_id": "bot", "secret": "secret", "websocket_url": server.url,
+        "dm_policy": "allowlist", "allow_from": ["*"], "group_policy": "open"}))
+    adapter.events = []
+
+    async def handle_message(event):
+        adapter.events.append(event)
+
+    adapter.handle_message = handle_message
+    assert await adapter.connect(), adapter.fatal_error_message
+    try:
+        yield adapter
+    finally:
+        await adapter.disconnect()
+
+
+@pytest_asyncio.fixture
+async def adapter(server, monkeypatch):
+    import wecom_plugin.adapter as wecom_module
+
+    monkeypatch.setattr(wecom_module, "RECONNECT_BACKOFF", [0.05])
+    async with _connected(server) as adapter:
+        yield adapter
+
+
+@pytest.mark.asyncio
+async def test_a_message_refused_with_846609_goes_out_once_after_a_reconnect(server, adapter, tmp_path):
+    server.drop_subscription = True  # the socket and its pings stay alive, every send is refused
+    result = await adapter.send("u1", "hello")
+    assert result.success, result.error
+    assert server.delivered == [("u1", "markdown", "hello")]
+
+    # A second loss within the minute does not force another reconnect; core may send that message again.
+    server.drop_subscription = True
+    result = await adapter.send("u1", "again")
+    assert (result.success, result.retryable, len(server.subscribed_at)) == (False, True, 2)
+
+    adapter._last_forced_reconnect_at = None
+    report = tmp_path / "report.txt"
+    report.write_text("a report")
+    result = await adapter.send_document("u1", str(report))
+    assert result.success, result.error
+    assert server.delivered[1:] == [("u1", "file", "media-1")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cause", ["timeout", "connection lost"])
+async def test_a_message_without_an_acknowledgement_is_never_sent_again(server, adapter, monkeypatch, cause):
+    if cause == "timeout":
+        request = adapter._request
+        monkeypatch.setattr(adapter, "_request", lambda cmd, req_id, body, timeout: request(cmd, req_id, body, 0.2))
+    server.silent = True
+    sending = asyncio.create_task(adapter._send_with_retry("u1", "hello"))
+    await server.received.wait()
+    if cause == "connection lost":
+        await server.current.close()
+    result = await asyncio.wait_for(sending, 10)
+    assert not result.success and not result.retryable
+    assert server.messages == 1

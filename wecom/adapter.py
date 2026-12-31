@@ -63,6 +63,11 @@ CONNECT_TIMEOUT_SECONDS = 20.0
 REQUEST_TIMEOUT_SECONDS = 15.0
 HEARTBEAT_INTERVAL_SECONDS = 30.0
 RECONNECT_BACKOFF = [2, 5, 10, 30, 60]
+# How long into an outage a message waits for the reconnect before its send fails.
+SEND_RECONNECT_WAIT_SECONDS = 15.0
+# At most one forced reconnect per minute: WeCom allows one connection per bot, and two gateways that answer
+# every lost subscription with a new connection would keep kicking each other.
+FORCED_RECONNECT_COOLDOWN_SECONDS = 60.0
 
 DEDUP_MAX_SIZE = 1000
 
@@ -107,6 +112,10 @@ def _dict_or_empty(container: dict[str, Any], key: str) -> dict[str, Any]:
 
 def _content_of(container: dict[str, Any], key: str) -> str:
     return str(_dict_or_empty(container, key).get("content") or "").strip()
+
+
+class WeComNotConnected(RuntimeError):
+    """No subscribed websocket: raised before a frame is written, so the message was not sent."""
 
 
 class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAccessPolicyMixin, BasePlatformAdapter):
@@ -158,6 +167,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         self._stream_keepalive_interval_seconds = _extra_float("stream_keepalive_interval_seconds", STREAM_KEEPALIVE_INTERVAL_SECONDS)
         self._device_id = uuid.uuid4().hex
         self._last_chat_req_ids: dict[str, str] = {}
+        self._last_forced_reconnect_at: Optional[float] = None  # monotonic; see _force_reconnect_on_stale_subscription
+        self._down_since: Optional[float] = None  # monotonic start of the current outage
         # Turns keyed f"{chat_id}:{req_id|turn_id}"; expired chats clear on the next inbound req_id.
         self._stream_turns: dict[str, StreamTurn] = {}
         self._stream_expired_chats, self._group_chat_ids = set(), set()  # groups can't receive proactive APP_CMD_SEND
@@ -242,21 +253,24 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         cafile = certifi_bundle_path()
         _ssl_ctx = _ssl.create_default_context(cafile=cafile)
         self._session = aiohttp.ClientSession(trust_env=gateway_trust_env(), connector=aiohttp.TCPConnector(ssl=_ssl_ctx))
-        self._ws = await self._session.ws_connect(self._ws_url, heartbeat=HEARTBEAT_INTERVAL_SECONDS * 2, timeout=CONNECT_TIMEOUT_SECONDS)
-        req_id = self._new_req_id("subscribe")
-        await self._send_json({"cmd": APP_CMD_SUBSCRIBE, "headers": {"req_id": req_id}, "body": {"bot_id": self._bot_id, "secret": self._secret, "device_id": self._device_id}})
-        auth_payload = await self._wait_for_handshake(req_id)
-        errcode = auth_payload.get("errcode", 0)
-        if errcode not in {0, None}:
-            raise RuntimeError(f"{auth_payload.get('errmsg', 'authentication failed')} (errcode={errcode})")
+        ws = await self._session.ws_connect(self._ws_url, heartbeat=HEARTBEAT_INTERVAL_SECONDS * 2, timeout=CONNECT_TIMEOUT_SECONDS)
+        try:
+            req_id = self._new_req_id("subscribe")
+            await ws.send_json({"cmd": APP_CMD_SUBSCRIBE, "headers": {"req_id": req_id}, "body": {"bot_id": self._bot_id, "secret": self._secret, "device_id": self._device_id}})
+            auth_payload = await self._wait_for_handshake(ws, req_id)
+            errcode = auth_payload.get("errcode", 0)
+            if errcode not in {0, None}:
+                raise RuntimeError(f"{auth_payload.get('errmsg', 'authentication failed')} (errcode={errcode})")
+        except BaseException:
+            await ws.close()
+            raise
+        self._ws, self._down_since = ws, None  # only once subscribed: waiting sends go out as soon as this is set
 
-    async def _wait_for_handshake(self, req_id: str) -> dict[str, Any]:
-        if not self._ws:
-            raise RuntimeError("WebSocket not initialized")
+    async def _wait_for_handshake(self, ws: Any, req_id: str) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + CONNECT_TIMEOUT_SECONDS
         while (remaining := deadline - loop.time()) > 0:
-            msg = await asyncio.wait_for(self._ws.receive(), timeout=remaining)
+            msg = await asyncio.wait_for(ws.receive(), timeout=remaining)
             if msg.type == aiohttp.WSMsgType.TEXT:
                 payload = self._parse_json(msg.data)
                 if not payload or payload.get("cmd") == APP_CMD_PING:
@@ -285,6 +299,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                 if not self._running:
                     return
                 logger.warning("[%s] WebSocket error: %s", self.name, exc)
+                self._down_since = self._down_since or time.monotonic()
                 self._fail_all(RuntimeError("WeCom connection interrupted"))
                 await asyncio.sleep(RECONNECT_BACKOFF[min(backoff_idx, len(RECONNECT_BACKOFF) - 1)])
                 backoff_idx += 1
@@ -377,7 +392,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
 
     def _require_ws(self) -> None:
         if not self._ws or self._ws.closed:
-            raise RuntimeError("WeCom websocket is not connected")
+            raise WeComNotConnected("WeCom websocket is not connected")
 
     async def _send_json(self, payload: dict[str, Any]) -> None:
         self._require_ws()
@@ -584,13 +599,38 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         return self._reply_req_id_for_message(reply_to) or self._last_chat_req_ids.get(chat_id)
 
     async def _force_reconnect_on_stale_subscription(self, errcode: int) -> None:
-        """On 846609 (subscription lost) drop req_ids bound to the dead session. Do NOT close the
-        WS: a second connection gets kicked and invalidates the first (infinite kick loop)."""
+        """On 846609 (subscription lost) drop req_ids bound to the dead session, then close the WS so
+        _listen_loop re-subscribes now: WeCom keeps the socket and its pings alive for minutes, and every
+        send is refused until then. FORCED_RECONNECT_COOLDOWN_SECONDS keeps two gateways from a kick loop."""
         if errcode != STREAM_NOT_SUBSCRIBED_ERRCODE:
             return
         logger.warning("[%s] Got errcode %d (subscription lost) — clearing stale state", self.name, errcode)
         self._last_chat_req_ids.clear()
         self._reply_req_ids.clear()
+        ws, now, last = self._ws, time.monotonic(), self._last_forced_reconnect_at
+        if ws is None or ws.closed or (last is not None and now - last < FORCED_RECONNECT_COOLDOWN_SECONDS):
+            return
+        self._last_forced_reconnect_at, self._down_since = now, now
+        try:
+            await asyncio.wait_for(ws.close(), timeout=5.0)
+        except Exception as exc:
+            logger.warning("[%s] Closing the websocket after errcode %d failed: %s", self.name, errcode, exc)
+
+    async def _resubscribed(self, refused_ws: Any = None) -> bool:
+        """Wait for a subscribed connection other than *refused_ws* (the one that answered 846609), up to
+        SEND_RECONNECT_WAIT_SECONDS into the outage. False when there is none to wait for."""
+        if refused_ws is not None and refused_ws is self._ws:
+            await self._force_reconnect_on_stale_subscription(STREAM_NOT_SUBSCRIBED_ERRCODE)
+            if not refused_ws.closed:  # inside the cooldown
+                return False
+        started = time.monotonic()
+        while self._running:
+            if self._ws is not None and not self._ws.closed:
+                return True
+            if time.monotonic() - (self._down_since or started) >= SEND_RECONNECT_WAIT_SECONDS:
+                break
+            await asyncio.sleep(0.1)
+        return False
 
     @staticmethod
     def _response_error(response: dict[str, Any]) -> Optional[str]:
@@ -628,7 +668,19 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
             chat_id, lambda: self._send_inner(chat_id, chunk, reply_to, force_proactive=force_proactive), is_control=is_control))
 
     async def _send_inner(self, chat_id: str, content: str, reply_to: Optional[str] = None, *, force_proactive: bool = False) -> SendResult:
-        """Send under the per-chat queue; force_proactive skips passive reply except in groups."""
+        """Send under the per-chat queue; force_proactive skips passive reply except in groups. A message
+        WeCom refused (846609), or that found no connection, never reached the chat: it goes out again, once,
+        after the reconnect. One that may have arrived (timeout, connection lost after the write) does not."""
+        await self._resubscribed()
+        ws = self._ws
+        result = await self._send_once(chat_id, content, reply_to, force_proactive=force_proactive)
+        if result.retryable and await self._resubscribed(ws):
+            result = await self._send_once(chat_id, content, reply_to, force_proactive=force_proactive)
+        return result
+
+    async def _send_once(self, chat_id: str, content: str, reply_to: Optional[str], *, force_proactive: bool) -> SendResult:
+        """One attempt; ``retryable`` only when the message certainly did not reach the chat."""
+        maybe_delivered = False
         try:
             reply_req_id = None if force_proactive and chat_id not in self._group_chat_ids else self._cached_reply_req_id(chat_id, reply_to)
             if reply_req_id:
@@ -636,6 +688,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                     response = await self._send_reply_markdown(reply_req_id, content)
                 except (TimeoutError, RuntimeError) as passive_err:
                     # req_id may be stale after a reconnect — proactive send needs none.
+                    maybe_delivered = not isinstance(passive_err, WeComNotConnected) and "errcode" not in str(passive_err)
                     logger.warning("[%s] Passive reply failed (%s), falling back to proactive send", self.name, passive_err)
                     response = await self._send_proactive_markdown(chat_id, content)
             elif chat_id in self._group_chat_ids:
@@ -643,20 +696,20 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
                 return SendResult(success=False, error="No req_id available for group chat (passive reply required)")
             else:
                 response = await self._send_proactive_markdown(chat_id, content)
-        except TimeoutError:
-            return SendResult(success=False, error="Timeout sending message to WeCom")
+            error = self._response_error(response)
+            refused = response.get("errcode") == STREAM_NOT_SUBSCRIBED_ERRCODE
+        except WeComNotConnected as exc:
+            error, refused = str(exc), True
+        except (TimeoutError, RuntimeError) as exc:  # written, never acknowledged
+            error, refused, maybe_delivered = str(exc) or "no acknowledgement", False, True
         except Exception as exc:
-            logger.error("[%s] Send failed: %s", self.name, exc)
-            return self._send_failure(str(exc), str(STREAM_NOT_SUBSCRIBED_ERRCODE) in str(exc))
-        if error := self._response_error(response):
-            return self._send_failure(error, response.get("errcode", 0) == STREAM_NOT_SUBSCRIBED_ERRCODE)
-        return SendResult(success=True, message_id=self._payload_req_id(response) or uuid.uuid4().hex[:12], raw_response=response)
-
-    def _send_failure(self, error: str, subscription_lost: bool) -> SendResult:
-        """Failed SendResult; on 846609 schedule the stale-req_id purge so later sends recover."""
-        if subscription_lost:
-            asyncio.ensure_future(self._force_reconnect_on_stale_subscription(STREAM_NOT_SUBSCRIBED_ERRCODE))
-        return SendResult(success=False, error=error)
+            error, refused = str(exc), False
+        if not error:
+            return SendResult(success=True, message_id=self._payload_req_id(response) or uuid.uuid4().hex[:12], raw_response=response)
+        logger.error("[%s] Send failed: %s", self.name, error)
+        if maybe_delivered:  # core re-sends other failures as plain text; "timed out" tells it not to
+            return SendResult(success=False, error=f"Timed out waiting for WeCom to confirm the message: {error}", raw_response={"delivery_uncertain": True})
+        return SendResult(success=False, error=error, retryable=refused)
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         return {"name": chat_id, "type": "group" if chat_id and chat_id.lower().startswith("group") else "dm"}

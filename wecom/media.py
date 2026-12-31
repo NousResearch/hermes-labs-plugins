@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlparse
 from gateway.platforms.base import SendResult, cache_document_from_bytes_async, cache_image_from_bytes_async
 
 from ._i18n import t
+from .streaming import STREAM_NOT_SUBSCRIBED_ERRCODE
 
 logger = logging.getLogger("plugins.platforms.wecom.adapter")
 
@@ -344,6 +345,17 @@ class WeComMediaMixin:
             logger.warning("[%s] Follow-up markdown send failed: %s", self.name, result.error)
         return result
 
+    async def _upload_and_send(self, chat_id: str, prepared: dict[str, Any], reply_req_id: Optional[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+        upload_result = await self._upload_media_bytes(prepared["data"], prepared["final_type"], prepared["file_name"])
+        logger.info("[%s] upload_media_bytes OK: media_id=%s type=%s", self.name, upload_result.get("media_id"), prepared["final_type"])
+        if reply_req_id:  # passive reply when a req_id is usable, else proactive APP_CMD_SEND
+            media_response = await self._send_reply_request(reply_req_id, _media_body(prepared["final_type"], upload_result["media_id"]))
+            self._raise_for_wecom_error(media_response, "send reply media message")
+        else:
+            media_response = await self._send_media_message(chat_id, prepared["final_type"], upload_result["media_id"])
+        logger.info("[%s] %s OK: %s", self.name, "send_reply_media" if reply_req_id else "send_media_message", media_response)
+        return upload_result, media_response
+
     async def _send_media_source(self, chat_id: str, media_source: str, caption: Optional[str] = None, file_name: Optional[str] = None, reply_to: Optional[str] = None) -> SendResult:
         if not chat_id:
             return SendResult(success=False, error="chat_id is required")
@@ -363,14 +375,14 @@ class WeComMediaMixin:
         if self._find_active_turn_for_chat(chat_id) or chat_id in self._stream_expired_chats:
             reply_req_id = None
         try:
-            upload_result = await self._upload_media_bytes(prepared["data"], prepared["final_type"], prepared["file_name"])
-            logger.info("[%s] upload_media_bytes OK: media_id=%s type=%s", self.name, upload_result.get("media_id"), prepared["final_type"])
-            if reply_req_id:  # passive reply when a req_id is usable, else proactive APP_CMD_SEND
-                media_response = await self._send_reply_request(reply_req_id, _media_body(prepared["final_type"], upload_result["media_id"]))
-                self._raise_for_wecom_error(media_response, "send reply media message")
-            else:
-                media_response = await self._send_media_message(chat_id, prepared["final_type"], upload_result["media_id"])
-            logger.info("[%s] %s OK: %s", self.name, "send_reply_media" if reply_req_id else "send_media_message", media_response)
+            await self._resubscribed()
+            ws = self._ws
+            try:
+                upload_result, media_response = await self._upload_and_send(chat_id, prepared, reply_req_id)
+            except RuntimeError as exc:  # 846609: WeCom refused it, so a second try cannot duplicate it
+                if str(STREAM_NOT_SUBSCRIBED_ERRCODE) not in str(exc) or not await self._resubscribed(ws):
+                    raise
+                upload_result, media_response = await self._upload_and_send(chat_id, prepared, None)
         except TimeoutError:
             logger.error("[%s] TIMEOUT in _send_media_source for %s", self.name, media_source)
             return SendResult(success=False, error="Timeout sending media to WeCom")
