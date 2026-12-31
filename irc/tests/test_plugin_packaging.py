@@ -78,6 +78,17 @@ def test_gateway_config_enables_irc_from_env(monkeypatch):
     assert pconf.home_channel is not None and pconf.home_channel.chat_id == "#hermes"
 
 
+@pytest.mark.plugin_registry
+def test_progress_lines_are_off_by_default_and_a_users_setting_wins():
+    """Every progress line would stay in the channel: IRC cannot edit or remove one."""
+    from gateway.display_config import resolve_display_setting
+
+    assert resolve_display_setting({}, "irc", "tool_progress") == "off"
+    assert resolve_display_setting({}, "irc", "interim_assistant_messages") is False
+    chosen = {"display": {"platforms": {"irc": {"tool_progress": "all"}}}}
+    assert resolve_display_setting(chosen, "irc", "tool_progress") == "all"
+
+
 def test_manifest_matches_what_register_uses():
     lines = (_ROOT / "plugin.yaml").read_text(encoding="utf-8").splitlines()
     assert "name: irc" in lines and "kind: platform" in lines

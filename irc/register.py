@@ -37,7 +37,7 @@ def platform_kwargs() -> dict[str, Any]:
         max_message_length=450,  # IRC line limit after protocol overhead
         emoji="💬",
         pii_safe=False,  # IRC doesn't have phone numbers to redact
-        allow_update_command=True, platform_hint=_PLATFORM_HINT,
+        allow_update_command=True, platform_hint=_PLATFORM_HINT, display_tier="low",  # cannot edit messages
         dashboard_description="Relay messages between an IRC channel (or DMs) and Hermes.",
         docs_url="https://hermes-agent.nousresearch.com/docs/user-guide/messaging/irc",
     )
