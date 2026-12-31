@@ -954,7 +954,8 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
             if not webhook_url or chat.get("type") != "group" or not _is_home_channel(pconfig, chat_id):
                 return send_error(refusal)
             logger.warning("DingTalk: %s. Using the robot webhook configured for the home channel.", refusal)
-            resp = await client.post(webhook_url, json={"msgtype": "text", "text": {"content": message}})
+            resp = await client.post(webhook_url, json={"msgtype": "markdown", "markdown": {
+                "title": "Hermes", "text": DingTalkAdapter._normalize_markdown(message)}})
             resp.raise_for_status()
             data = resp.json()
         if data.get("errcode", 0) != 0:
