@@ -197,7 +197,12 @@ class _WriteQueue:
         self._thread.start()
         replay = conn.execute("SELECT id, user_id, session_id, messages_json FROM pending ORDER BY id ASC LIMIT 200").fetchall()
         for row_id, user_id, session_id, msgs_json in replay:  # rows left from a previous crash
-            self._q.put((row_id, user_id, session_id, json.loads(msgs_json)))
+            try:
+                msgs = json.loads(msgs_json)
+            except (TypeError, ValueError):
+                logger.warning("RetainDB: skipping corrupt pending row %s", row_id)
+                continue
+            self._q.put((row_id, user_id, session_id, msgs))
 
     def _get_conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
