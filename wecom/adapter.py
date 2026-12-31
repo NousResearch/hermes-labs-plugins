@@ -514,6 +514,11 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         if is_group and text:
             text = re.sub(r"^@\S+\s*", "", text).strip()  # "@Bot /approve" -> "/approve"
         media_urls, media_types = await self._extract_media(body)
+        refs = self._inbound_media_refs(body)
+        if (missing := len(refs) - len(media_urls)) > 0:  # say so, or a file on its own gets no answer at all
+            names = f" ({', '.join(dict.fromkeys(name for _, _, name in refs))})" if missing == len(refs) else ""
+            note = f"[{missing} of {len(refs)} attachments of this message could not be downloaded{names}. The content is not available.]"
+            text = f"{text}\n\n{note}".strip()
         message_type = self._derive_message_type(body, text, media_types)
         has_reply_context = bool(reply_text and (text or media_urls))
         if reply_text and not has_reply_context:  # quote-only message: the quote becomes the text
@@ -585,6 +590,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         quote = _dict_or_empty(body, "quote")
         quote_type = str(quote.get("msgtype") or "").lower()
         reply_text = _content_of(quote, quote_type) or None if quote_type in ("text", "voice") else None
+        if quote_type == "appmsg":  # a quoted file card: its title is the file name
+            reply_text = str(_dict_or_empty(quote, "appmsg").get("title") or "").strip() or None
         return "\n".join(part for part in text_parts if part).strip(), reply_text
 
     @staticmethod

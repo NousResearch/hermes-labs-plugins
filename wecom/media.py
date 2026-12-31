@@ -63,15 +63,20 @@ def _media_body(media_type: str, media_id: str) -> dict[str, Any]:
 class WeComMediaMixin:
     """Media helpers mixed into WeComAdapter (uses its transport, req_id cache and stream registry)."""
 
-    async def _extract_media(self, body: dict[str, Any]) -> tuple[list[str], list[str]]:
-        refs: list[tuple[str, dict[str, Any]]] = []
+    @staticmethod
+    def _inbound_media_refs(body: dict[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
+        """Attachments of a message and its quote as ``(kind, reference, name to show)``."""
+        refs: list[tuple[str, dict[str, Any], str]] = []
         msgtype = str(body.get("msgtype") or "").lower()
 
         def _ref(kind: str, container: dict[str, Any]) -> bool:
-            found = isinstance(container.get(kind), dict)
-            if found:
-                refs.append((kind, container[kind]))
-            return found
+            ref = container.get(kind)
+            if not isinstance(ref, dict):
+                return False
+            # A voice message normally carries only its transcript, which _extract_text reads: no attachment.
+            if kind != "voice" or ref.get("url") or ref.get("base64"):
+                refs.append((kind, ref, str(ref.get("filename") or ref.get("name") or container.get("title") or kind).strip()))
+            return True
 
         if msgtype == "mixed":
             mixed = _dict_at(body, "mixed")
@@ -95,7 +100,12 @@ class WeComMediaMixin:
         quote_type = str(quote.get("msgtype") or "").lower()
         if quote_type in ("image", "file", "video", "voice"):
             _ref(quote_type, quote)
-        cached = [c for c in [await self._cache_media(kind, ref) for kind, ref in refs] if c]
+        elif quote_type == "appmsg" and isinstance(quote.get("appmsg"), dict):
+            _ref("file", quote["appmsg"]) or _ref("image", quote["appmsg"])
+        return refs
+
+    async def _extract_media(self, body: dict[str, Any]) -> tuple[list[str], list[str]]:
+        cached = [c for c in [await self._cache_media(kind, ref) for kind, ref, _ in self._inbound_media_refs(body)] if c]
         return [c[0] for c in cached], [c[1] for c in cached]
 
     async def _cache_media(self, kind: str, media: dict[str, Any]) -> Optional[tuple[str, str]]:
@@ -117,10 +127,6 @@ class WeComMediaMixin:
                         filename += av_ext
                     ext = av_ext
             return await self._store_media(kind, raw, ext, "", filename, doc_mime, "")
-        # Voice callbacks carry only the platform's STT transcript ({"content": ...}, WeCom doc
-        # path/100719) — no media to cache; the transcript is already routed via _extract_text.
-        if kind == "voice" and not (media.get("url") or media.get("base64")):
-            return None
         url = str(media.get("url") or "").strip()
         if not url:
             logger.info("[%s] %s media has neither base64 nor url; container_keys=%s", self.name, kind, sorted(media.keys()))
