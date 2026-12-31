@@ -88,6 +88,10 @@ DINGTALK_ALLOWED_USERS=user-id-1,user-id-2
 # DINGTALK_FREE_RESPONSE_CHATS=cidABC==,cidDEF==
 # DINGTALK_ALLOWED_CHATS=cidABC==         # empty = every chat
 
+# Mentions in final group replies (both default to false)
+# DINGTALK_AT_SENDER=true
+# DINGTALK_AT_MENTIONED=true
+
 # Cron / notification delivery
 # DINGTALK_HOME_CHANNEL=cidXXXX==
 # DINGTALK_HOME_CHANNEL_NAME=Ops
@@ -96,6 +100,18 @@ DINGTALK_ALLOWED_USERS=user-id-1,user-id-2
 
 `DINGTALK_WEBHOOK_URL` is a static robot webhook used for out-of-process sends (cron jobs, `send_message`
 from another platform): session webhooks are only available while replying to an inbound message.
+
+### Mention people in group replies
+
+Set `DINGTALK_AT_SENDER=true` to notify the person who asked the question. Set
+`DINGTALK_AT_MENTIONED=true` as well to include other people tagged in that message.
+For example, if Alice asks `@Bot @Bob @Carol Can we meet on Friday?`, both settings together
+notify Alice, Bob and Carol. With `DINGTALK_AT_SENDER=false`, nobody is added.
+
+This applies only to the final Markdown reply sent through the session webhook. DMs, progress
+updates, AI Cards and scheduled messages are unchanged. Hermes uses up to ten unique staff IDs
+from the original message, starting with the asker and skipping the bot. If the mentions would
+push the answer over the message length limit, Hermes sends the answer without them.
 
 ### 5. Config keys
 
@@ -109,6 +125,8 @@ platforms:
   dingtalk:
     enabled: true
     require_mention: true
+    at_sender: false
+    at_mentioned: false
     mention_patterns: ["^小马"]
     free_response_chats: [cidABC==]
     allowed_chats: [cidABC==, cidDEF==]

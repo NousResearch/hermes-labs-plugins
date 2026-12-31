@@ -7,6 +7,7 @@ from gateway.platforms.event import MessageType
 
 # DingTalk rich-text item type → runtime content type
 DINGTALK_TYPE_MAPPING = {"picture": "image", "voice": "audio"}
+_MAX_REPLY_MENTIONS = 10
 
 # File extension → MIME type for DingTalk file/image messages. image/* MIMEs
 # make ``extract_media`` classify msgtype='image'/'file' payloads as PHOTO.
@@ -20,6 +21,30 @@ EXT_MAP = {
 
 # rich-text runtime type → (media_types entry, MessageType promotion when still TEXT)
 _RICH_MEDIA = {"image": ("image", MessageType.PHOTO), "video": ("video", MessageType.VIDEO), "file": ("application/octet-stream", MessageType.DOCUMENT)}
+
+
+def _mention_id(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def reply_user_ids(message: Any, include_mentioned: bool) -> list[str]:
+    """Collect webhook staff IDs in order, excluding the bot and duplicate recipients."""
+    bot = _mention_id(getattr(message, "chatbot_user_id", None))
+    sender = _mention_id(getattr(message, "sender_staff_id", None))
+    ids = [sender] if sender and sender != bot else []
+    if not include_mentioned:
+        return ids
+    for user in getattr(message, "at_users", None) or ():
+        # The Stream SDK exposes both DingTalk IDs and staff IDs. Only the latter
+        # belong in atUserIds, but the bot may be identified by its DingTalk ID.
+        if bot and _mention_id(getattr(user, "dingtalk_id", None)) == bot:
+            continue
+        staff_id = _mention_id(getattr(user, "staff_id", None))
+        if staff_id and staff_id != bot and staff_id not in ids:
+            ids.append(staff_id)
+            if len(ids) >= _MAX_REPLY_MENTIONS:
+                break
+    return ids
 
 
 def _extensions(message: Any) -> Any:

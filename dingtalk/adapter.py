@@ -61,7 +61,7 @@ from gateway.platforms._shared import (
 )
 
 from ._i18n import t
-from .inbound import collect_download_codes, extract_media, extract_text
+from .inbound import collect_download_codes, extract_media, extract_text, reply_user_ids
 
 
 logger = logging.getLogger(__name__)
@@ -130,6 +130,7 @@ class _SdkLogGuard(logging.Filter):
             pass  # a logging filter must never break the caller
         return True
 _SESSION_WEBHOOKS_MAX = 500
+_PENDING_MENTIONS_MAX = 1000
 _DINGTALK_WEBHOOK_RE = re.compile(r'^https://(?:api|oapi)\.dingtalk\.com/')
 _TRUTHY = {"true", "1", "yes", "on"}
 _EMOTION_ID = "2659900"
@@ -233,6 +234,10 @@ class DingTalkAdapter(BasePlatformAdapter):
         self._dedup = MessageDeduplicator(max_size=1000)
         self._session_webhooks: dict[str, tuple[str, int]] = {}  # chat_id -> (webhook, expired_time_ms)
         self._message_contexts: dict[str, Any] = {}  # chat_id -> last inbound ChatbotMessage (per-chat: no clobber)
+        self._at_sender = str(_extra_or_secret(extra, "at_sender", "DINGTALK_AT_SENDER", "false")).strip().lower() == "true"
+        self._at_mentioned = str(_extra_or_secret(extra, "at_mentioned", "DINGTALK_AT_MENTIONED", "false")).strip().lower() == "true"
+        # Different users in one group can be waiting for answers at the same time.
+        self._reply_mentions: dict[tuple[str, str], list[str]] = {}
         self._card_template_id: Optional[str] = extra.get("card_template_id")
         self._done_emoji_fired: set[str] = set()  # chats whose Done reaction fired this turn; reset per inbound
         # Open streaming cards: chat_id -> {out_track_id: last_content}. ``edit_message(finalize=False)``
@@ -392,7 +397,8 @@ class DingTalkAdapter(BasePlatformAdapter):
         if self._http_client:
             await self._http_client.aclose()
         self._http_client = self._stream_client = None
-        for store in (self._session_webhooks, self._message_contexts, self._streaming_cards, self._done_emoji_fired, self._dedup, self._bg_tasks):
+        for store in (self._session_webhooks, self._message_contexts, self._reply_mentions,
+                      self._streaming_cards, self._done_emoji_fired, self._dedup, self._bg_tasks):
             store.clear()
         logger.info("[%s] Disconnected", self.name)
 
@@ -505,6 +511,10 @@ class DingTalkAdapter(BasePlatformAdapter):
             media_urls, media_types = await self._cache_media_locally(media_urls, media_types, message)
         if not text and not media_urls:
             return logger.debug("[%s] Empty message, skipping", self.name)
+        if is_group and self._at_sender and (ids := reply_user_ids(message, self._at_mentioned)):
+            if len(self._reply_mentions) >= _PENDING_MENTIONS_MAX:
+                self._reply_mentions.pop(next(iter(self._reply_mentions)))
+            self._reply_mentions[chat_id, msg_id] = ids
         source = self.build_source(chat_id=chat_id, chat_name=getattr(message, "conversation_title", None), chat_type="group" if is_group else "dm",
                                    user_id=sender_id, user_name=sender_nick, user_id_alt=sender_staff_id if sender_staff_id else None,
                                    message_id=msg_id)
@@ -542,17 +552,28 @@ class DingTalkAdapter(BasePlatformAdapter):
             result = await self._create_and_stream_card(chat_id, current_message, content, finalize=is_final_reply)
             if result and result.success:
                 if is_final_reply:
+                    self._reply_mentions.pop((chat_id, reply_to), None)
                     self._fire_done_reaction(chat_id)
                 else:  # keep open + track so the next send() auto-closes it, or edit_message(finalize=True) does
                     self._streaming_cards.setdefault(chat_id, {})[result.message_id] = content
                 return result
             logger.warning("[%s] AI Card send failed, falling back to webhook", self.name)
         logger.debug("[%s] Sending via webhook", self.name)
-        payload = {"msgtype": "markdown", "markdown": {"title": "Hermes", "text": self._normalize_markdown(content[: self.MAX_MESSAGE_LENGTH])}}
+        text = self._normalize_markdown(content[: self.MAX_MESSAGE_LENGTH])
+        payload = {"msgtype": "markdown", "markdown": {"title": "Hermes", "text": text}}
+        recipients = self._reply_mentions.get((chat_id, reply_to)) if reply_to else None
+        if recipients:
+            # Keep the answer intact, including Markdown that must start on its own line.
+            prefix = " ".join(f"@{uid}" for uid in recipients) + "\n\n"
+            if len(prefix) + len(text) <= self.MAX_MESSAGE_LENGTH:
+                payload["markdown"]["text"] = prefix + text
+                payload["at"] = {"atUserIds": recipients, "isAtAll": False}
         try:
             resp = await self._http_client.post(session_webhook, json=payload, timeout=15.0)
             if resp.status_code < 300:
                 if is_final_reply:
+                    # Retain targets on failure for the gateway's retry, then notify only once.
+                    self._reply_mentions.pop((chat_id, reply_to), None)
                     self._fire_done_reaction(chat_id)
                 return SendResult(success=True, message_id=uuid.uuid4().hex[:12])
             logger.warning("[%s] Send failed HTTP %d: %s", self.name, resp.status_code, resp.text[:200])
@@ -952,6 +973,7 @@ def _nested_allowed_users(yaml_cfg: dict, dingtalk_cfg: dict):
 
 _YAML_BRIDGE = (  # (yaml key, env var, kind) for apply_yaml_bridge
     ("require_mention", "DINGTALK_REQUIRE_MENTION", "lower"), ("mention_patterns", "DINGTALK_MENTION_PATTERNS", "json"),
+    ("at_sender", "DINGTALK_AT_SENDER", "lower"), ("at_mentioned", "DINGTALK_AT_MENTIONED", "lower"),
     ("free_response_chats", "DINGTALK_FREE_RESPONSE_CHATS", "csv"), ("allowed_chats", "DINGTALK_ALLOWED_CHATS", "csv"),
     ("allowed_users", "DINGTALK_ALLOWED_USERS", "csv"),
 )

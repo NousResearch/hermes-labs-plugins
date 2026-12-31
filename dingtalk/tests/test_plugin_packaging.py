@@ -131,6 +131,7 @@ def test_manifest_name_and_optional_env():
     optional = {line.split(":", 1)[1].strip() for line in lines[lines.index("optional_env:"):]
                 if line.startswith("  - name:")}
     assert {"DINGTALK_ALLOW_ALL_USERS", "DINGTALK_REQUIRE_MENTION", "DINGTALK_MENTION_PATTERNS",
+            "DINGTALK_AT_SENDER", "DINGTALK_AT_MENTIONED",
             "DINGTALK_FREE_RESPONSE_CHATS", "DINGTALK_ALLOWED_CHATS"} <= optional
 
 
