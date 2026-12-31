@@ -276,6 +276,26 @@ class TestConnect:
 # SDK compatibility regression tests (dingtalk-stream >= 0.20 / 0.24)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.asyncio
+async def test_card_sdk_is_picked_up_when_it_becomes_importable_later(monkeypatch):
+    """AI Cards, reactions and incoming media stayed off until a restart (hermes-agent#86211)."""
+    pytest.importorskip("alibabacloud_dingtalk")
+    sdk = pytest.importorskip("dingtalk_stream")
+    import dingtalk_plugin.adapter as dt
+
+    names = ("dingtalk_card_client", "dingtalk_card_models", "dingtalk_robot_client", "dingtalk_robot_models",
+             "open_api_models", "tea_util_models")
+    for name in names:
+        monkeypatch.setattr(dt, name, None)
+    monkeypatch.setattr(dt, "CARD_SDK_AVAILABLE", False)
+    monkeypatch.setattr(sdk.DingTalkStreamClient, "start", AsyncMock())
+    adapter = dt.DingTalkAdapter(PlatformConfig(enabled=True, extra={"client_id": "id", "client_secret": "s"}))
+    assert await adapter.connect()
+    assert adapter._robot_sdk is not None
+    assert [name for name in names if getattr(dt, name) is None] == []
+    await adapter.disconnect()
+
+
 class TestWebhookDomainAllowlist:
     """Guard the webhook origin allowlist against regression.
 
