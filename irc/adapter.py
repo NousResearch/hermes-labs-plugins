@@ -451,8 +451,8 @@ class IRCAdapter(BasePlatformAdapter):
 # ── Plugin hooks ──────────────────────────────────────────────────────
 
 def check_requirements() -> bool:
-    """Check if IRC is configured via env (server + channel; no pip packages needed)."""
-    return bool(_get_scoped_secret("IRC_SERVER", "") and _get_scoped_secret("IRC_CHANNEL", ""))
+    """Nothing to install. Whether IRC is configured is ``validate_config``: it also reads config.yaml."""
+    return True
 
 
 def validate_config(config) -> bool:

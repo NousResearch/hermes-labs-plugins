@@ -89,6 +89,19 @@ def test_progress_lines_are_off_by_default_and_a_users_setting_wins():
     assert resolve_display_setting(chosen, "irc", "tool_progress") == "all"
 
 
+@pytest.mark.plugin_registry
+def test_a_setup_in_config_yaml_alone_gets_an_adapter_and_no_setup_gets_none(tmp_path):
+    from gateway.config import Platform, load_gateway_config
+    from gateway.platform_registry import platform_registry
+
+    irc = Platform("irc")
+    assert irc not in load_gateway_config().platforms  # nothing to install must not mean "on"
+    (tmp_path / ".hermes-home" / "config.yaml").write_text(
+        "platforms:\n  irc:\n    enabled: true\n    extra: {server: irc.example, channel: '#hermes'}\n", encoding="utf-8")
+    adapter = platform_registry.create_adapter("irc", load_gateway_config().platforms[irc])
+    assert adapter is not None and (adapter.server, adapter.channel) == ("irc.example", "#hermes")
+
+
 def test_manifest_matches_what_register_uses():
     lines = (_ROOT / "plugin.yaml").read_text(encoding="utf-8").splitlines()
     assert "name: irc" in lines and "kind: platform" in lines

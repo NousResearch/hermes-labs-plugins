@@ -12,7 +12,6 @@ _parse_irc_message = _irc_mod._parse_irc_message
 _extract_nick = _irc_mod._extract_nick
 _sasl_step = _irc_mod._sasl_step
 IRCAdapter = _irc_mod.IRCAdapter
-check_requirements = _irc_mod.check_requirements
 validate_config = _irc_mod.validate_config
 _standalone_send = _irc_mod._standalone_send
 is_connected = _irc_mod.is_connected
@@ -364,12 +363,6 @@ class TestIRCAdapterMarkdown:
 
 
 class TestIRCRequirements:
-
-    def test_check_requirements_with_env(self, monkeypatch):
-        monkeypatch.setenv("IRC_SERVER", "irc.test.net")
-        monkeypatch.setenv("IRC_CHANNEL", "#test")
-        assert check_requirements() is True
-
 
     def test_validate_config_from_extra(self, monkeypatch):
         for key in ("IRC_SERVER", "IRC_CHANNEL"):
