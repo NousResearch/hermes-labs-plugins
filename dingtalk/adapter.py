@@ -49,7 +49,7 @@ except Exception:
     open_api_models = tea_util_models = None
 
 from gateway.config import Platform, PlatformConfig
-from gateway.platforms.helpers import MessageDeduplicator, compile_mention_patterns
+from gateway.platforms.helpers import MessageDeduplicator, compile_mention_patterns, send_chunks
 from gateway.platforms.base import (
     BasePlatformAdapter, SendResult, cache_media_bytes_async, describe_proxy_error,
     env_proxy_for_redaction, read_httpx_body_with_limit, ssrf_redirect_guard,
@@ -260,6 +260,7 @@ class DingTalkAdapter(BasePlatformAdapter):
     callback; replies go through the message's session_webhook (httpx) or, with ``card_template_id``, AI Cards."""
 
     MAX_MESSAGE_LENGTH = MAX_MESSAGE_LENGTH
+    splits_long_messages = True  # send() splits; else Hermes shortens scheduled messages to 4000 characters
     supports_code_blocks = True  # DingTalk markdown renders fenced code blocks (see _normalize_markdown)
 
     @property
@@ -574,7 +575,11 @@ class DingTalkAdapter(BasePlatformAdapter):
         return extract_media(message)
 
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None, metadata: Optional[dict[str, Any]] = None) -> SendResult:
-        """Send via AI Card (when configured) or the chat's session webhook; without one, through the robot API."""
+        """Send via AI Card (when configured) or the chat's session webhook; without one, through the robot API.
+        Text over ``MAX_MESSAGE_LENGTH`` goes out in parts."""
+        if len(content) > self.MAX_MESSAGE_LENGTH:
+            return await send_chunks(self.truncate_message(content, self.MAX_MESSAGE_LENGTH),
+                                     lambda part: self.send(chat_id, part, reply_to=reply_to, metadata=metadata))
         metadata = metadata or {}
         logger.debug("[%s] send() chat_id=%s card_enabled=%s", self.name, chat_id, bool(self._card_template_id and self._card_sdk))
         session_webhook = metadata.get("session_webhook") or (self._get_valid_webhook(chat_id) or ("",))[0]
@@ -597,7 +602,7 @@ class DingTalkAdapter(BasePlatformAdapter):
                 return result
             logger.warning("[%s] AI Card send failed, falling back to webhook", self.name)
         logger.debug("[%s] Sending via %s", self.name, "webhook" if session_webhook else "robot API")
-        text = self._normalize_markdown(content[: self.MAX_MESSAGE_LENGTH])
+        text = self._normalize_markdown(content)
         payload = {"msgtype": "markdown", "markdown": {"title": "Hermes", "text": text}}
         try:
             if not session_webhook:  # scheduled or unprompted, or the webhook expired

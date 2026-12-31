@@ -9,6 +9,7 @@ import logging
 import re
 from typing import Any
 
+from gateway.channel_directory import lookup_channel_type
 from hermes_constants import get_hermes_home
 from utils.files import atomic_json_write, read_json_or_empty
 
@@ -34,7 +35,10 @@ class KnownChats:
 
     def get(self, chat_id: str) -> dict[str, str]:
         chat = self._chats.get(chat_id)
-        return chat if isinstance(chat, dict) else {}
+        if isinstance(chat, dict):
+            return chat
+        # Not written to the bot since this file exists: Hermes' own directory still knows the groups from before.
+        return {"type": "group"} if lookup_channel_type("dingtalk", chat_id) == "group" else {}
 
     def remember(self, chat_id: str, *, is_group: bool, staff_id: str) -> None:
         # A group row never carries a person: a group message must not be able to end in someone's direct chat.

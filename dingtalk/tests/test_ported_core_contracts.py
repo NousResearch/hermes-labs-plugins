@@ -255,3 +255,32 @@ def test_allowed_users_gate_ignores_the_default_profile_env(secondary_scope):
         assert {u.lower() for u in adapter._csv_setting("allowed_users", "DINGTALK_ALLOWED_USERS")} == {"bot2admin"}
     finally:
         ss.reset_secret_scope(token)
+
+
+def test_home_group_known_before_the_update_still_gets_its_messages(robot_api, monkeypatch):
+    """The plugin's own chat list is empty right after an update; Hermes' directory already knows the group."""
+    from gateway import channel_directory
+    monkeypatch.setattr(channel_directory, "load_directory",
+                        lambda: {"platforms": {"dingtalk": [{"id": UNSEEN, "name": "Home", "type": "group"}]}})
+    extra = {"client_id": "id", "client_secret": "secret", "webhook_url": "https://oapi.dingtalk.com/robot/send?access_token=x"}
+    assert _send(extra, UNSEEN, "daily report", home=UNSEEN)["warnings"]
+    assert robot_api["webhook"]["markdown"]["text"] == "daily report"
+
+
+def test_long_scheduled_report_arrives_whole(tmp_path):
+    """Hermes shortens scheduled text to 4000 characters for an adapter that cannot split it."""
+    from gateway.config import GatewayConfig
+    from gateway.delivery import DeliveryRouter
+
+    from dingtalk_plugin.adapter import DingTalkAdapter
+
+    adapter = DingTalkAdapter(PlatformConfig(enabled=True, extra={"client_id": "id", "client_secret": "secret"}))
+    adapter._http_client, adapter._get_access_token = object(), AsyncMock(return_value="token")
+    report = "\n".join(f"line {n} of the report" for n in range(1500)) + "\nFINAL DECISION"
+    router = DeliveryRouter(GatewayConfig(), {})
+    router.output_dir = tmp_path
+    with patch("dingtalk_plugin.adapter.robot_send", AsyncMock(return_value="key")) as sent:
+        result = asyncio.run(adapter.send(GROUP, router._cap_oversized_output(adapter, report, "daily")))
+    parts = [call.args[-1] for call in sent.await_args_list]
+    assert result.success and len(parts) > 1 and max(map(len, parts)) <= adapter.MAX_MESSAGE_LENGTH
+    assert all(f"line {n} of the report" in "\n".join(parts) for n in range(1500)) and "FINAL DECISION" in parts[-1]
