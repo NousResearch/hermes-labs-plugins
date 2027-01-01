@@ -1778,6 +1778,11 @@ class ConnectionManager:
         return self._ws
 
     @property
+    def ready(self) -> bool:
+        """Signed in, and not waiting to replace a lost socket."""
+        return self._ws is not None and not self._reconnecting
+
+    @property
     def is_connected(self) -> bool:
         """``ws.open`` may be a bool (websockets <14) or a method (>=14)."""
         if self._ws is None:

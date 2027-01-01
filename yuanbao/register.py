@@ -1,11 +1,13 @@
 """Yuanbao plugin registration: setup row, configured check, standalone sender, ``register``."""
 
+import asyncio
 import dataclasses
 import functools
 import importlib
 import importlib.machinery
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -84,10 +86,25 @@ def _is_connected(config) -> bool:
     return bool(str(app_id).strip() and str(secret).strip())
 
 
+# A dropped connection is normally back within 2-3 seconds (one second of backoff, sign-in, dial).
+_CONNECT_WAIT_SECONDS = 5.0
+
+
+async def _adapter_once_connected():
+    """The running adapter, given a few seconds to (re)connect: the gateway may have just started or lost its socket.
+    Nothing has been sent at this point, so waiting cannot deliver a message twice."""
+    deadline = time.monotonic() + _CONNECT_WAIT_SECONDS
+    while True:
+        adapter = YuanbaoAdapter.get_active()
+        if (adapter is not None and adapter._connection.ready) or time.monotonic() >= deadline:
+            return adapter
+        await asyncio.sleep(0.25)
+
+
 async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_files=None, **_kwargs):
     """standalone_sender_fn: send via the running adapter's persistent WebSocket (no throwaway
     client possible — Yuanbao needs the live signed connection)."""
-    adapter = YuanbaoAdapter.get_active()
+    adapter = await _adapter_once_connected()
     if adapter is None:
         return send_error("Yuanbao adapter is not running. Start the gateway with yuanbao platform enabled first.")
     try:
