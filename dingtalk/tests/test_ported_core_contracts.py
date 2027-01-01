@@ -88,6 +88,10 @@ def robot_api(monkeypatch):
     posts = {}
 
     def answer(request):
+        if request.url.path == "/media/upload":
+            kind = request.url.params["type"]
+            posts.setdefault("uploads", []).append((kind, request.content))
+            return httpx.Response(200, json={"errcode": 0, "media_id": f"@{kind}"})
         body = json.loads(request.content)
         name = request.url.path.rsplit("/", 1)[-1] if request.url.host == "api.dingtalk.com" else "webhook"
         posts[name] = body
@@ -284,3 +288,45 @@ def test_long_scheduled_report_arrives_whole(tmp_path):
     parts = [call.args[-1] for call in sent.await_args_list]
     assert result.success and len(parts) > 1 and max(map(len, parts)) <= adapter.MAX_MESSAGE_LENGTH
     assert all(f"line {n} of the report" in "\n".join(parts) for n in range(1500)) and "FINAL DECISION" in parts[-1]
+
+
+@pytest.mark.parametrize("chat_id, recipient", [(GROUP, {"openConversationId": GROUP}), (DM, {"userIds": ["alice"]}), (UNSEEN, None)])
+@pytest.mark.parametrize("name, key, param", [
+    ("chart.PNG", "sampleImageMsg", {"photoURL": "@image"}),
+    ("report.pdf", "sampleFile", {"mediaId": "@file", "fileName": "report.pdf", "fileType": "pdf"}),
+])
+def test_gateway_sends_local_files_to_exactly_that_chat(robot_api, tmp_path, chat_id, recipient, name, key, param):
+    """Pictures and files were always refused (#132784). One for a chat that DingTalk refuses must reach nobody else."""
+    import httpx
+
+    from dingtalk_plugin.adapter import DingTalkAdapter
+
+    (tmp_path / name).write_bytes(b"file bytes")
+
+    async def run():
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True, extra={"client_id": "id", "client_secret": "secret"}))
+        adapter._http_client, adapter._get_access_token = httpx.AsyncClient(), AsyncMock(return_value="token")
+        send = adapter.send_image_file if key == "sampleImageMsg" else adapter.send_document
+        return await send(chat_id, str(tmp_path / name))
+
+    result = asyncio.run(run())
+    sent = robot_api.get("send") or robot_api.get("batchSend")
+    if recipient is None:
+        assert not result.success and "robot does not exist" in result.error and "batchSend" not in robot_api
+        return
+    assert result.success and sent["msgKey"] == key and json.loads(sent["msgParam"]) == param
+    assert recipient.items() <= sent.items() and b"file bytes" in robot_api["uploads"][0][1]
+
+
+def test_files_dingtalk_does_not_take_are_not_uploaded(robot_api, tmp_path, monkeypatch):
+    import httpx
+
+    from dingtalk_plugin import robot_api as api
+
+    (tmp_path / "notes.md").write_text("x")
+    (tmp_path / "big.zip").write_bytes(b"12345")
+    monkeypatch.setattr(api, "MEDIA_LIMIT_BYTES", 4)
+    for name, reason in (("notes.md", "zip file"), ("big.zip", "at most 20 MB"), ("gone.pdf", "cannot read gone.pdf")):
+        with pytest.raises(api.RobotRefused, match=reason):
+            asyncio.run(api.robot_send_file(httpx.AsyncClient(), "t", "robot", GROUP, {"type": "group"}, str(tmp_path / name)))
+    assert robot_api == {}

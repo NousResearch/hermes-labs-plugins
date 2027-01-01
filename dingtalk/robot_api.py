@@ -4,9 +4,12 @@ They go through DingTalk's robot API, which names the recipient: a group by conv
 A direct chat also has a ``cid...`` conversation ID but can only be written to by staff ID, so the plugin remembers
 who is behind each chat it accepted a message from."""
 
+import asyncio
 import json
 import logging
+import mimetypes
 import re
+from pathlib import Path
 from typing import Any
 
 from gateway.channel_directory import lookup_channel_type
@@ -19,6 +22,11 @@ logger = logging.getLogger(__name__)
 ROBOT_API = "https://api.dingtalk.com/v1.0"
 # Long enough that a chat *name* starting with "cid" still goes through the channel directory.
 CONVERSATION_REF_RE = re.compile(r"\s*(cid[A-Za-z0-9+/]{16,}={0,2})\s*")
+_UPLOAD_API = "https://oapi.dingtalk.com/media/upload"
+MEDIA_LIMIT_BYTES = 20 * 1024 * 1024
+# What DingTalk takes as a picture and as a file message (open.dingtalk.com: media upload, sampleImageMsg, sampleFile).
+_IMAGE_TYPES = ("png", "jpg", "jpeg", "gif", "bmp")
+_FILE_TYPES = ("xlsx", "pdf", "zip", "rar", "doc", "docx")
 _NOT_DELIVERED = {"invalidStaffIdList": "unknown staff ID", "flowControlledStaffIdList": "rate limited",
                   "filteredStaffIdList": "filtered by DingTalk"}
 
@@ -83,9 +91,8 @@ async def fetch_access_token(client: Any, client_id: str, client_secret: str) ->
     return str(body["accessToken"])
 
 
-async def robot_send(client: Any, token: str, robot_code: str, chat_id: str, chat: dict[str, str], text: str) -> str:
-    """Send markdown *text* to exactly *chat_id* and return DingTalk's message key. Raises ``RobotRefused`` when
-    DingTalk says no; there is no second recipient to fall back to."""
+def _recipient(chat_id: str, chat: dict[str, str]) -> tuple[str, dict[str, Any], str]:
+    """``(API path, recipient fields, hint for a refusal)`` for exactly *chat_id*; there is no second recipient."""
     hint = ""
     if chat.get("type") == "dm":
         if not (staff_id := chat.get("staff_id")):
@@ -97,10 +104,46 @@ async def robot_send(client: Any, token: str, robot_code: str, chat_id: str, cha
                 "; if this is a direct chat, send the bot a message there once so Hermes learns who it is")
     else:  # not a conversation: a person's staff ID
         path, recipient = "oToMessages/batchSend", {"userIds": [chat_id]}
+    return path, recipient, hint
+
+
+async def robot_send(client: Any, token: str, robot_code: str, chat_id: str, chat: dict[str, str], text: str) -> str:
+    """Send markdown *text* to exactly *chat_id* and return DingTalk's message key. Raises ``RobotRefused`` when
+    DingTalk says no."""
+    return await _robot_message(client, token, robot_code, chat_id, chat, "sampleMarkdown", {"title": preview_title(text), "text": text})
+
+
+async def robot_send_file(client: Any, token: str, robot_code: str, chat_id: str, chat: dict[str, str], path: str,
+                          name: str = "") -> str:
+    """Upload a local picture or file and send it to exactly *chat_id*. Raises ``RobotRefused`` like ``robot_send``."""
+    _recipient(chat_id, chat)  # a chat that cannot be reached gets nothing uploaded
+    name = name or Path(path).name
+    kind = Path(name).suffix.lstrip(".").lower()
+    if kind not in _IMAGE_TYPES + _FILE_TYPES:
+        raise RobotRefused(f"DingTalk does not take {name}: only {', '.join(_IMAGE_TYPES + _FILE_TYPES)}. Put it in a zip file")
+    try:
+        if (size := Path(path).stat().st_size) > MEDIA_LIMIT_BYTES:
+            raise RobotRefused(f"{name} has {size / 1048576:.1f} MB; DingTalk takes at most 20 MB")
+        data = await asyncio.to_thread(Path(path).read_bytes)
+    except OSError as e:
+        raise RobotRefused(f"cannot read {name}: {e.strerror}") from e
+    resp = await client.post(
+        _UPLOAD_API, params={"access_token": token, "type": "image" if kind in _IMAGE_TYPES else "file"}, timeout=120.0,
+        files={"media": (name, data, mimetypes.guess_type(name)[0] or "application/octet-stream")})
+    body = json_body(resp)
+    if not (media_id := body.get("media_id")):
+        raise RobotRefused(f"DingTalk did not take {name} (HTTP {resp.status_code}, {body.get('errcode')}: {body.get('errmsg')})")
+    key, param = (("sampleImageMsg", {"photoURL": media_id}) if kind in _IMAGE_TYPES else
+                  ("sampleFile", {"mediaId": media_id, "fileName": name, "fileType": kind}))
+    return await _robot_message(client, token, robot_code, chat_id, chat, key, param)
+
+
+async def _robot_message(client: Any, token: str, robot_code: str, chat_id: str, chat: dict[str, str], msg_key: str,
+                         msg_param: dict[str, Any]) -> str:
+    path, recipient, hint = _recipient(chat_id, chat)
     resp = await client.post(
         f"{ROBOT_API}/robot/{path}", headers={"x-acs-dingtalk-access-token": token}, timeout=15.0,
-        json={"robotCode": robot_code, "msgKey": "sampleMarkdown",
-              "msgParam": json.dumps({"title": preview_title(text), "text": text}, ensure_ascii=False), **recipient})
+        json={"robotCode": robot_code, "msgKey": msg_key, "msgParam": json.dumps(msg_param, ensure_ascii=False), **recipient})
     body = json_body(resp)
     if resp.status_code >= 500:  # may have been sent: not a refusal, so nothing else is tried
         raise RuntimeError(f"DingTalk could not confirm the message to {chat_id} ({_refusal(resp, body)})")
