@@ -399,7 +399,7 @@ def github_model_reasoning_efforts(
 
 
 # ProviderProfile kwargs filling the I2-cat catalog seams.
-CATALOG_FIELDS = dict(picker_catalog=copilot_picker_catalog, static_models=STATIC_MODELS)
+CATALOG_FIELDS = dict(picker_catalog=copilot_picker_catalog, static_models=STATIC_MODELS, relay_aware_catalog=True)
 
 
 class CopilotCatalogMixin:
