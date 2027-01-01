@@ -881,8 +881,8 @@ class DingTalkAdapter(BasePlatformAdapter):
 
 # How long the loop waits on the handshake thread before start() gets None and backs off (10s, on the loop).
 _OPEN_CONNECTION_WAIT_S = 0.5
-
-
+# A handshake older than this is given up. Its thread cannot be stopped, so after a few in a row the limit becomes
+# RECONNECT_CIRCUIT_BREAKER_DELAY: an outage that lasts for days must not pile up threads and sockets.
 _OPEN_CONNECTION_MAX_WORKER_AGE_S = 60.0
 
 
@@ -891,10 +891,12 @@ def _offload_open_connection(client) -> None:
     timeout) on the event loop, so a stalled proxy or DNS freezes the gateway until the liveness watchdog
     exits 75 (NousResearch/hermes-agent#144992). Run the handshake in a daemon thread and give the loop at most
     ``_OPEN_CONNECTION_WAIT_S`` of it; a stalled attempt is picked up by the next call, and abandoned once older
-    than ``_OPEN_CONNECTION_MAX_WORKER_AGE_S`` so one half-open connection cannot wedge the channel forever (#184)."""
-    fetch, state = client.open_connection, {}
+    than ``_OPEN_CONNECTION_MAX_WORKER_AGE_S`` so one half-open connection cannot wedge the channel forever (#184). Daemon:
+    a request that never returns must not hold up gateway shutdown."""
+    fetch, state, abandoned = client.open_connection, {}, 0
 
     def open_connection():
+        nonlocal abandoned
         worker = state.get("worker")
         if worker is None:
             slot: dict[str, Any] = {}
@@ -907,13 +909,12 @@ def _offload_open_connection(client) -> None:
             worker.start()
         worker.join(_OPEN_CONNECTION_WAIT_S)
         if worker.is_alive():
-            started_at = state.get("started_at", 0.0)
-            if started_at and (time.monotonic() - started_at) > _OPEN_CONNECTION_MAX_WORKER_AGE_S:
-                state.pop("worker", None)
-                state.pop("slot", None)
-                state.pop("started_at", None)
+            limit = _OPEN_CONNECTION_MAX_WORKER_AGE_S if abandoned < RECONNECT_CIRCUIT_BREAKER_TRIPS else RECONNECT_CIRCUIT_BREAKER_DELAY
+            if time.monotonic() - state["started_at"] > limit:
+                abandoned += 1
+                state.clear()
             return None
-        ticket = state.get("slot", {}).get("ticket")
+        ticket, abandoned = state["slot"].get("ticket"), 0
         state.clear()
         return ticket
 
