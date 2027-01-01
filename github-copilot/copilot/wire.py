@@ -18,8 +18,13 @@ _COPILOT_HOST = "githubcopilot.com"
 # including the plan hosts the token exchange hands out (api.individual./api.business./api.enterprise.),
 # keeps the client default ``agent`` by design; see README § Premium requests.
 _INITIATOR_HOSTS = ("api.githubcopilot.com", "models.github.ai")
-_HTTP_API_MODES = {"/chat/completions": "chat_completions", "/responses": "codex_responses"}
+_HTTP_API_MODES = {
+    "/chat/completions": "chat_completions",
+    "/responses": "codex_responses",
+    "/messages": "anthropic_messages",
+}
 _DUAL_RESPONSES_PREFIXES = ("mai-code-",)
+_DUAL_ANTHROPIC_PREFIXES = ("claude-",)
 
 
 def is_copilot_host(base_url: str) -> bool:
@@ -37,6 +42,14 @@ def _prefers_dual_endpoint_responses(model_id: str) -> bool:
         return True
     match = re.match(r"^gpt-(\d+)", lower)
     return bool(match) and int(match.group(1)) >= 5 and not lower.startswith("gpt-5-mini")
+
+
+def _prefers_dual_endpoint_anthropic(model_id: str) -> bool:
+    return model_id.lower().startswith(_DUAL_ANTHROPIC_PREFIXES)
+
+
+def requires_anthropic_messages_api(model_id: str) -> bool:
+    return _prefers_dual_endpoint_anthropic(model_id)
 
 
 def requires_responses_api(model_id: str) -> bool:
@@ -82,7 +95,13 @@ def model_api_mode(
     if len(modes) == 1:
         return next(iter(modes))
     if modes:
-        return "codex_responses" if _prefers_dual_endpoint_responses(normalized) else "chat_completions"
+        if "anthropic_messages" in modes and _prefers_dual_endpoint_anthropic(normalized):
+            return "anthropic_messages"
+        if "codex_responses" in modes and _prefers_dual_endpoint_responses(normalized):
+            return "codex_responses"
+        return "chat_completions"
+    if normalized and requires_anthropic_messages_api(normalized):
+        return "anthropic_messages"
     if normalized and requires_responses_api(normalized):
         return "codex_responses"
     return "chat_completions"
