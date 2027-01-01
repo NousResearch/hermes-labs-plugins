@@ -2785,6 +2785,12 @@ class YuanbaoAdapter(BasePlatformAdapter):
         """Intake gating lives in ``AccessPolicy`` (composed, not inherited), so the flag stays here."""
         return True
 
+    def group_access_grant(self, source: Any) -> Optional[str]:
+        """Core's question whether the settings list this group; the list holds bare group codes."""
+        policy, code = self._access_policy, str(source.chat_id or "").removeprefix("group:")
+        listed = policy.group_policy == "allowlist" and code != "*" and code in policy._group_allow_from
+        return "chat" if listed else None
+
     def _pairing_owner_profile(self) -> Optional[str]:
         """Owning multiplex profile name, ``None`` for the primary. ``_owner_transport_profile`` is a private
         core helper, so a core without it falls back to the ``_owner_profile`` it reads."""
