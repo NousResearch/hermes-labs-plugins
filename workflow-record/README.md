@@ -19,9 +19,61 @@ record  ->  /learn  ->  replay
 hermes plugins install workflow-record
 ```
 
-It adds one CLI command (`hermes record`) and one skill (`workflow-record:replay-recording`). No
-model tools, no hooks, nothing runs during chats. The only dependency is `websockets`, which Hermes
-already ships.
+It adds one CLI command (`hermes record`), one skill (`workflow-record:replay-recording`) and a
+**Teach a task** page in Hermes Desktop. No model tools, no hooks, nothing runs during chats. The
+only dependency is `websockets`, which Hermes already ships.
+
+## Teach a task from Desktop
+
+Only one Desktop profile at a time can record a given browser tab. Stop or discard the
+first recording before starting another on that tab. Different tabs can record independently.
+Switching profiles hides the previous profile's preview and saved recording.
+
+The Desktop page does the same recording with a picker, a visible indicator and a review step:
+
+1. Enable the plugin's Desktop half in **Capabilities → Plugins** (it ships off, like every
+   plugin's Desktop half). A **Teach a task** button appears on the rail.
+2. Start a browser Hermes can reach over CDP (same endpoints as `hermes record`, below). The page
+   lists its open tabs; pick the one to teach and press **Start recording**. Only that tab is
+   attached: what you do in other tabs or windows is never captured, and you choose the tab
+   instead of getting the browser's first one.
+3. While it records, a red **Recording: <tab title>** indicator sits under every chat's composer
+   (and in the title bar of the classic shell), so you see it from any chat, and the Teach page
+   counts the captured actions. Clicking the indicator opens the Teach page.
+4. **Stop and review** shows everything the file will hold before anything is kept: the starting
+   page, the file name, the time, and every step's page address, element selector, label and
+   typed value. Password fields, and one-time-code or card fields the site marks with
+   `autocomplete`, read **Hidden** (they were masked inside the page and never crossed to
+   Hermes); a code or card typed into an unmarked plain field is recorded as typed, so check it.
+   Tick **Hide** on anything else you do not want kept, such as an account number or a URL with a
+   token in it. Check each copy, including the file name. For one or two characters, **Hide**
+   affects only the selected field. For longer values Hermes also scrubs matches in addresses,
+   selectors, labels and typed values, including percent-encoded copies. Hiding a file name
+   changes it to `recording-<time>.json`. **Discard** deletes the recording: nothing is
+   written and nothing is sent.
+5. **Save recording** writes the file (owner-only, same place as `hermes record`). Sending it to
+   your model is a separate button: the page first says that the recording goes, as a chat
+   message, to the model the chat uses (it names it), which then writes the replay skill.
+   **Send to /learn** opens a fresh chat for the agent that saved the file. If the agent or
+   model does not match, the plugin does not submit the line. If it cannot confirm that the
+   chat started, check the chat before trying again. Only a receipt for that submission counts;
+   a busy chat is not confirmation. On older Desktop builds, use **Copy the /learn line** instead.
+   **Not now** keeps the file and sends nothing. If the recording backend cannot identify individual
+   recordings, update workflow-record on that agent before starting.
+
+The page talks to the plugin's own backend (`dashboard/plugin_api.py`, mounted under
+`/api/plugins/workflow-record/`). That backend runs inside the gateway and is imported only when
+the plugin is enabled for the agent (`plugins.enabled`). One recording runs at a time per gateway.
+Stop, Discard and Save act only on the recording the page shows: if another Desktop window has
+discarded it or started a new one meanwhile, the button does nothing to the newer recording, says
+so, and the page switches to what is current. Discard pressed while a recording is still starting
+or stopping wins: the late start or stop never brings it back.
+
+A recording belongs to the profile that started it, also when one gateway serves several
+profiles. Switching Desktop to another profile shows "another profile is recording" without its
+tab or steps, and that profile cannot start, stop, discard or save it. Switch back to finish it;
+the file is written into the starting profile's home, and **Send to /learn** goes to that
+profile's agent.
 
 ## Record
 
@@ -75,7 +127,7 @@ hermes record --cdp http://127.0.0.1:9333 --slug checkout
   "steps": [
     {"t": 0.0, "type": "click", "selector": "input#user"},
     {"t": 1.2, "type": "input", "selector": "input#user", "value": "alice"},
-    {"t": 2.0, "type": "input", "selector": "html > body > form > input[name=\"pw\"]", "value": "{SECRET:pw}"},
+    {"t": 2.0, "type": "input", "selector": "html > body > form > input[name=\"pw\"]", "value": "{SECRET:password-1}"},
     {"t": 2.4, "type": "click", "selector": "button#go", "text": "Sign in"},
     {"t": 2.6, "type": "navigate", "url": "https://shop.example.com/home"}
   ]
@@ -88,12 +140,26 @@ hermes record --cdp http://127.0.0.1:9333 --slug checkout
 
 1. **In the page.** The recorder script never reads the value of a `type=password` field or a field
    whose `autocomplete` is `current-password`, `new-password`, `one-time-code`, `cc-number` or
-   `cc-csc`. It sends `{SECRET:<field name>}` instead, so the value never crosses the DevTools
-   socket. Clicks never copy a field's value either (only button labels and element text).
+   `cc-csc`. It sends `{SECRET:<kind>}` instead, so the value never crosses the DevTools
+   socket. The saved label is opaque, `{SECRET:<kind>-<n>}` (`password-1`, `one-time-code-1`),
+   one per field; the step's `selector` says which field it fills. Labels never come from the
+   page's ids, names or labels, which can carry your email or account number. Recordings saved
+   before this change keep their old `{SECRET:<field name>}` labels and still replay. Clicks never copy a field's value either (only button labels and element text).
 2. **In Hermes.** Before anything is saved, the normalizer masks again from the field type and
    autocomplete hint the page reported, and drops any "text" on a click that landed on a form
-   field. A page that changes an input's type mid-flight, or a hand-made event, still cannot put
-   a raw password in the file.
+   field or a rich-text editor. A page that changes an input's type mid-flight, or a hand-made
+   event, still cannot put a raw password in the file.
+3. **In addresses.** A password sent by a GET form or a login redirect lands in the next page's
+   address, which the field masking never sees. Every saved address masks a `user:password@`
+   part and the value of any query or `#` parameter named like a credential (`password`,
+   `token`, `access_token`, `code`, `api_key`, `secret`...) or named after a password field the
+   recording masked, as `{SECRET:<parameter>}`. That includes a parameter inside a fragment
+   route (`#/reset?token=…`) and one inside a redirect target carried by another parameter
+   (`?next=/docs?token=…`, percent-encoded or not).
+4. **In the file name.** The file is named after the tab title. A title that is an address (a
+   page with no title shows its URL) names the file after the site's host only, and a title
+   word shaped like `key=value` or `user:password@` is dropped, so a token there never reaches
+   the file name or the `/learn` line. Hiding the starting address also drops such a host name.
 
 Placeholders are resolved only at replay time: the replay skill fills logins, one-time codes and
 cards through `browser_vault` (saved logins or a masked prompt, so the value never enters the

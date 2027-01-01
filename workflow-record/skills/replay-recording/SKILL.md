@@ -62,7 +62,9 @@ result of that action, not a separate step.
    clicks, focus clicks right before an `input` on the same selector, duplicate navigations) into
    the meaningful steps. Ask the user only about real ambiguity (which values vary per run).
 3. Find every `{SECRET:<name>}` value. Each one is a masked password, one-time code or card field:
-   the real value was never recorded. Plan how replay obtains it, in this order:
+   the real value was never recorded. New recordings label them opaquely by kind and field
+   (`{SECRET:password-1}`, `{SECRET:one-time-code-1}`; the same label twice is the same field);
+   older ones may use the field's name. Identify the field from the step's `selector`. Plan how replay obtains it, in this order:
    - logins, one-time codes and cards: `browser_vault` on the live page (`list`, then `fill` with a
      handle; `save_login` when nothing is saved yet, so the user types it into a masked prompt;
      `enter_code` for 2FA). The value never enters the conversation.

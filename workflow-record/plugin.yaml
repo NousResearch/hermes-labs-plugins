@@ -1,10 +1,12 @@
 name: workflow-record
-version: 0.1.1
+version: 0.2.0
 description: >
   hermes record: demonstrate a browser workflow once (clicks, field values,
   Enter presses, navigations) over CDP and save it as a recording, with
   passwords masked inside the page as {SECRET:name} placeholders. A bundled
   skill tells /learn how to turn the recording into a skill that replays
-  the flow with the browser tools.
+  the flow with the browser tools. In Hermes Desktop, the Teach a task page
+  records one tab you pick, shows a recording indicator, and lets you review
+  (and hide values in) every step before saving or discarding.
 author: "Nous Research"
 homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/workflow-record

@@ -24,6 +24,7 @@ from workflow_record_plugin.recording import (
     mask_value,
     normalize_event,
     recordings_dir,
+    SECRET_AUTOCOMPLETE,
     save_recording,
     selector_for,
 )
@@ -31,14 +32,19 @@ from workflow_record_plugin.recording import (
 
 class TestMaskValue:
     def test_password_input_type_is_masked(self):
-        assert mask_value("hunter2", input_type="password", name="pw") == "{SECRET:pw}"
+        assert mask_value("hunter2", input_type="password", name="pw") == "{SECRET:password}"
+
+    def test_placeholder_never_carries_the_page_label(self):
+        # An id or name can carry the user's email; placeholders are never scrubbed later.
+        out = mask_value("hunter2", input_type="password", name="pin-ann@example.com")
+        assert out == "{SECRET:password}" and "ann" not in out
 
     def test_masked_value_never_contains_the_raw_value(self):
         assert "hunter2" not in mask_value("hunter2", input_type="password", name="login-password")
 
     @pytest.mark.parametrize("ac", ["current-password", "new-password", "one-time-code", "cc-number", "cc-csc"])
     def test_secret_autocomplete_is_masked(self, ac):
-        assert mask_value("s3cr3t", autocomplete=ac, name="f") == "{SECRET:f}"
+        assert mask_value("s3cr3t", autocomplete=ac, name="f") == "{SECRET:" + ac + "}"
 
     @pytest.mark.parametrize("ac", [
         "username current-password",       # a token list naming the secret among others
@@ -51,7 +57,8 @@ class TestMaskValue:
     def test_a_secret_autocomplete_token_in_a_list_is_masked(self, ac):
         # ``autocomplete`` is a space-separated token list: a field that names a secret among
         # other tokens is a secret field too, and its value must never reach the recording.
-        assert mask_value("s3cr3t", autocomplete=ac, name="f") == "{SECRET:f}"
+        first = next(t for t in ac.lower().split() if t in SECRET_AUTOCOMPLETE)
+        assert mask_value("s3cr3t", autocomplete=ac, name="f") == "{SECRET:" + first + "}"
 
     @pytest.mark.parametrize("ac", [
         "username email",                  # no secret token
@@ -76,8 +83,10 @@ class TestMaskValue:
     def test_plain_value_passes_through(self):
         assert mask_value("alice@example.com", input_type="email", name="user") == "alice@example.com"
 
-    def test_existing_placeholder_is_not_double_wrapped(self):
-        assert mask_value("{SECRET:pw}", input_type="password", name="pw") == "{SECRET:pw}"
+    def test_existing_placeholder_is_relabelled_not_double_wrapped(self):
+        # An older recorder still installed in a tab sends ``{SECRET:<id>}``: the label is dropped.
+        assert mask_value("{SECRET:pw}", input_type="password", name="pw") == "{SECRET:password}"
+        assert mask_value("{SECRET:ann@example.com}") == "{SECRET:secret}"
 
     def test_nameless_field_falls_back_to_type(self):
         assert mask_value("x", input_type="password", name="") == "{SECRET:password}"
@@ -154,14 +163,14 @@ class TestNormalizeEvent:
     def test_input_masks_a_password_the_page_failed_to_mask(self):
         step = normalize_event({"t": 2000, "type": "input", "selector": "input[name=pw]",
                                 "inputType": "password", "name": "pw", "value": "hunter2"})
-        assert step["value"] == "{SECRET:pw}"
+        assert step["value"] == "{SECRET:password}"
         assert "hunter2" not in json.dumps(step)
 
     def test_input_masks_on_reported_autocomplete_hint(self):
         # A text-typed OTP field: only the autocomplete hint marks it secret.
         step = normalize_event({"t": 1, "type": "input", "selector": "#otp", "inputType": "text",
                                 "autocomplete": "one-time-code", "name": "otp", "value": "123456"})
-        assert step["value"] == "{SECRET:otp}"
+        assert step["value"] == "{SECRET:one-time-code}"
 
     def test_click_on_a_secret_field_drops_its_text(self):
         step = normalize_event({"t": 1, "type": "click", "selector": "#pw", "tag": "input",
@@ -247,7 +256,28 @@ class TestBuildRecording:
                                     "inputType": "password", "name": "pw", "value": "raw-secret-value"}]
         rec = build_recording("u", "s", events)
         assert "raw-secret-value" not in json.dumps(rec)
-        assert any(s.get("value") == "{SECRET:pw}" for s in rec["steps"])
+        assert any(s.get("value") == "{SECRET:password-1}" for s in rec["steps"])
+
+    def test_placeholders_are_numbered_per_field_and_old_recorder_labels_dropped(self):
+        # Opaque labels: one per distinct field and kind, the same field typed twice keeps its
+        # label (replay fills it once), and an older recorder's id-derived label is replaced.
+        events = [
+            {"t": 1000, "type": "input", "selector": "input#pin-ann\\@x\\.com", "inputType": "password",
+             "name": "", "value": "{SECRET:pin-ann@x.com}"},
+            {"t": 2000, "type": "input", "selector": "#otp", "inputType": "text",
+             "autocomplete": "one-time-code", "value": "{SECRET:one-time-code}"},
+            {"t": 3000, "type": "input", "selector": "#new", "inputType": "password", "value": "{SECRET:password}"},
+            {"t": 4000, "type": "input", "selector": "input#pin-ann\\@x\\.com", "inputType": "password",
+             "value": "{SECRET:password}"},
+        ]
+        rec = build_recording("u", "s", events)
+        assert [s["value"] for s in rec["steps"]] == [
+            "{SECRET:password-1}", "{SECRET:one-time-code-1}", "{SECRET:password-2}", "{SECRET:password-1}"]
+        assert "ann@x" not in json.dumps([s["value"] for s in rec["steps"]])
+
+    def test_old_recording_placeholders_still_read_as_masked(self):
+        # Files saved before opaque labels keep working: any ``{SECRET:...}`` is still a placeholder.
+        assert is_secret_placeholder("{SECRET:pw}") and is_secret_placeholder("{SECRET:password-1}")
 
 
 def _binding(payload) -> dict:
