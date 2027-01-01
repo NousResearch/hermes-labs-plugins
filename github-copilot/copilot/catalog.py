@@ -251,9 +251,14 @@ def get_copilot_model_context(model_id: str, api_key: Optional[str] = None) -> O
     """The model's context window from the live /models API (cached in-process 1h; a miss on a fresh
     cache does not re-fetch), or None.
 
-    Prefer ``max_context_window_tokens``: the newer catalog separates the context window from the
-    prompt cap, and reporting the prompt cap understated the window (400k shown as 272k, #44).
-    ``max_prompt_tokens`` stays the fallback for older payloads that carry only that field."""
+    Prefer ``billing.token_prices.default.max_prompt_tokens``: Copilot enforces the default
+    pricing tier's prompt cap (e.g. 200k for Claude/Gemini, 272k for GPT) unless the session opts
+    into ``long_context``. The advertised ``max_context_window_tokens`` (~1M) is only reachable on
+    that tier; reporting it made Hermes compress far too late, so requests failed with "Request
+    exceeds the model's prompt budget after reserving output".
+
+    Without tier pricing, fall back to ``max_context_window_tokens`` (the newer catalog separates
+    the window from the prompt cap, #44), then ``max_prompt_tokens`` for older payloads."""
     global _copilot_context_cache, _copilot_context_cache_time, _copilot_context_cache_key
 
     # Keyed on the credential like fetch_github_model_catalog: the catalog (and its limits) is
@@ -274,7 +279,12 @@ def get_copilot_model_context(model_id: str, api_key: Optional[str] = None) -> O
     for item in catalog:
         mid = str(item.get("id") or "").strip()
         limits = (item.get("capabilities") or {}).get("limits") or {}
-        window = limits.get("max_context_window_tokens")
+        billing = item.get("billing")
+        tiers = billing.get("token_prices") if isinstance(billing, dict) else None
+        default_tier = tiers.get("default") if isinstance(tiers, dict) else None
+        window = default_tier.get("max_prompt_tokens") if isinstance(default_tier, dict) else None
+        if not (isinstance(window, int) and not isinstance(window, bool) and window > 0):
+            window = limits.get("max_context_window_tokens")
         if not (isinstance(window, int) and not isinstance(window, bool) and window > 0):
             window = limits.get("max_prompt_tokens")
         if mid and isinstance(window, int) and not isinstance(window, bool) and window > 0:
