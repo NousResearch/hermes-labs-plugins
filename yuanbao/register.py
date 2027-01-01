@@ -17,7 +17,7 @@ from gateway.platforms._shared import config_connected_extra, get_scoped_secret,
 # module (and the one ``YuanbaoAdapter`` class object) the registry, ``tools.py`` and the standalone
 # sender all share.
 from . import gateway_env
-from .adapter import PLATFORM_NAME, WEBSOCKETS_AVAILABLE, YuanbaoAdapter
+from .adapter import PLATFORM_NAME, WEBSOCKETS_AVAILABLE, YuanbaoAdapter, on_gateway_loop
 from .tools import register_tools
 
 logger = logging.getLogger(__name__)
@@ -108,7 +108,7 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
     if adapter is None:
         return send_error("Yuanbao adapter is not running. Start the gateway with yuanbao platform enabled first.")
     try:
-        return await adapter._outbound.sender.send_direct(chat_id, message, media_files)
+        return await on_gateway_loop(lambda: adapter._outbound.sender.send_direct(chat_id, message, media_files))
     except Exception as e:
         logger.debug("Yuanbao standalone send failed", exc_info=True)
         return send_error(f"Yuanbao send failed: {e}")
