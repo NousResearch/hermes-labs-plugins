@@ -4,7 +4,7 @@ import os
 from playwright.sync_api import sync_playwright
 import sys
 root=Path(__file__).resolve().parents[1]
-source=next((Path(v) for v in sys.argv[1:] if not v.startswith('--')),root/'desktop/plugin.js').read_text()
+source=next((Path(v) for v in sys.argv[1:] if not v.startswith('--')),root/'desktop/plugin.js').read_text(encoding='utf-8')
 module='''const COMPOSER_AREAS={top:'anchor',middleware:'submit'},PALETTE_AREA='palette';
 const host={state:{busyBySession:{subscribe(cb){window.busy=b=>cb({current:b});busy(true);return ()=>{}}}}};
 const useComposerSession=()=>({sessionId:'current'}),useRef=x=>({current:x}),useEffect=f=>window.effects.push(f),createElement=(t,p)=>{if(typeof t==='function')return t(p);let e=document.createElement(t);p.ref.current=e;Object.assign(e.style,p.style);return e};
