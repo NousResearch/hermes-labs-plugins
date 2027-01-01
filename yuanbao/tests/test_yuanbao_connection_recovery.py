@@ -1,6 +1,7 @@
 """Recover from remote closes without reviving a stopped connection."""
 
 import asyncio
+import importlib
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -9,6 +10,7 @@ import websockets
 from gateway.config import PlatformConfig
 from yuanbao_plugin import adapter as adapter_module
 from yuanbao_plugin.adapter import YuanbaoAdapter
+from yuanbao_plugin.yuanbao_proto import CMD_TYPE, _encode_parts, decode_conn_msg, encode_conn_msg_full
 
 
 @pytest.fixture
@@ -205,3 +207,58 @@ async def test_simultaneous_reconnect_requests_share_one_attempt(adapter, monkey
         resume.set()
         await asyncio.gather(*tasks, return_exceptions=True)
         await adapter.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["starting", "reconnecting"])
+async def test_send_message_waits_for_the_connection(monkeypatch, state):
+    """A scheduled message right after a gateway start or a dropped socket arrives, and only once (#58206)."""
+    from yuanbao_plugin.register import _standalone_send
+
+    sent, sockets = [], []
+
+    async def server(ws):
+        sockets.append(ws)
+        async for raw in ws:
+            head = decode_conn_msg(raw)["head"]
+            if head["cmd"] == "auth-bind":
+                body = _encode_parts([(3, "s", "connect-id")])
+            elif head["cmd"] == "send_c2c_message":
+                sent.append(head["msg_id"])
+                body = b""
+            else:
+                continue
+            await ws.send(encode_conn_msg_full(CMD_TYPE["Response"], head["cmd"], 1, head["msg_id"], "", body))
+
+    async def sign(*_args, **_kwargs):
+        await asyncio.sleep(0.3)
+        return {"token": "t", "bot_id": "bot"}
+
+    monkeypatch.setattr(adapter_module.SignManager, "get_token", sign)
+    monkeypatch.setattr(adapter_module.SignManager, "force_refresh", sign)
+    async with websockets.serve(server, "127.0.0.1", 0) as listener:
+        url = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}"
+        instance = YuanbaoAdapter(PlatformConfig(extra={"app_id": "test", "app_secret": "test", "ws_url": url}))
+        monkeypatch.setattr(instance, "_write_runtime_status_safe", MagicMock())
+        try:
+            if state == "starting":
+                connecting = asyncio.create_task(instance.connect())
+            else:
+                assert await instance.connect()
+                await sockets[0].close()
+                while instance._connection.ws is not None:
+                    await asyncio.sleep(0.01)
+            result = await _standalone_send(None, "direct:alice", "scheduled")
+            assert result.get("success"), result
+            assert len(sent) == 1
+            if state == "starting":
+                assert await connecting
+        finally:
+            await instance.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_send_message_still_says_when_the_gateway_is_not_running(monkeypatch):
+    register = importlib.import_module("yuanbao_plugin.register")
+    monkeypatch.setattr(register, "_CONNECT_WAIT_SECONDS", 0.3)
+    assert "not running" in (await register._standalone_send(None, "direct:alice", "hi"))["error"]
