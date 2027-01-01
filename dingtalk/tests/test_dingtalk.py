@@ -137,6 +137,25 @@ class TestSend:
         assert payload["msgtype"] == "markdown"
         assert payload["markdown"]["text"] == "Hello!"
 
+    @pytest.mark.parametrize("content, title", [
+        ("\n\nLatest update\nDetails", "Latest update"), ("更" * 81, "更" * 80), (" \n\t", "Hermes"),
+        ("## **订单**已完成\n\ntext", "订单已完成"), ("![image](https://x/a.png)", "Hermes"),
+        ("> see [the report](https://x/y)", "see the report"), ("```python\nprint(1)\n```", "print(1)"),
+        ("---\n\n- first point", "first point"),
+    ])
+    @pytest.mark.asyncio
+    async def test_chat_list_shows_the_first_line_of_the_reply(self, content, title):
+        from dingtalk_plugin.adapter import DingTalkAdapter
+        adapter = DingTalkAdapter(PlatformConfig(enabled=True))
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"errcode": 0}
+        adapter._http_client = AsyncMock(post=AsyncMock(return_value=response))
+
+        result = await adapter.send("chat-123", content, metadata={"session_webhook": "https://dingtalk.example/webhook"})
+        assert result.success is True
+        sent = adapter._http_client.post.call_args.kwargs["json"]["markdown"]
+        assert sent["title"] == title and sent["text"] == adapter._normalize_markdown(content)
+
     @pytest.mark.asyncio
     async def test_refusal_inside_http_200_is_not_a_delivery(self):
         from dingtalk_plugin.adapter import DingTalkAdapter

@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from gateway.channel_directory import lookup_channel_type
+from gateway.platforms.helpers import strip_markdown
 from hermes_constants import get_hermes_home
 from utils.files import atomic_json_write, read_json_or_empty
 
@@ -52,6 +53,13 @@ class KnownChats:
             logger.warning("DingTalk: could not save %s, unprompted messages may fail after a restart: %s", self._path.name, e)
 
 
+def preview_title(text: str) -> str:
+    """A markdown message's ``title``: DingTalk shows it in the chat list and in notifications, not in the message.
+    So it is the first line with words in it, as plain text; "Hermes" when there is none (a picture on its own)."""
+    plain = strip_markdown(re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text[:2000]))
+    return next((line for raw in plain.splitlines() if (line := raw.strip(" \t>|*-+:"))), "Hermes")[:80]
+
+
 def json_body(resp: Any) -> dict:
     """The JSON object DingTalk answered with, or ``{}``."""
     try:
@@ -92,7 +100,7 @@ async def robot_send(client: Any, token: str, robot_code: str, chat_id: str, cha
     resp = await client.post(
         f"{ROBOT_API}/robot/{path}", headers={"x-acs-dingtalk-access-token": token}, timeout=15.0,
         json={"robotCode": robot_code, "msgKey": "sampleMarkdown",
-              "msgParam": json.dumps({"title": "Hermes", "text": text}, ensure_ascii=False), **recipient})
+              "msgParam": json.dumps({"title": preview_title(text), "text": text}, ensure_ascii=False), **recipient})
     body = json_body(resp)
     if resp.status_code >= 500:  # may have been sent: not a refusal, so nothing else is tried
         raise RuntimeError(f"DingTalk could not confirm the message to {chat_id} ({_refusal(resp, body)})")
