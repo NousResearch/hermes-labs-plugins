@@ -62,7 +62,7 @@ from gateway.platforms._shared import (
 
 from ._i18n import t
 from .inbound import collect_download_codes, extract_media, extract_quote, extract_text
-from .robot_api import ROBOT_API, KnownChats, RobotRefused, fetch_access_token, json_body, robot_send
+from .robot_api import ROBOT_API, KnownChats, RobotRefused, fetch_access_token, json_body, preview_title, robot_send
 
 
 logger = logging.getLogger(__name__)
@@ -603,7 +603,7 @@ class DingTalkAdapter(BasePlatformAdapter):
             logger.warning("[%s] AI Card send failed, falling back to webhook", self.name)
         logger.debug("[%s] Sending via %s", self.name, "webhook" if session_webhook else "robot API")
         text = self._normalize_markdown(content)
-        payload = {"msgtype": "markdown", "markdown": {"title": "Hermes", "text": text}}
+        payload = {"msgtype": "markdown", "markdown": {"title": preview_title(text), "text": text}}
         try:
             if not session_webhook:  # scheduled or unprompted, or the webhook expired
                 if not (token := await self._get_access_token()):
@@ -999,7 +999,7 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
                 return send_error(refusal)
             logger.warning("DingTalk: %s. Using the robot webhook configured for the home channel.", refusal)
             resp = await client.post(webhook_url, json={"msgtype": "markdown", "markdown": {
-                "title": "Hermes", "text": DingTalkAdapter._normalize_markdown(message)}})
+                "title": preview_title(message), "text": DingTalkAdapter._normalize_markdown(message)}})
             resp.raise_for_status()
             data = resp.json()
         if data.get("errcode", 0) != 0:
