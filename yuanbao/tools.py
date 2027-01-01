@@ -46,8 +46,9 @@ def _yb_tool(label: str):
     def deco(fn):
         @functools.wraps(fn)
         async def handler(args, **kw):
+            from .adapter import on_gateway_loop
             try:
-                return tool_result(await fn(args))
+                return tool_result(await on_gateway_loop(lambda: fn(args)))
             except _YbError as exc:
                 return tool_result(exc.payload)
             except Exception as exc:

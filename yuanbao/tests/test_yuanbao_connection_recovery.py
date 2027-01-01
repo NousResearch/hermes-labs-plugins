@@ -210,9 +210,10 @@ async def test_simultaneous_reconnect_requests_share_one_attempt(adapter, monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["starting", "reconnecting"])
+@pytest.mark.parametrize("state", ["healthy", "starting", "reconnecting"])
 async def test_send_message_waits_for_the_connection(monkeypatch, state):
-    """A scheduled message right after a gateway start or a dropped socket arrives, and only once (#58206)."""
+    """A scheduled message right after a gateway start or a dropped socket arrives, and only once (#58206). Cron and
+    ``send_message`` send from an event loop of their own."""
     from yuanbao_plugin.register import _standalone_send
 
     sent, sockets = [], []
@@ -243,12 +244,15 @@ async def test_send_message_waits_for_the_connection(monkeypatch, state):
         try:
             if state == "starting":
                 connecting = asyncio.create_task(instance.connect())
+            elif state == "healthy":
+                assert await instance.connect()
             else:
                 assert await instance.connect()
                 await sockets[0].close()
                 while instance._connection.ws is not None:
                     await asyncio.sleep(0.01)
-            result = await _standalone_send(None, "direct:alice", "scheduled")
+            result = await asyncio.wait_for(asyncio.to_thread(
+                lambda: asyncio.run(_standalone_send(None, "direct:alice", "scheduled"))), 20)
             assert result.get("success"), result
             assert len(sent) == 1
             if state == "starting":

@@ -2691,6 +2691,15 @@ class OutboundManager:
         await self.slow_notifier.close()
 
 
+async def on_gateway_loop(make_coro: Callable[[], Any]) -> Any:
+    """Run ``make_coro()`` where the running adapter's WebSocket lives. Cron and the agent's tools call in from a loop
+    of their own; the server's answer never wakes that loop, so each send timed out there and was repeated."""
+    loop = getattr(YuanbaoAdapter.get_active(), "_loop", None)
+    if loop is None or loop is asyncio.get_running_loop() or not loop.is_running():
+        return await make_coro()
+    return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(make_coro(), loop))
+
+
 class YuanbaoAdapter(BasePlatformAdapter):
     """Yuanbao AI Bot adapter backed by a persistent WebSocket connection."""
     MAX_TEXT_CHUNK: int = 1200  # per-message character target (Yuanbao openclaw DELIVER_TEXT_CHUNK_LIMIT)
