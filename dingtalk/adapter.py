@@ -62,7 +62,9 @@ from gateway.platforms._shared import (
 
 from ._i18n import t
 from .inbound import collect_download_codes, extract_media, extract_quote, extract_text
-from .robot_api import ROBOT_API, KnownChats, RobotRefused, fetch_access_token, json_body, preview_title, robot_send
+from .robot_api import (
+    ROBOT_API, KnownChats, RobotRefused, fetch_access_token, json_body, preview_title, robot_send, robot_send_file,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -165,7 +167,6 @@ _EMOTION_BG = "im_bg_1"
 _EMOTION_SDK = {recall: (f"Robot{v}EmotionRequestTextEmotion", f"Robot{v}EmotionRequest", f"Robot{v}EmotionHeaders", f"robot_{v.lower()}_emotion_with_options_async")
                 for recall, v in ((True, "Recall"), (False, "Reply"))}
 _NUMBERED_RE = re.compile(r"^\d+\.\s")
-_NO_LOCAL_UPLOAD = "DingTalk session webhook replies do not support local %s. Only markdown/text replies are supported without OpenAPI %s."
 
 
 def _csv_set(raw: Any) -> set[str]:
@@ -641,12 +642,28 @@ class DingTalkAdapter(BasePlatformAdapter):
         return await self.send(chat_id=chat_id, content=f"{caption}\n\n{image_block}" if caption else image_block, reply_to=reply_to, metadata=metadata)
 
     async def send_image_file(self, chat_id: str, image_path: str, caption: Optional[str] = None, reply_to: Optional[str] = None, metadata=None, **kwargs) -> SendResult:
-        """Webhook replies cannot upload local images."""
-        return SendResult(success=False, error=_NO_LOCAL_UPLOAD % ("image uploads", "media upload"))
+        """Send a local picture through the robot API (session webhooks carry text only)."""
+        return await self._send_file(chat_id, image_path, "", caption, reply_to, metadata)
 
     async def send_document(self, chat_id: str, file_path: str, caption: Optional[str] = None, file_name: Optional[str] = None, reply_to=None, metadata=None, **kwargs) -> SendResult:
-        """Webhook replies cannot upload local files."""
-        return SendResult(success=False, error=_NO_LOCAL_UPLOAD % ("file attachments", "message send"))
+        """Send a local file through the robot API (session webhooks carry text only)."""
+        return await self._send_file(chat_id, file_path, file_name or "", caption, reply_to, metadata)
+
+    async def _send_file(self, chat_id: str, path: str, name: str, caption: Optional[str], reply_to: Optional[str], metadata) -> SendResult:
+        if not self._http_client:
+            return SendResult(success=False, error="HTTP client not initialized")
+        if not (token := await self._get_access_token()):
+            return SendResult(success=False, error="DingTalk gave no access token; check the Client ID and Client Secret")
+        try:
+            message_id = await robot_send_file(self._http_client, token, self._robot_code, chat_id, self._known_chats.get(chat_id), path, name)
+        except Exception as e:  # the upload address carries the token
+            error = _redact_access_token(str(e) or type(e).__name__)
+            logger.warning("[%s] File not sent: %s", self.name, error)
+            return SendResult(success=False, error=error)
+        # DingTalk's picture and file messages have no text field.
+        if caption and not (sent := await self.send(chat_id, caption, reply_to=reply_to, metadata=metadata)).success:
+            logger.warning("[%s] File sent, but not its caption: %s", self.name, sent.error)
+        return SendResult(success=True, message_id=message_id or uuid.uuid4().hex[:12])
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         """Return basic info about a DingTalk conversation."""
