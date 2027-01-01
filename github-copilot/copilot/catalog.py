@@ -398,8 +398,14 @@ def github_model_reasoning_efforts(
     return _github_reasoning_efforts_for_model_id(str(model_id or normalized))
 
 
-# ProviderProfile kwargs filling the I2-cat catalog seams.
-CATALOG_FIELDS = dict(picker_catalog=copilot_picker_catalog, static_models=STATIC_MODELS)
+# ProviderProfile kwargs filling the I2-cat catalog seams. ``relay_aware_catalog`` tells core that
+# ``copilot_picker_catalog`` resolves the account's models for a configured ``model.base_url`` itself
+# (every plan host; see ``_is_github_models_base_url`` / ``_CATALOG_HOSTS``). Without it core treats a
+# Business/Enterprise ``api.<plan>.githubcopilot.com`` base URL as a relay, skips the picker catalog,
+# and serves the stale ``STATIC_MODELS`` in every model picker (#170).
+CATALOG_FIELDS = dict(
+    picker_catalog=copilot_picker_catalog, static_models=STATIC_MODELS, relay_aware_catalog=True,
+)
 
 
 class CopilotCatalogMixin:

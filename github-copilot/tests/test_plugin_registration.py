@@ -48,6 +48,16 @@ def test_installed_plugin_resolves_both_profiles_through_discovery(hermes_home):
         ProviderProfile.create_client)
 
 
+def test_copilot_profile_is_relay_aware_catalog(hermes_home):
+    """The ``copilot`` picker resolves a configured plan-host ``model.base_url`` itself, so the profile
+    must declare ``relay_aware_catalog`` or core treats a Business/Enterprise base URL as a relay and
+    serves the stale static list instead of the account's live catalog (#170). The ACP profile talks
+    over ``acp://`` rather than a plan host, so it keeps the default and stays relay-unaware."""
+    _install(hermes_home)
+    assert providers.get_provider_profile("copilot").relay_aware_catalog is True
+    assert providers.get_provider_profile("copilot-acp").relay_aware_catalog is False
+
+
 @pytest.mark.any_core
 def test_core_that_bundles_copilot_gets_no_registration(tmp_path, monkeypatch, caplog):
     fake_core = tmp_path / "core"
