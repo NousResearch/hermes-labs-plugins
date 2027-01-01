@@ -40,7 +40,7 @@ def test_registers_the_dingtalk_platform(monkeypatch):
     assert kw["name"] == "dingtalk" and kw["label"] == "DingTalk" and kw["adapter_factory"] is DingTalkAdapter
     assert kw["allowed_users_env"] == "DINGTALK_ALLOWED_USERS" and kw["allow_all_env"] == "DINGTALK_ALLOW_ALL_USERS"
     assert kw["cron_deliver_env_var"] == "DINGTALK_HOME_CHANNEL"
-    assert kw["standalone_send"].text_direct is True
+    assert kw["standalone_send"].text_direct is True and kw["standalone_send"].media is True
     assert "env_overrides" not in kw
 
 

@@ -19,6 +19,14 @@ logger = logging.getLogger(__name__)
 
 _INSTALL_HINT = "DingTalk SDK missing: reinstall the plugin (hermes plugins update dingtalk) to restore its dependencies"
 
+# System-prompt platform hint (PlatformEntry.platform_hint); cached-prompt bytes, keep stable.
+_PLATFORM_HINT = (
+    "You are on DingTalk (\u9489\u9489). Markdown is supported. You can send files natively: write "
+    "MEDIA:/absolute/path/to/file in your response. Images (.png, .jpg, .gif, .bmp) send as pictures; .xlsx, .pdf, "
+    ".zip, .rar, .doc and .docx send as files; at most 20 MB each. DingTalk refuses every other type, video and audio "
+    "included: put such a file in a .zip first."
+)
+
 # PlatformEntry fields newer than some cores this plugin may load on (PlatformEntry raises TypeError on
 # unknown keys), so each is passed only when the running core has it.
 _OPTIONAL_ENTRY_KWARGS: dict[str, Any] = {
@@ -40,12 +48,12 @@ def _supported_entry_fields() -> set:
 
 
 def _standalone_send_kwargs(supported: set) -> dict[str, Any]:
-    """Text sends go straight to the plugin's sender (``gateway.platforms.send_targets`` is core's
+    """Text and files go straight to the plugin's sender (``gateway.platforms.send_targets`` is core's
     send-contract module for platform plugins; a core without the field gets the plain sender)."""
     if "standalone_send" not in supported:
         return {}
     from gateway.platforms.send_targets import StandaloneSendPolicy
-    return {"standalone_send": StandaloneSendPolicy(text_direct=True)}
+    return {"standalone_send": StandaloneSendPolicy(media=True, text_direct=True)}
 
 
 def platform_kwargs() -> dict[str, Any]:
@@ -55,7 +63,7 @@ def platform_kwargs() -> dict[str, Any]:
         required_env=["DINGTALK_CLIENT_ID", "DINGTALK_CLIENT_SECRET"], install_hint=_INSTALL_HINT,
         setup_fn=interactive_setup, apply_yaml_config_fn=_apply_yaml_config, cron_deliver_env_var="DINGTALK_HOME_CHANNEL",
         standalone_sender_fn=_standalone_send, emoji="🐳", allow_update_command=True,
-        env_enablement_fn=gateway_env.env_enablement,
+        env_enablement_fn=gateway_env.env_enablement, platform_hint=_PLATFORM_HINT,
     )
     supported = _supported_entry_fields()
     kwargs.update(_standalone_send_kwargs(supported))
