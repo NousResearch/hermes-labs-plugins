@@ -558,7 +558,7 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         allowed = self._is_group_allowed(chat_id, sender_id)
         if not allowed:
             logger.info(
-                "[%s] Group message DROPPED by policy: chat=%s sender=%s group_policy=%r (set group_policy to 'open' or add to group_allow_from to receive)",
+                "[%s] Group message DROPPED by policy: chat=%s sender=%s group_policy=%r (to answer here, set group_policy to 'allowlist' and add this chat to group_allow_from)",
                 self.name, chat_id, sender_id, self._group_policy,
             )
         return allowed

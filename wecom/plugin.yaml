@@ -1,7 +1,7 @@
 name: wecom
 label: WeCom (Enterprise WeChat)
 kind: platform
-version: 2.0.2
+version: 2.0.3
 author: NousResearch
 homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/wecom
 description: >
@@ -76,7 +76,7 @@ optional_env:
     prompt: "WeCom DM policy"
     password: false
   - name: WECOM_GROUP_POLICY
-    description: "Group-chat policy: open, allowlist, pairing (default) or disabled"
+    description: "Group-chat policy: open, allowlist, pairing (default: groups are ignored) or disabled"
     prompt: "WeCom group policy"
     password: false
   - name: WECOM_CALLBACK_ALLOWED_USERS

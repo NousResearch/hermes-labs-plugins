@@ -53,8 +53,29 @@ Run `hermes gateway setup` and pick WeCom, or set the variables below in your pr
 | `WECOM_ALLOW_ALL_USERS` | no | `true` lets anyone talk to the bot |
 | `WECOM_DM_POLICY` / `WECOM_GROUP_POLICY` | no | `open`, `allowlist`, `pairing` (default) or `disabled` |
 
-The platform enables once both `WECOM_BOT_ID` and `WECOM_SECRET` are set. Per-group sender
-allowlists live in config.yaml under `platforms.wecom.extra.groups.<group_id>.allow_from`.
+The platform enables once both `WECOM_BOT_ID` and `WECOM_SECRET` are set.
+
+**Groups are off until you allow them.** Pairing works only in direct messages, so with the default
+`WECOM_GROUP_POLICY=pairing` the bot ignores every group message. The log then says `Group message DROPPED by
+policy` with the group's chat ID. To use the bot in a group, list that chat ID in `config.yaml` (there is no
+variable for the list):
+
+```yaml
+platforms:
+  wecom:
+    extra:
+      group_policy: allowlist
+      group_allow_from: [the-chat-id]
+      # groups:                          # optional: only these people in that group
+      #   the-chat-id:
+      #     allow_from: [user-id-1]
+```
+
+| `group_policy` | Who gets an answer in a group |
+|---|---|
+| `pairing` (default), `disabled` | nobody |
+| `allowlist` | everyone in the listed groups, unless `groups.<chat_id>.allow_from` names people. If you set `WECOM_ALLOWED_USERS`, add the people who write in the group to it as well |
+| `open` | in any group, only people in `WECOM_ALLOWED_USERS` or approved by pairing |
 
 WeCom allows one connection per bot, so run one gateway per bot. A second gateway on the same computer is
 refused. If the bot is connected somewhere else, the gateway waits (10 seconds, then 1 and 5 minutes while
