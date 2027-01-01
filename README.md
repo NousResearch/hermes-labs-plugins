@@ -31,6 +31,7 @@ Supported first-party plugins live in [hermes-official-plugins](https://github.c
 
 | Plugin | Install | What it does |
 |---|---|---|
+| [Skill Review Guard](skill-review-guard/) | `hermes plugins install NousResearch/hermes-labs-plugins#skill-review-guard --enable` | Exclude selected models from automatic skill creation and edits without losing memory reviews or manual edits. |
 | [Icarus](icarus-flight/) | Catalog pin pending | Iggy perches on the Desktop composer. Click him to fly through gates without leaving the conversation. |
 | [Slop Sans](slop-sans/) | `hermes plugins install NousResearch/hermes-labs-plugins#slop-sans --enable` | Shows Desktop chats in Slop Sans, a font that puts a red squiggle under AI clichés: in replies as they stream, your messages, and the message box as you type. Code keeps its own font. One switch turns it off. |
 | [Market Desk](market-desk/) | `hermes plugins install NousResearch/hermes-labs-plugins#market-desk --enable` | Prices, SEC filings and your own files on one desk beside your chat. Hermes researches with OpenBB, edgartools, DuckDB and Haystack, and every numbered source in an answer opens the exact paragraph or query behind it. No API keys; setup installs about 1.1 GB of data tools into their own environment. |

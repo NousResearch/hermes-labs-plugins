@@ -1,0 +1,13 @@
+name: skill-review-guard
+version: "0.1.0"
+description: Keep selected models from creating or editing skills during automatic background reviews. Memory reviews and manual edits stay available.
+author: Nous Research
+homepage: https://github.com/NousResearch/hermes-labs-plugins/tree/main/skill-review-guard
+provides_hooks:
+  - pre_background_review
+config_schema:
+  excluded_models:
+    type: list
+    default: []
+    label: Excluded review models
+    description: 'Enter a JSON list, for example ["gpt-4.1-mini", "vendor/model-id"]. A bare ID matches any vendor. Use [] to allow all models. This applies to automatic skill reviews only.'
