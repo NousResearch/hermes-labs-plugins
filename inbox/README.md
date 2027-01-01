@@ -58,9 +58,9 @@ always print so an empty inbox reads as all clear.
 
 | Section | What appears |
 |---|---|
-| Needs attention | Stalled or `unknown` delegations, delegation results dropped after failed deliveries (last 7 days), cron jobs whose last run failed or whose due fire was refused, cron jobs paused with a reason, `/loop`s that are paused or overdue, background processes still in the checkpoint whose PID is gone, kanban tasks that are blocked or waiting for review. |
+| Needs attention | Stalled or `unknown` delegations, delegation results dropped after failed deliveries (last 7 days), cron jobs whose last run failed, whose result was not delivered or whose due fire was refused, cron jobs paused with a reason, `/loop`s that are paused or overdue, background processes still in the checkpoint whose PID is gone, kanban tasks that are blocked or waiting for review. |
 | In progress | Live background processes, running async delegations, active `/loop`s waiting for their next tick, running kanban tasks. |
-| Finished, result not yet delivered | Delegations that completed but whose result has not reached its conversation yet. |
+| Finished, result not yet delivered | Delegations that completed but whose result has not reached its conversation yet, and cron runs whose result is still queued for delivery. |
 | Scheduled | Enabled cron jobs and the next five runs. |
 | Open surfaces | Open CLI, TUI, Desktop and gateway chat sessions whose process is still alive, with the session title. |
 

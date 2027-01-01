@@ -59,6 +59,8 @@ def build_inbox(home: Optional[Path] = None, decisions: bool = False) -> dict[st
 
     finished = [d for d in delegations
                 if d["state"] not in c.LIVE_DELEGATION_STATES and d["delivery_state"] == "pending"]
+    finished += [j for j in cron_jobs
+                 if j["last_status"] == c.CRON_DELIVERY_QUEUED and not j["needs_attention"]]
 
     data = {
         "generated_at": time.time(),
@@ -149,6 +151,10 @@ def _describe_cron(item: dict[str, Any], now: float) -> str:
         line += f"  last fire REFUSED: {item['last_fire_error']}"
     if item.get("last_error"):
         line += f"  last run FAILED: {item['last_error']}"
+    elif item.get("last_delivery_error"):
+        line += f"  result NOT DELIVERED: {item['last_delivery_error']}"
+    elif item.get("last_status") == c.CRON_DELIVERY_QUEUED and not item.get("last_fire_error"):
+        line += "  (result awaiting delivery)"
     elif item.get("last_status") not in c.OK_CRON_STATUSES and not item.get("last_fire_error"):
         line += f"  last status: {item['last_status']}"
     elif item.get("paused") and not item.get("last_fire_error"):

@@ -24,7 +24,9 @@ Note = Optional[str]
 LIVE_DELEGATION_STATES = ("running", "finalizing", "stalling")
 # A dropped result older than this is history, not something to act on.
 DROPPED_WINDOW_S = 7 * 86400
-OK_CRON_STATUSES = (None, "", "success", "ok")
+# The run finished and its send is still queued; core rewrites it to ok or delivery_failed.
+CRON_DELIVERY_QUEUED = "delivery_queued"
+OK_CRON_STATUSES = (None, "", "success", "ok", CRON_DELIVERY_QUEUED)
 # ``/loop`` state lives in ``state_meta`` under this prefix, one row per session.
 LOOP_META_PREFIX = "loop:"
 # A loop's driver ticks on a seconds cadence; a tick this late has no driver behind it.
@@ -240,6 +242,7 @@ def collect_cron(home: Path) -> tuple[Items, Note]:
             continue
         enabled = bool(job.get("enabled", True))
         last_error = job.get("last_error")
+        delivery_error = " ".join(str(job.get("last_delivery_error") or "").split())[:160] or None
         fire_error = job.get("last_fire_error")
         if isinstance(fire_error, dict):
             # A refused (never started) fire carries its own shape; older writers may leave a string.
@@ -261,10 +264,13 @@ def collect_cron(home: Path) -> tuple[Items, Note]:
             # A due fire that was never handed to the runner: no execution row and no
             # last_status exist for it, so this field is the only trace (core writes it).
             "last_fire_error": fire_error,
+            # The run succeeded but its result reached nobody. A later silent run sets last_status
+            # back to "ok" and keeps this field, so the status alone would read as healthy.
+            "last_delivery_error": delivery_error,
             "last_run_at": job.get("last_run_at"),
             "next_run_at": job.get("next_run_at"),
             "needs_attention": (
-                bool(last_error) or bool(fire_error)
+                bool(last_error) or bool(fire_error) or bool(delivery_error)
                 or job.get("last_status") not in OK_CRON_STATUSES
             ),
         })
