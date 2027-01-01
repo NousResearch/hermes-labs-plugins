@@ -147,6 +147,18 @@ allowed groups into the channel directory (refreshed every 5 minutes), so
 platform still appears in `--list` with a "no channels discovered yet"
 hint — numeric targets like the ones above work regardless.
 
+## Quoted answers
+
+An answer quotes the message it belongs to, so it stays clear which one it is when several are open. If that message has
+been deleted, the answer arrives without the quote. `reply_to_mode` works as on the other platforms: `first` (default)
+quotes in the first part of a long answer, `all` in every part, `off` never.
+
+```yaml
+platforms:
+  simplex:
+    reply_to_mode: "off"
+```
+
 ## Attachments
 
 The adapter supports native SimpleX attachments in both directions:
