@@ -330,3 +330,26 @@ def test_files_dingtalk_does_not_take_are_not_uploaded(robot_api, tmp_path, monk
         with pytest.raises(api.RobotRefused, match=reason):
             asyncio.run(api.robot_send_file(httpx.AsyncClient(), "t", "robot", GROUP, {"type": "group"}, str(tmp_path / name)))
     assert robot_api == {}
+
+
+@pytest.mark.plugin_registry
+def test_send_message_delivers_text_and_files(robot_api, tmp_path):
+    """Through Hermes' own send path: a file DingTalk does not take is reported, and the text is not lost with it."""
+    from gateway.config import Platform
+    from gateway.outbound.send import _send_to_platform
+
+    (tmp_path / "report.pdf").write_bytes(b"pdf")
+    (tmp_path / "notes.md").write_text("x")
+    config = PlatformConfig(enabled=True, extra={"client_id": "id", "client_secret": "secret"})
+
+    def send(text, *names):
+        robot_api.clear()
+        files = [(str(tmp_path / name), False) for name in names]
+        return asyncio.run(_send_to_platform(Platform("dingtalk"), config, GROUP, text, media_files=files))
+
+    both = send("daily report", "report.pdf")
+    assert both["success"] and not both.get("warnings") and robot_api["send"]["msgKey"] == "sampleFile"
+    partly = send("daily report", "notes.md")
+    assert partly["success"] and "notes.md not sent" in partly["warnings"][0]
+    assert json.loads(robot_api["send"]["msgParam"])["text"] == "daily report"
+    assert "notes.md not sent" in send("", "notes.md")["error"]

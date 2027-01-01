@@ -987,7 +987,42 @@ def _is_home_channel(pconfig, chat_id: str) -> bool:
 
 
 async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_files=None, force_document=False):
-    """Out-of-process delivery (standalone_sender_fn) to exactly *chat_id* through the robot API.
+    """Out-of-process delivery (standalone_sender_fn) to exactly *chat_id*: the text, then each file. A file that
+    fails after something arrived is a warning, so the caller does not send the rest again."""
+    paths = [item[0] if isinstance(item, (tuple, list)) else item for item in media_files or []]
+    result = await _standalone_send_text(pconfig, chat_id, message) if message.strip() or not paths else None
+    if not paths or (result and not result.get("success")):
+        return result
+    message_id, problems = await _standalone_send_files(pconfig, chat_id, paths)
+    if result is None and not message_id:
+        return send_error("; ".join(problems))
+    result = {**(result or {"success": True, "platform": "dingtalk", "chat_id": chat_id}), "media_delivered": not problems}
+    if message_id:
+        result["message_id"] = message_id
+    if problems:
+        result["warnings"] = [*result.get("warnings", []), *problems]
+    return result
+
+
+async def _standalone_send_files(pconfig, chat_id: str, paths: list[str]) -> tuple[str, list[str]]:
+    """``(last message key, what went wrong per file)``."""
+    extra = getattr(pconfig, "extra", {}) or {}
+    client_id, client_secret = _credentials(extra)
+    if not (client_id and client_secret):
+        return "", ["Files not sent: DingTalk needs DINGTALK_CLIENT_ID and DINGTALK_CLIENT_SECRET for them"]
+    message_id, problems, chat = "", [], KnownChats().get(chat_id)
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        for path in paths:
+            try:
+                token = await fetch_access_token(client, client_id, client_secret)
+                message_id = await robot_send_file(client, token, extra.get("robot_code") or client_id, chat_id, chat, path) or "sent"
+            except Exception as e:  # the upload address carries the token
+                problems.append(f"{os.path.basename(path)} not sent: {_redact_access_token(str(e) or type(e).__name__)}")
+    return message_id, problems
+
+
+async def _standalone_send_text(pconfig, chat_id, message):
+    """Text to exactly *chat_id* through the robot API.
 
     The static robot webhook (DINGTALK_WEBHOOK_URL / extra ``webhook_url``) always posts to the one group it was made
     in, whatever chat was asked for. So it only stands in for a home channel known to be a group."""

@@ -146,6 +146,9 @@ The bot connects within a few seconds. Message it in a DM, or @mention it in a g
 - **Emoji reactions**: 🤔Thinking while working, 🥳Done when finished (localized like core's strings).
 - **Inbound media**: images, audio, video, files and rich text are resolved so vision and file tools can
   use them.
+- **Sending pictures and files**: the agent can send png, jpg, gif and bmp pictures and xlsx, pdf, zip, rar, doc and
+  docx files, up to 20 MB each. DingTalk takes no other types, so anything else has to go into a zip file. This uses the
+  robot API, so the app needs the permission for its robot to send messages (see step 4).
 - **Deduplication** of redelivered messages; replies are capped at 20,000 characters.
 
 Per-platform display settings work as before:
@@ -175,8 +178,8 @@ display:
 ## Disclosure
 
 - Talks to DingTalk's endpoints only: the Stream Mode gateway, the session/robot webhooks
-  (`*.dingtalk.com`), the DingTalk OpenAPI (AI Cards, emoji reactions, media download, messages
-  that are not a reply) and, during QR setup,
+  (`*.dingtalk.com`), the DingTalk OpenAPI (AI Cards, emoji reactions, media download, upload of
+  the files the agent sends, messages that are not a reply) and, during QR setup,
   the device-flow registration API (`https://oapi.dingtalk.com/app/registration/*`).
 - The chats the bot accepted messages from (conversation ID, and the staff ID in direct chats) are kept in
   `dingtalk_chats.json` in the profile's home, to address messages Hermes sends on its own.
