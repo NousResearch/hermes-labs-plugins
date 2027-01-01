@@ -57,27 +57,22 @@ def test_failed_handshake_passes_none_through():
 
 
 def test_wedged_worker_replaced_after_max_age_and_late_completion_isolated(monkeypatch):
-    monkeypatch.setattr(mod, "_OPEN_CONNECTION_WAIT_S", 0.02)
-    monkeypatch.setattr(mod, "_OPEN_CONNECTION_MAX_WORKER_AGE_S", 0.05)
-
-    release_first = threading.Event()
+    release_first, first_done = threading.Event(), threading.Event()
     calls = 0
 
     def fake_open_connection():
         nonlocal calls
         calls += 1
         if calls == 1:
-            release_first.wait(timeout=2.0)
+            release_first.wait(30)
+            first_done.set()
             return "STALE"
         return "FRESH"
 
-    client = SimpleNamespace(open_connection=fake_open_connection)
-    mod._offload_open_connection(client)
+    client = _client(fake_open_connection)
+    assert client.open_connection() is None  # a young attempt is kept
 
-    assert client.open_connection() is None
-    assert calls == 1
-
-    time.sleep(0.08)
+    monkeypatch.setattr(mod, "_OPEN_CONNECTION_MAX_WORKER_AGE_S", 0.0)
     assert client.open_connection() is None
     assert calls == 1  # expired worker abandoned on this call
 
@@ -85,5 +80,5 @@ def test_wedged_worker_replaced_after_max_age_and_late_completion_isolated(monke
     assert calls == 2
 
     release_first.set()
-    time.sleep(0.05)
+    assert first_done.wait(5)
     assert client.open_connection() == "FRESH"
