@@ -10,7 +10,7 @@ from typing import Any
 from providers.base import ProviderProfile
 
 from .auth_rows import AUTH_ROW_FIELDS
-from .catalog import acp_picker_catalog, clear_session_memo
+from .catalog import FUSION_TIERS, acp_picker_catalog, clear_session_memo
 from .picker import PICKER_FIELDS
 from .setup import SETUP_FIELDS
 
@@ -86,6 +86,6 @@ copilot_acp = CopilotACPProfile(
     process_args=("--acp", "--stdio"),
     process_command_env_vars=("HERMES_COPILOT_ACP_COMMAND", "COPILOT_CLI_PATH"),
     process_args_env_var="HERMES_COPILOT_ACP_ARGS",
-    picker_catalog=acp_picker_catalog, static_models=("copilot-acp",),
+    picker_catalog=acp_picker_catalog, static_models=("copilot-acp", *FUSION_TIERS),
     **SETUP_FIELDS, **PICKER_FIELDS, **AUTH_ROW_FIELDS,
 )

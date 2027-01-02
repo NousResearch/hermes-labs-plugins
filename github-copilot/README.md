@@ -61,6 +61,19 @@ Copilot list.
 starts `copilot --acp --stdio` per request; point it elsewhere with `HERMES_COPILOT_ACP_COMMAND` (or
 `COPILOT_CLI_PATH`) and `HERMES_COPILOT_ACP_ARGS`.
 
+## Copilot Fusion
+
+In `hermes model`, choose **GitHub Copilot ACP** with [Copilot CLI 1.0.124 or
+later](https://github.com/github/copilot-cli/releases/tag/v1.0.124). Select `fusion` (Standard),
+`fusion-high` (High), or `fusion-max` (Max). The choice saves the tier with the model instead of
+asking for a reasoning effort. High and Max can use more credits. Availability depends on your
+[plan and organization policy](https://docs.github.com/en/copilot/concepts/models/copilot-fusion).
+
+Fusion routes requests in the CLI, not through the `copilot` HTTP model list. Hermes starts the CLI
+with `--model fusion --fusion-tier <tier>` for these choices only. Remove any model, tier or
+reasoning-effort overrides from `HERMES_COPILOT_ACP_ARGS` first. Choosing `auto` still uses the
+CLI's own settings.
+
 ## Premium requests
 
 Copilot reads the `x-initiator` header to tell a request you started (`user`) from an agent follow-up
