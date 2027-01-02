@@ -138,6 +138,10 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
     splits_long_messages = True  # send() chunks via truncate_message(MAX_MESSAGE_LENGTH)
     _SPLIT_THRESHOLD = 3900  # chunks near the 4000-char client split are almost certainly continued
     serial_receive_loop = True  # _read_events awaits each frame before reading the next
+    # Own template_card prompt + click handler validates the stored admin (fail-closed),
+    # so approval delegation may route button cards here instead of the text /approve path.
+    _enforces_delegation_admin_identity = True
+    _APPROVAL_TASK_TTL = 600.0  # seconds a card's task_id stays clickable
 
     def __init__(self, config: PlatformConfig):
         super().__init__(config, Platform(PLATFORM_NAME))
@@ -176,6 +180,8 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         self._stream_keepalive_interval_seconds = _extra_float("stream_keepalive_interval_seconds", STREAM_KEEPALIVE_INTERVAL_SECONDS)
         self._device_id = uuid.uuid4().hex
         self._last_chat_req_ids: dict[str, str] = {}
+        # Approval-card task state: task_id -> (session_key, chat_id, admin_user_id, request_id, sent_at).
+        self._approval_tasks: dict[str, tuple[str, str, str, str, float]] = {}
         self._last_forced_reconnect_at: Optional[float] = None  # monotonic; see _force_reconnect_on_stale_subscription
         self._down_since: Optional[float] = None  # monotonic start of the current outage
         self._one_off = False  # a `hermes send` process: borrows the bot for a moment, so it neither needs nor takes the lock
@@ -492,6 +498,10 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
         body = payload.get("body")
         if not isinstance(body, dict):
             return
+        # Intercept template_card button clicks before the dedup/text pipeline: these
+        # messages have no msgid and are handled by the approval-card path only.
+        if str(body.get("msgtype") or "").lower() == "template_card_event":
+            return await self._handle_template_card_event(body, payload)
         req_id = self._payload_req_id(payload)
         msg_id = str(body.get("msgid") or req_id or uuid.uuid4().hex)
         sender = _dict_or_empty(body, "from")
@@ -697,6 +707,190 @@ class WeComAdapter(WeComStreamMixin, WeComMediaMixin, ChatSendQueueMixin, OwnAcc
 
     async def _send_proactive_markdown(self, chat_id: str, content: str) -> dict[str, Any]:
         return await self._send_request(APP_CMD_SEND, {"chatid": chat_id, **self._markdown_body(content)})
+
+    def _approval_label(self, key: str, fallback: str) -> str:
+        """Locale-aware approval wording without requiring core's delegation catalog."""
+        try:
+            from agent.i18n import t as _t
+            value = str(_t(key) or "")
+            if value and not value.startswith("gateway."):
+                return value
+        except Exception:
+            pass
+        return fallback
+
+    async def _send_exec_approval_prompt(self, prompt: Any) -> SendResult:
+        """Send a WeCom ``template_card`` with the approval's offered choices.
+
+        The card carries ``task_id`` and each button an ``event_key``; a click arrives as a
+        ``template_card_event`` message handled by ``_handle_template_card_event``, which
+        validates the stored admin/chat and synthesises the matching typed command through
+        the standard slash-command pipeline. The card's task state binds the configured
+        delegation admin (``prompt.admin_user_id``) when present, so a forwarded or shared
+        card cannot be answered by someone else.
+        """
+        chat_id = str(getattr(prompt, "chat_id", "") or "").strip()
+        if not chat_id:
+            return SendResult(success=False, error="chat_id is required")
+
+        task_id = self._new_req_id("approval")
+        self._approval_tasks[task_id] = (
+            str(getattr(prompt, "session_key", "") or ""), chat_id,
+            str(getattr(prompt, "admin_user_id", "") or "").strip(),
+            str(getattr(prompt, "request_id", "") or "").strip(), time.monotonic(),
+        )
+        self._expire_approval_tasks()
+
+        command = str(getattr(prompt, "command", "") or "")
+        description = str(getattr(prompt, "description", "") or "")
+        desc_summary = description[:80] + "…" if len(description) > 80 else description
+        cmd_preview = command[:200] + "…" if len(command) > 200 else command
+        key_for_choice = {"once": "approve", "session": "approve_session",
+                          "always": "approve_always", "deny": "deny"}
+        button_list = []
+        for action in (getattr(prompt, "actions", None) or []):
+            label, choice, style = (action + ("", "", ""))[:3] if isinstance(action, tuple) else ("", "", "")
+            key = key_for_choice.get(str(choice or ""))
+            if not key:
+                continue
+            button_list.append({
+                "text": str(label or key),
+                "style": 2 if (choice == "deny" or style == "danger") else 1,
+                "key": key,
+            })
+        if not button_list:
+            button_list = [
+                {"text": self._approval_label("gateway.approval_delegation.btn_allow_once", "✅ Allow Once"),
+                 "style": 1, "key": "approve"},
+                {"text": self._approval_label("gateway.approval_delegation.btn_deny", "❌ Deny"),
+                 "style": 2, "key": "deny"},
+            ]
+
+        card_body = {
+            "msgtype": "template_card",
+            "template_card": {
+                "card_type": "button_interaction",
+                "source": {"desc": self._approval_label("gateway.approval_delegation.card_source", "Approval"),
+                           "desc_color": 1},
+                "main_title": {
+                    "title": self._approval_label("gateway.approval_delegation.card_header",
+                                                  "⚠️ Hermes wants to run a command that needs your OK")[:100],
+                    "desc": desc_summary,
+                },
+                "sub_title_text": description[:500],
+                "horizontal_content_list": [
+                    {"keyname": self._approval_label("gateway.approval_delegation.card_command", "Command Preview"),
+                     "value": cmd_preview},
+                ],
+                "task_id": task_id,
+                "button_list": button_list,
+            },
+        }
+
+        try:
+            if chat_id in self._group_chat_ids:
+                # Groups cannot take a proactive APP_CMD_SEND — answer on the cached inbound req_id.
+                reply_req_id = self._last_chat_req_ids.get(chat_id)
+                if not reply_req_id:
+                    self._approval_tasks.pop(task_id, None)
+                    return SendResult(success=False, error="No req_id available for group chat (passive reply required)")
+                response = await self._send_reply_request(reply_req_id, card_body)
+            else:
+                response = await self._send_request(APP_CMD_SEND, {"chatid": chat_id, **card_body})
+        except asyncio.TimeoutError:
+            self._approval_tasks.pop(task_id, None)
+            return SendResult(success=False, error="Timeout sending approval card to WeCom")
+        except Exception as exc:
+            self._approval_tasks.pop(task_id, None)
+            logger.error("[WeCom] send approval card failed: %s", exc)
+            return SendResult(success=False, error=str(exc) or type(exc).__name__)
+
+        if error := self._response_error(response):
+            self._approval_tasks.pop(task_id, None)
+            return SendResult(success=False, error=error)
+
+        logger.info("[WeCom] Sent approval card to %s (task_id=%s)", chat_id, task_id)
+        return SendResult(success=True, message_id=self._payload_req_id(response) or uuid.uuid4().hex[:12],
+                          raw_response=response)
+
+    def _expire_approval_tasks(self) -> None:
+        """Drop stale approval-card task entries older than the TTL."""
+        if not self._approval_tasks:
+            return
+        cutoff = time.monotonic() - self._APPROVAL_TASK_TTL
+        for key in [k for k, (*_, ts) in self._approval_tasks.items() if ts < cutoff]:
+            self._approval_tasks.pop(key, None)
+
+    async def _handle_template_card_event(self, body: dict[str, Any], raw_payload: dict[str, Any]) -> None:
+        """Validate a WeCom template_card click, then dispatch it as the typed /approve|/deny.
+
+        Fail-closed: an unknown task_id, a forwarded card (chat mismatch), or a clicker that is
+        not the stored delegation admin is ignored without consuming the task, so the real admin
+        can still answer. Stale tasks expire via ``_expire_approval_tasks``.
+        """
+        card_event = body.get("template_card_event")
+        if not isinstance(card_event, dict):
+            logger.debug("[WeCom] template_card_event missing event data")
+            return
+        event_key = str(card_event.get("event_key") or "").strip()
+        task_id = str(card_event.get("task_id") or "").strip()
+        if event_key not in ("approve", "approve_session", "approve_always", "deny"):
+            logger.warning("[WeCom] Unknown template_card event_key=%s, ignoring (task_id=%s)", event_key, task_id)
+            return
+
+        sender = body.get("from") if isinstance(body.get("from"), dict) else {}
+        sender_id = str(sender.get("userid") or "").strip()
+        chat_id = str(body.get("chatid") or sender_id).strip()
+        is_group = str(body.get("chattype") or "").lower() == "group"
+
+        self._expire_approval_tasks()  # an expired card is not answerable even if no new card was sent since
+        stored = self._approval_tasks.get(task_id)
+        if not stored:
+            logger.warning("[WeCom] Approval click for unknown/expired task_id=%s ignored (user=%s, key=%s)",
+                           task_id, sender_id, event_key)
+            return
+        _, expected_chat_id, expected_user_id, request_id, _ = stored
+        if expected_chat_id and chat_id != expected_chat_id:
+            logger.warning("[WeCom] Unauthorized approval click: expected chat %s, got %s (user=%s, key=%s)",
+                           expected_chat_id, chat_id, sender_id, event_key)
+            return
+        if expected_user_id and sender_id != expected_user_id:
+            logger.warning("[WeCom] Unauthorized approval click: expected user %s, got %s (chat=%s, key=%s)",
+                           expected_user_id, sender_id or "<unknown>", chat_id, event_key)
+            return
+        if not expected_user_id:
+            logger.debug("[WeCom] Approval card had no admin binding (local prompt); chat-checked only")
+        # Same intake policy the typed /approve path runs: a sender the adapter would drop
+        # from normal messages must not settle an approval either. Keep the task for the admin.
+        if not self._admit_inbound(is_group, chat_id, sender_id):
+            logger.warning("[WeCom] Approval click from a sender blocked by dm/group policy ignored (user=%s, chat=%s)",
+                           sender_id or "<unknown>", chat_id)
+            return
+
+        self._approval_tasks.pop(task_id, None)
+        base_command = {
+            "approve": "/approve",
+            "approve_session": "/approve session",
+            "approve_always": "/approve always",
+            "deny": "/deny",
+        }[event_key]
+        # Delegated cards name their exact request so multiple pending delegations cannot be
+        # mis-settled; ordinary in-session cards keep the bare typed command (its selector syntax
+        # differs). Only a token-safe id is appended.
+        selector = ""
+        if expected_user_id and request_id and not any(ch.isspace() for ch in request_id):
+            selector = f" {request_id}"
+        synthetic_text = f"{base_command}{selector}"
+        logger.info("[WeCom] template_card button clicked: key=%s by %s in chat %s",
+                    event_key, sender_id, chat_id)
+        source = self.build_source(
+            chat_id=chat_id, chat_type="group" if is_group else "dm",
+            user_id=sender_id or None, user_name=sender_id or None,
+        )
+        event = MessageEvent(
+            text=synthetic_text, message_type=MessageType.TEXT, source=source, raw_message=raw_payload,
+        )
+        await self.handle_message(event)
 
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None, metadata: Optional[dict[str, Any]] = None) -> SendResult:
         """Send standalone markdown (never touches active streams); serialized per chat for the 30 msgs/min
