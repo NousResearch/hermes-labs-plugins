@@ -315,40 +315,44 @@ class TestInteractiveSetupTLS:
 
     @staticmethod
     def _run_setup(monkeypatch, prompts: list[str], yes_no: list[bool]) -> list[str]:
-        from hermes_cli import cli_output
+        from hermes_cli import cli_output, setup as setup_mod
 
         warnings: list[str] = []
         p_iter, yn_iter = iter(prompts), iter(yes_no)
-        monkeypatch.setattr(cli_output, "prompt", lambda *_a, **_k: next(p_iter))
-        monkeypatch.setattr(cli_output, "prompt_yes_no", lambda *_a, **_k: next(yn_iter))
+        yn = lambda *_a, **_k: next(yn_iter)
+        # Mirror cli_output.prompt: blank input returns default when one is provided.
+        monkeypatch.setattr(cli_output, "prompt", lambda _q, default=None, password=False: next(p_iter) or (default or ""))
+        monkeypatch.setattr(cli_output, "prompt_yes_no", yn)
+        monkeypatch.setattr(setup_mod, "prompt_yes_no", yn)
         monkeypatch.setattr(cli_output, "print_warning", warnings.append)
         irc.interactive_setup()
         return warnings
 
-    def test_tls_default_system_cas_writes_neither_option(self, monkeypatch):
+    def test_tls_default_system_cas_persists_false_invalid_ssl(self, monkeypatch):
         from hermes_cli.config import get_env_value
 
         warnings = self._run_setup(
             monkeypatch,
-            prompts=["irc.example.org", "", "", "hermes-bot", "#hermes", ""],
-            yes_no=[True, False, False, False, False],  # tls=Y, invalid=N, pass=N, nickserv=N, allow_all=N
+            prompts=["irc.example.org", "", "hermes-bot", "#hermes", ""],
+            yes_no=[True, False, False, False, False, False],  # tls=Y, ca=N, invalid=N, pass=N, nickserv=N, allow_all=N
         )
         assert get_env_value("IRC_USE_TLS") == "true"
         assert not get_env_value("IRC_CA_BUNDLE")
-        assert not get_env_value("IRC_ALLOW_INVALID_SSL")
+        assert get_env_value("IRC_ALLOW_INVALID_SSL") == "false"
+        assert irc._allow_invalid_ssl({"allow_invalid_ssl": True}) is False
         assert irc._INVALID_SSL_WARNING not in warnings
 
-    def test_tls_custom_ca_bundle_skips_invalid_ssl_and_clears_prior_bypass(self, monkeypatch):
-        from hermes_cli.config import get_env_value, save_env_value
+    def test_tls_custom_ca_bundle_skips_invalid_ssl_and_overrides_yaml_bypass(self, monkeypatch):
+        from hermes_cli.config import get_env_value
 
-        save_env_value("IRC_ALLOW_INVALID_SSL", "true")
         warnings = self._run_setup(
             monkeypatch,
             prompts=["irc.example.org", "~/private-ca.pem", "", "hermes-bot", "#hermes", ""],
-            yes_no=[True, False, False, False],  # tls=Y (no invalid prompt), pass=N, nickserv=N, allow_all=N
+            yes_no=[True, True, False, False, False],  # tls=Y, ca=Y (no invalid prompt), pass=N, nickserv=N, allow_all=N
         )
         assert get_env_value("IRC_CA_BUNDLE") == "~/private-ca.pem"
         assert get_env_value("IRC_ALLOW_INVALID_SSL") == "false"
+        assert irc._allow_invalid_ssl({"allow_invalid_ssl": True}) is False
         assert irc._INVALID_SSL_WARNING not in warnings
 
     def test_tls_allow_invalid_ssl_saves_and_warns(self, monkeypatch):
@@ -356,21 +360,40 @@ class TestInteractiveSetupTLS:
 
         warnings = self._run_setup(
             monkeypatch,
-            prompts=["irc.example.org", "", "", "hermes-bot", "#hermes", ""],
-            yes_no=[True, True, False, False, False],  # tls=Y, invalid=Y, pass=N, nickserv=N, allow_all=N
+            prompts=["irc.example.org", "", "hermes-bot", "#hermes", ""],
+            yes_no=[True, False, True, False, False, False],  # tls=Y, ca=N, invalid=Y, pass=N, nickserv=N, allow_all=N
         )
         assert get_env_value("IRC_ALLOW_INVALID_SSL") == "true"
         assert irc._INVALID_SSL_WARNING in warnings
 
-    def test_tls_reconfigure_can_clear_ca_bundle_and_disable_allow_invalid_ssl(self, monkeypatch):
+    def test_tls_reconfigure_keeps_or_clears_saved_ca_bundle(self, monkeypatch):
         from hermes_cli.config import get_env_value, save_env_value
 
         save_env_value("IRC_CA_BUNDLE", "/old-ca.pem")
-        save_env_value("IRC_ALLOW_INVALID_SSL", "true")
-        warnings = self._run_setup(
+        # Keeping custom CA bundle and pressing Enter preserves the saved path.
+        self._run_setup(
             monkeypatch,
             prompts=["irc.example.org", "", "", "hermes-bot", "#hermes", ""],
-            yes_no=[True, False, False, False, False],  # tls=Y, invalid=N, pass=N, nickserv=N, allow_all=N
+            yes_no=[True, True, False, False, False],  # tls=Y, ca=Y (Enter keeps default), pass=N, nickserv=N, allow_all=N
+        )
+        assert get_env_value("IRC_CA_BUNDLE") == "/old-ca.pem"
+        assert get_env_value("IRC_ALLOW_INVALID_SSL") == "false"
+
+        # Answering No to custom CA clears it and reaches the self-signed prompt (with IRC_SERVER now set).
+        warnings = self._run_setup(
+            monkeypatch,
+            prompts=["irc.example.org", "", "hermes-bot", "#hermes", ""],
+            yes_no=[True, True, False, True, False, False, False],  # reconf=Y, tls=Y, ca=N, invalid=Y, pass=N, ns=N, all=N
+        )
+        assert not get_env_value("IRC_CA_BUNDLE")
+        assert get_env_value("IRC_ALLOW_INVALID_SSL") == "true"
+        assert irc._INVALID_SSL_WARNING in warnings
+
+        # Answering No to both returns to system CAs and disables allow_invalid_ssl.
+        warnings = self._run_setup(
+            monkeypatch,
+            prompts=["irc.example.org", "", "hermes-bot", "#hermes", ""],
+            yes_no=[True, True, False, False, False, False, False],  # reconf=Y, tls=Y, ca=N, invalid=N, pass=N, ns=N, all=N
         )
         assert not get_env_value("IRC_CA_BUNDLE")
         assert get_env_value("IRC_ALLOW_INVALID_SSL") == "false"

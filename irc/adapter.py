@@ -556,19 +556,19 @@ def interactive_setup() -> None:
     if use_tls:
         existing_ca = get_env_value("IRC_CA_BUNDLE") or ""
         existing_invalid = get_env_value("IRC_ALLOW_INVALID_SSL") or ""
-        if ca_bundle := prompt("Custom CA bundle path (PEM, leave blank for system CAs)", default=existing_ca).strip():
+        allow_invalid = False
+        if prompt_yes_no("Use a custom CA certificate bundle?", bool(existing_ca)) and (
+            ca_bundle := prompt("Custom CA bundle path (PEM)", default=existing_ca).strip()
+        ):
             save_env_value("IRC_CA_BUNDLE", ca_bundle)
-            if existing_invalid:
-                save_env_value("IRC_ALLOW_INVALID_SSL", "false")
         else:
             if existing_ca:
                 save_env_value("IRC_CA_BUNDLE", "")
-            if prompt_yes_no("Accept invalid/self-signed TLS certificates? (not recommended)",
-                             existing_invalid.strip().lower() in _YES):
-                save_env_value("IRC_ALLOW_INVALID_SSL", "true")
+            allow_invalid = prompt_yes_no("Accept invalid/self-signed TLS certificates? (not recommended)",
+                                          existing_invalid.strip().lower() in _YES)
+            if allow_invalid:
                 print_warning(_INVALID_SSL_WARNING)
-            elif existing_invalid:
-                save_env_value("IRC_ALLOW_INVALID_SSL", "false")
+        save_env_value("IRC_ALLOW_INVALID_SSL", "true" if allow_invalid else "false")
     default_port = "6697" if use_tls else "6667"
     port = prompt(f"Port (default {default_port})", default=get_env_value("IRC_PORT") or "")
     if port:
