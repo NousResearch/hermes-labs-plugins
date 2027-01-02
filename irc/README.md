@@ -57,6 +57,9 @@ gateway:
         sasl_password: ""         # optional SASL PLAIN login before registration
         allowed_users: []         # nicks that may talk to the bot; empty = nobody (see Access control)
         max_message_length: 450   # IRC line limit (safe default)
+        enable_channel_logging: false      # opt-in passive SQLite logging (default: false)
+        channel_log_db_path: ""            # optional override; default {HERMES_HOME}/state/irc_channel_logs.db
+        channel_log_retention_days: 14     # days kept before pruning; <= 0 keeps forever
 ```
 
 ### Option B — environment variables
@@ -75,6 +78,9 @@ gateway:
 | `IRC_ALLOWED_USERS` | — | Comma-separated nicks allowed to talk to the bot |
 | `IRC_ALLOW_ALL_USERS` | — | Allow anyone in the channel to talk to the bot (dev only) |
 | `IRC_HOME_CHANNEL` | — | Channel for cron / notification delivery (defaults to `IRC_CHANNEL`) |
+| `IRC_ENABLE_CHANNEL_LOGGING` | — | Opt-in passive SQLite logging of incoming IRC `PRIVMSG`s (default `false`; only `1`/`true`/`yes`/`on` enables it). Records third-party channel messages, DMs, and `user@host` |
+| `IRC_CHANNEL_LOG_DB_PATH` | — | Override SQLite database path (default `{HERMES_HOME}/state/irc_channel_logs.db`) |
+| `IRC_CHANNEL_LOG_RETENTION_DAYS` | — | Retention window in days (default `14`; `0` or negative keeps history forever) |
 
 ## Access control
 
@@ -94,6 +100,21 @@ If your network requires SASL, as some do for certain address ranges and Ergo do
 - Private messages to the bot are treated as **direct messages**.
 
 Cron jobs and notifications are delivered to the **home channel** — `IRC_HOME_CHANNEL` if set, otherwise the first `IRC_CHANNEL`.
+
+## Passive channel logging (opt-in)
+
+By default, passive channel logging is **off**: Hermes creates no database file, runs no background logger, and registers no log query tools.
+
+When you explicitly enable it (`IRC_ENABLE_CHANNEL_LOGGING=true` in the profile's `.env`, or `enable_channel_logging: true` under `platforms.irc.extra` in `config.yaml`; env overrides YAML), the IRC adapter records incoming `PRIVMSG` lines ahead of the nick-addressing and `allowed_users` gates with zero agent turns and zero LLM cost. Addressing, authorization, and message dispatch stay unchanged. Writes run off the receive loop through a bounded stdlib `sqlite3` (WAL + FTS5) worker flushed on disconnect, with opportunistic hourly retention pruning when `channel_log_retention_days > 0`.
+
+Enabling channel logging registers two read-only agent tools in the `irc_logs` toolset:
+
+- `search_irc_logs(query, channel?, nick?, hours?, limit?)` — FTS5 keyword/phrase search (with automatic `LIKE` fallback) across logged scrollback.
+- `get_channel_history(channel, nick?, hours?, limit?)` — chronological scrollback for a channel (e.g. `#help`) or DM nick.
+
+> **Privacy notice.** When enabled, passive channel logging stores third-party channel chatter (including messages not addressed to the bot and messages from users outside `allowed_users`), direct messages to the bot (filed under the sender's nick), and each sender's `user@host` in a local SQLite database created with owner-only `0600` permissions on POSIX systems. Check your channel and network policies before enabling it.
+
+> **Untrusted input.** Logged IRC messages are third-party text from arbitrary users in the channel, including users not authorized to instruct the bot. Both query tools sanitize headers, flatten control characters/newlines, neutralize embedded delimiter tokens, and wrap all rendered output (including empty results) inside `<untrusted_tool_result>` boundaries so logged messages are treated as data rather than instructions.
 
 ## Run the gateway
 

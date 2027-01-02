@@ -2,9 +2,11 @@
 
 config.yaml ``gateway.platforms.irc.extra`` keys: server, port (6697 with TLS, 6667 without), nickname (hermes-bot), channel,
 use_tls (true), server_password, nickserv_password, sasl_username (nickname), sasl_password,
-allowed_users, max_message_length (450).
+allowed_users, max_message_length (450), enable_channel_logging (false), channel_log_db_path,
+channel_log_retention_days (14).
 Env vars override config.yaml: IRC_SERVER, IRC_PORT, IRC_NICKNAME, IRC_CHANNEL, IRC_USE_TLS,
-IRC_SERVER_PASSWORD, IRC_NICKSERV_PASSWORD, IRC_SASL_USERNAME, IRC_SASL_PASSWORD.
+IRC_SERVER_PASSWORD, IRC_NICKSERV_PASSWORD, IRC_SASL_USERNAME, IRC_SASL_PASSWORD,
+IRC_ENABLE_CHANNEL_LOGGING, IRC_CHANNEL_LOG_DB_PATH, IRC_CHANNEL_LOG_RETENTION_DAYS.
 """
 
 import asyncio
@@ -28,12 +30,13 @@ from gateway.platforms.event import MessageEvent, MessageType
 from gateway.config import Platform
 
 from ._i18n import t
+from .channel_log import (
+    _NO, _YES, ChannelLogWorker, logging_enabled, resolve_db_path, resolve_retention_days,
+)
 
 
 logger = logging.getLogger(__name__)
 
-# Hermes' own boolean words (``utils.booleans.parse_bool``, which is not part of the plugin contract).
-_YES, _NO = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
 # Numerics that refuse the login for good: reconnecting with the same settings cannot succeed.
 _LOGIN_REFUSED = {
     "463": ("host_denied", "IRC server does not accept connections from this host"),
@@ -216,6 +219,13 @@ class IRCAdapter(BasePlatformAdapter):
         self._registered = False  # IRC registration complete
         self._registration_event = asyncio.Event()  # registration settled: welcomed, refused or closed
         self._registration_error: Optional[tuple[str, str, bool]] = None  # (code, message, retryable)
+        self._channel_log: Optional[ChannelLogWorker] = None
+        if logging_enabled(extra):
+            db_path = resolve_db_path(extra)
+            retention_days = resolve_retention_days(extra)
+            self._channel_log = ChannelLogWorker(db_path, retention_days)
+            logger.info("IRC: passive channel logging enabled (db=%s, retention=%s)",
+                        db_path, f"{retention_days:g}d" if retention_days > 0 else "unlimited")
 
     @property
     def name(self) -> str:
@@ -294,6 +304,8 @@ class IRCAdapter(BasePlatformAdapter):
                 self._writer.close()
                 await self._writer.wait_closed()
         await cancel_task(self._recv_task)
+        if self._channel_log is not None:
+            await self._channel_log.close()
         self._reader = None
         self._writer = None
         self._registered = False
@@ -430,7 +442,9 @@ class IRCAdapter(BasePlatformAdapter):
             # Not fatal: private messages and the other channels still work.
             logger.error("IRC: could not join %s: %s (%s)", params[1], params[-1], command)
         elif command == "PRIVMSG" and len(params) >= 2:
-            await self._handle_privmsg(_extract_nick(msg["prefix"]), params[0], params[1])
+            prefix = msg["prefix"]
+            userhost = prefix.split("!", 1)[1] if "!" in prefix else ""
+            await self._handle_privmsg(_extract_nick(prefix), params[0], params[1], userhost=userhost)
         elif command == "NICK" and params and _extract_nick(msg["prefix"]).lower() == self._current_nick.lower():
             self._current_nick = params[0]  # track our own nick changes
             self._nick_taken = False  # ours again, or the network renamed us: do not fight it
@@ -441,26 +455,39 @@ class IRCAdapter(BasePlatformAdapter):
             for line in lines:
                 await self._send_raw(line)
 
-    async def _handle_privmsg(self, sender_nick: str, target: str, text: str) -> None:
-        if sender_nick.lower() == self._current_nick.lower():
-            return  # our own message
+    async def _handle_privmsg(self, sender_nick: str, target: str, text: str, *, userhost: str = "") -> None:
+        if not sender_nick or sender_nick.lower() == self._current_nick.lower():
+            return  # our own message (or malformed prefix)
         if text.startswith("\x01ACTION ") and text.endswith("\x01"):
             text = f"* {sender_nick} {text[8:-1]}"  # CTCP ACTION (/me)
-        if text.startswith("\x01"):
+        elif text.startswith("\x01"):
             return  # other CTCP
         is_channel = _is_irc_channel(target)
+        addressed_text: Optional[str] = None
         # In channels, only respond if addressed (nick: / nick, / nick )
         if is_channel:
             for prefix in (f"{self._current_nick}:", f"{self._current_nick},", f"{self._current_nick} "):
                 if text.lower().startswith(prefix.lower()):
-                    text = text[len(prefix):].strip()
+                    addressed_text = text[len(prefix):].strip()
                     break
-            else:
-                return
+        else:
+            addressed_text = text
+        is_addressed = addressed_text is not None
+        if self._channel_log is not None:
+            self._channel_log.enqueue(
+                server=self.server,
+                channel=target if is_channel else sender_nick,
+                nick=sender_nick,
+                userhost=userhost,
+                message=_strip_irc_control_chars(text),
+                is_addressed=is_addressed,
+            )
+        if not is_addressed:
+            return
         if self._allowed_users_lower and sender_nick.lower() not in self._allowed_users_lower:
             logger.debug("IRC: ignoring message from unauthorized user %s", sender_nick)
             return
-        await self._dispatch_message(text=text, chat_id=target if is_channel else sender_nick,
+        await self._dispatch_message(text=addressed_text, chat_id=target if is_channel else sender_nick,
                                      chat_type="group" if is_channel else "dm",
                                      user_id=sender_nick, user_name=sender_nick)
 
