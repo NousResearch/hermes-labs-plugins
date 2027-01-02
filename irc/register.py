@@ -11,6 +11,7 @@ from .adapter import (
     IRCAdapter, _env_enablement, _standalone_send, check_requirements, interactive_setup, is_connected,
     validate_config,
 )
+from .tools import register_tools
 
 logger = logging.getLogger(__name__)
 
@@ -66,3 +67,4 @@ def register(ctx) -> None:
         logger.info("irc: this Hermes core still ships IRC built in; the plugin stays inactive until core drops it")
         return
     ctx.register_platform(**platform_kwargs())
+    register_tools(ctx)
