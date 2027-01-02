@@ -16,7 +16,7 @@ import re
 import ssl
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from gateway.platforms._shared import (
     coerce_port, get_scoped_secret as _get_scoped_secret, seed_extra_from_env as _seed_extra_from_env, send_error
@@ -58,9 +58,36 @@ _MARKDOWN_RULES = (
     (r"!\[([^\]]*)\]\(([^)]+)\)", r"\2"),  # images → url (must precede links)
     (r"\[(" + MD_LINK_LABEL + r")\]\(([^)]+)\)", link_label_and_url),  # links → text (url)
 )
+# An address in running text, without ``*``, and never ending on a marker or closing punctuation: the end of
+# ``**https://x.y/z**`` or ``_see https://x.y/z_.`` belongs to the sentence. Group 2 is a ``__`` that closes one the
+# address opened itself (``#object.__init__``).
+_PROSE_URL_RE = re.compile(r"(https?://[a-z0-9_.~:/?#@!$&'+,;=%-]*[a-z0-9/#@$&+=%-])(__)?", re.IGNORECASE | re.ASCII)
+_OPEN_DUNDER_RE = re.compile(r"(?<![a-z0-9_])__[a-z0-9]+(?:_[a-z0-9]+)*$", re.IGNORECASE | re.ASCII)
 
 
 # ── IRC protocol helpers ─────────────────────────────────────────────────────
+
+def _mask_urls(text: str) -> tuple[str, Callable[[str], str]]:
+    """Swap each http(s) address in *text* for a token no Markdown rule matches; the callable puts them back.
+
+    ``_`` is an ordinary character of an address: a rule that reads ``/__init__.py`` as bold breaks the link. The token
+    ends with a letter, as most addresses do, for the rules that look at what a marker follows.
+    """
+    tag = "\x00URL"
+    while tag in text:
+        tag += "L"
+    urls: list[str] = []
+
+    def mask(match: re.Match[str]) -> str:
+        url, dunder = match[1], match[2] or ""
+        if dunder and _OPEN_DUNDER_RE.search(url):
+            url, dunder = url + dunder, ""
+        urls.append(url)
+        return f"{tag}{len(urls) - 1}\x00L{dunder}"
+
+    masked = _PROSE_URL_RE.sub(mask, text)
+    return masked, lambda out: re.sub(f"{tag}(\\d+)\x00L", lambda m: urls[int(m[1])], out)
+
 
 def _parse_irc_message(raw: str) -> dict:
     """Parse a raw IRC line into ``{"prefix", "command", "params"}``."""
@@ -337,9 +364,10 @@ class IRCAdapter(BasePlatformAdapter):
         """Convert basic markdown to plain text for IRC; code stays as written."""
 
         def strip(prose: str) -> str:
+            prose, restore_urls = _mask_urls(prose)
             for pattern, repl in _MARKDOWN_RULES:
                 prose = re.sub(pattern, repl, prose)
-            return prose
+            return restore_urls(prose)
 
         return strip_prose_markdown(text, strip)
 

@@ -26,6 +26,26 @@ def test_only_real_markdown_is_removed(wrapped, payload):
     assert irc.IRCAdapter._strip_markdown(f"**Run:**\n{wrapped}\n**Done.**") == f"Run:\n{payload}\nDone."
 
 
+_DOC = "https://docs.python.org/3/reference/datamodel.html#object."
+
+
+@pytest.mark.parametrize("text,sent", [
+    ("See https://e.com/src/__init__.py, ok", "See https://e.com/src/__init__.py, ok"),
+    ("https://e.com/_next_/a.js?v=_1_&x=1", "https://e.com/_next_/a.js?v=_1_&x=1"),
+    ("https://e.com/_a then https://e.com/b_c_ ok", "https://e.com/_a then https://e.com/b_c_ ok"),
+    (f"{_DOC}__init__ and {_DOC}__repr__", f"{_DOC}__init__ and {_DOC}__repr__"),
+    ("[src](https://e.com/__init__.py)", "src (https://e.com/__init__.py)"),
+    ("![alt](https://e.com/_a_/b.png)", "https://e.com/_a_/b.png"),
+    # The Markdown around an address is still removed.
+    ("**https://e.com/__init__.py** and __Docs: https://e.com/a_b__", "https://e.com/__init__.py and Docs: https://e.com/a_b"),
+    ("_see https://e.com/_x_/y_, *or https://e.com/z*", "see https://e.com/_x_/y, or https://e.com/z"),
+])
+def test_a_link_arrives_as_written(text, sent):
+    """Through the live send path: what the channel reads, not only what the helper returns."""
+    adapter = irc.IRCAdapter(PlatformConfig(enabled=True, extra={"server": "irc.example", "channel": "#x"}))
+    assert adapter._split_message(text, "#x") == [sent]
+
+
 @pytest.mark.asyncio
 async def test_standalone_failure_is_redacted(monkeypatch):
     monkeypatch.setattr(_redact, "_REDACT_ENABLED", True)  # snapshotted at import; never inherit the shell's
