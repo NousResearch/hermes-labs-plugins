@@ -9,6 +9,10 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+# ACP advertises the router as `auto`, not its launch-time Fusion tiers. Keep
+# the tier in the picker id so it survives a model switch or a saved default.
+FUSION_TIERS = {"fusion": "standard", "fusion-high": "high", "fusion-max": "max"}
+
 _SESSION_MEMO_TTL = 300.0  # 5 min; SWR disk cache handles the rest
 _SESSION_FAIL_TTL = 30.0  # failed probes re-probe quickly so a fresh CLI login is picked up
 _session_memo: Optional[tuple[float, float, Optional[list[str]]]] = None  # (at, ttl, models)
@@ -44,12 +48,24 @@ def clear_session_memo() -> None:
     _session_memo = None
 
 
+def with_fusion(models: list[str]) -> list[str]:
+    """Offer the CLI tiers without adding pseudo-models to either source catalog."""
+    return [*models, *(mid for mid in FUSION_TIERS if mid not in models)]
+
+
+def session_picker_models(force_refresh: bool) -> Optional[list[str]]:
+    # Don't put back a router the signed-in session did not offer (e.g. policy).
+    live = session_models(force_refresh)
+    return with_fusion(live) if live and "auto" in live else live
+
+
 def acp_picker_catalog(force_refresh: bool = False) -> Optional[list[str]]:
-    if live := session_models(force_refresh):
+    if live := session_picker_models(force_refresh):
         return live
     from providers import get_provider_profile
 
     copilot = get_provider_profile("copilot")
     if copilot is None or copilot.picker_catalog is None:
         return None
-    return copilot.picker_catalog(force_refresh)
+    models = copilot.picker_catalog(force_refresh)
+    return with_fusion(models) if models else None

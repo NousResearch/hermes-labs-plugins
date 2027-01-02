@@ -6,6 +6,8 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
+from .catalog import FUSION_TIERS, session_picker_models, with_fusion
+
 
 def _cli_status() -> tuple[dict[str, Any], Exception | None]:
     """Hermes' launch details for the Copilot CLI (command, base_url), or the reason it can't run."""
@@ -65,11 +67,23 @@ def _model_flow_copilot_acp(current_model):
         return
 
     catalog_api_key = ""
-    with contextlib.suppress(Exception):
-        catalog_api_key = copilot_setup.copilot_api_key()[0]
-    _catalog, catalog_ids, _normalize = copilot_setup._copilot_catalog(catalog_api_key)
+    models = session_picker_models(force_refresh=True)
+    if models:
+        from ..copilot.catalog import normalize_copilot_model_id
+
+        def _normalize(mid):
+            return mid if mid in models else normalize_copilot_model_id(mid)
+    else:
+        with contextlib.suppress(Exception):
+            catalog_api_key = copilot_setup.copilot_api_key()[0]
+        _catalog, catalog_ids, _normalize = copilot_setup._copilot_catalog(catalog_api_key)
+        models = with_fusion(copilot_setup._copilot_model_list(catalog_ids))
+    if "fusion" in models:
+        say("  Copilot Fusion requires Copilot CLI 1.0.124 or later. Tiers depend on your plan and policy.",
+            "  High and Max can use more credits than Standard.")
     selected = copilot_setup.pick_model_or_prompt(
-        copilot_setup._copilot_model_list(catalog_ids), "Model name: ", current_model=_normalize(current_model),
+        models, "Model name: ", current_model=_normalize(current_model),
+        notes={mid: f"Copilot Fusion {tier.title()}" for mid, tier in FUSION_TIERS.items()},
         confirm_provider=provider_id, confirm_base_url=effective_base, confirm_api_key=catalog_api_key)
     if not selected:
         print("No change.")
@@ -79,8 +93,14 @@ def _model_flow_copilot_acp(current_model):
     print(f"Default model set to: {selected} (via GitHub Copilot ACP)")
 
 
+def setup_reasoning_efforts(model: str) -> tuple | None:
+    """Fusion's tier is already selected. Defer to Hermes for ordinary models."""
+    return () if model in FUSION_TIERS else None
+
+
 SETUP_FIELDS: dict[str, Any] = {
     "model_setup_flow": model_flow_copilot_acp,
+    "setup_reasoning_efforts": setup_reasoning_efforts,
     # `copilot login` is the non-interactive subcommand; `copilot /login` is not valid
     # (slash-commands only exist inside an interactive session).
     "account_card": {"name": "GitHub Copilot (ACP)", "flow": "external", "cli_command": "copilot login",

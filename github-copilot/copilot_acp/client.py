@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 from agent.acp_client import ACPClient
+
+from .catalog import FUSION_TIERS
 
 # Stderr fingerprint of the deprecated `gh copilot` extension. Require BOTH the product name
 # AND a deprecation marker: the NEW `@github/copilot` CLI legitimately mentions "copilot-cli".
@@ -45,6 +48,37 @@ class CopilotACPClient(ACPClient):
     unsupported_transport_hint = (
         "Either install a CLI that ships with --acp support (e.g. `@github/copilot` late 2025+), or set "
         "HERMES_COPILOT_ACP_COMMAND / HERMES_COPILOT_ACP_ARGS to a working pair.")
+
+    # ACPClient sets _acp_args once and reads it at spawn. Auxiliary calls can
+    # overlap on the same client: scope the override to this request, keeping
+    # all processes on the original client's close/cancellation path.
+    @property
+    def _acp_args(self) -> list[str]:
+        return self._launch_args.get()
+
+    @_acp_args.setter
+    def _acp_args(self, args: list[str]) -> None:
+        self._launch_args = ContextVar("copilot_launch_args", default=args)
+
+    def _run_prompt(self, prompt_text: str, *, timeout_seconds: float,
+                    model: str | None = None) -> tuple[str, str]:
+        tier = FUSION_TIERS.get((model or "").strip())
+        if not tier or not self._select_model:
+            return super()._run_prompt(prompt_text, timeout_seconds=timeout_seconds, model=model)
+
+        routing = {"--model", "--auto-tier", "--fusion-tier", "--reasoning-effort", "--"}
+        for arg in self._acp_args:
+            flag = arg.partition("=")[0]
+            if flag in routing:
+                raise ValueError(f"Remove {flag} from HERMES_COPILOT_ACP_ARGS before selecting Copilot Fusion.")
+
+        token = self._launch_args.set([*self._acp_args, "--model", "fusion", "--fusion-tier", tier])
+        try:
+            # ACP advertises `auto` and rejects the Fusion ids as session model
+            # switches. Let the CLI use the routing tier chosen at launch.
+            return super()._run_prompt(prompt_text, timeout_seconds=timeout_seconds, model=None)
+        finally:
+            self._launch_args.reset(token)
 
     def model_entry_disabled(self, entry: dict[str, Any]) -> bool:
         """Copilot marks org-policy-disabled models with ``_meta.copilotEnablement: disabled``."""
