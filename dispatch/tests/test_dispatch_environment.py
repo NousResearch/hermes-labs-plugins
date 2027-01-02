@@ -5,8 +5,10 @@ The fake program keeps each "sandbox" as a directory under ``$FAKE_SANDBOX_ROOT`
 removes it). Everything Hermes does goes through ``<program> <operation> <id> [argv...]``.
 """
 
+import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -81,3 +83,34 @@ def test_failed_spawn_reports_the_programs_stderr(program, monkeypatch):
     monkeypatch.setenv("FAKE_FAIL_SPAWN", "1")
     with pytest.raises(EnvironmentConnectionError, match="`spawn` .* exited 1: quota exceeded"):
         DispatchEnvironment(program=argv, cwd="~", timeout=30, task_id="s")
+
+
+FAKE_KUBECTL = textwrap.dedent("""
+    import os, pathlib, sys
+    args = sys.argv[3:]  # after "-n <namespace>"
+    pod = pathlib.Path(os.environ["FAKE_POD"])
+    if args[:2] == ["get", "pod"]:
+        if not pod.exists():
+            sys.exit(0 if "--ignore-not-found" in args else 1)
+        print(pod.read_text(), end="")  # the deletionTimestamp, empty while the pod is live
+    elif args[0] == "apply" and "kind: Pod" in sys.stdin.read():
+        pod.write_text("")
+    elif args[:2] == ["delete", "pod"] and "--wait=false" in args:
+        pod.write_text("2027-01-01T00:00:30Z")
+    elif args[:2] == ["delete", "pod"] or "--for=delete" in args:
+        pod.unlink()
+""")
+
+
+def test_kubernetes_example_resumes_into_a_new_pod_while_the_paused_one_terminates(tmp_path, monkeypatch):
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text(f"#!{sys.executable}\n{FAKE_KUBECTL}")
+    kubectl.chmod(0o755)
+    pod = tmp_path / "pod"
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setenv("FAKE_POD", str(pod))
+    monkeypatch.setenv("HERMES_SANDBOX_IMAGE", "sandbox")
+    script = Path(__file__).resolve().parents[1] / "examples" / "kubernetes.sh"
+    for operation in ("spawn", "pause", "spawn"):
+        subprocess.run([str(script), operation, "hermes-1"], check=True, timeout=30)
+    assert pod.read_text() == ""  # live, not the pod that is on its way out

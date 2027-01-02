@@ -13,7 +13,7 @@ delete one sandbox per session. Docker, Kubernetes, Apple containers, E2B, Modal
 if you can script "start it, run this in it, stop it", it is a Hermes backend, with no Hermes code.
 
 - **One contract, any platform.** Four operations, passed as arguments. The two examples in
-  [`examples/`](examples/) are a complete Docker backend in 30 lines and a Kubernetes one in 45.
+  [`examples/`](examples/) are a complete Docker backend in 30 lines and a Kubernetes one in 50.
 - **Pause, don't destroy.** When a session goes idle, Hermes pauses its sandbox. The next command resumes the
   same one, files intact. Throwaway sessions (`terminal.container_persistent: false`) and explicit teardowns
   delete it instead.
