@@ -13,6 +13,10 @@ kind: PersistentVolumeClaim
 metadata: {name: $id}
 spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 10Gi}}}
 EOF
+		# A paused pod stays Ready for its grace period, then dies under whatever resumed onto it.
+		if [ -n "$(kubectl -n "$ns" get pod "$id" --ignore-not-found -o jsonpath='{.metadata.deletionTimestamp}')" ]; then
+			kubectl -n "$ns" wait --for=delete "pod/$id" --timeout=60s >/dev/null
+		fi
 		kubectl -n "$ns" get pod "$id" >/dev/null 2>&1 || kubectl -n "$ns" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
