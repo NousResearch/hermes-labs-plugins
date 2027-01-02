@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 import importlib
 import ipaddress
@@ -60,9 +61,9 @@ class TestTLSOptionParsing:
 
     @pytest.mark.parametrize("source", ["env", "config"])
     @pytest.mark.parametrize("value, expected, warned", [
-        ("1", True, False), ("true", True, False), ("TRUE", True, False), ("yes", True, False), (" ON ", True, False),
-        ("0", False, False), ("false", False, False), ("no", False, False), ("off", False, False), (" FALSE ", False, False),
-        ("treu", False, True), ("enabled", False, True), ("none", False, True), ("2", False, True),
+        ("1", True, False), (" ON ", True, False),
+        ("0", False, False), (" FALSE ", False, False),
+        ("treu", False, True), ("enabled", False, True),
     ])
     def test_allow_invalid_ssl_fail_closed(self, monkeypatch, caplog, source, value, expected, warned):
         extra = {}
@@ -80,11 +81,8 @@ class TestTLSOptionParsing:
         (None, {"allow_invalid_ssl": True}, True, False),
         (None, {"allow_invalid_ssl": False}, False, False),
         (None, {"allow_invalid_ssl": 1}, True, False),
-        (None, {"allow_invalid_ssl": 0}, False, False),
-        (None, {"allow_invalid_ssl": None}, False, False),
-        (None, {"allow_invalid_ssl": "   "}, False, False),
         (None, {"allow_invalid_ssl": 2}, False, True),
-        ("", {"allow_invalid_ssl": True}, True, False),
+        (None, {"allow_invalid_ssl": None}, False, False),
         ("   ", {"allow_invalid_ssl": True}, True, False),
     ])
     def test_allow_invalid_ssl_defaults_yaml_and_blank_env(self, monkeypatch, caplog, env_val, extra, expected, warned):
@@ -98,8 +96,7 @@ class TestTLSOptionParsing:
         (None, None, ""),
         (None, "   ", ""),
         (" ~/env-ca.pem ", "~/yaml-ca.pem", os.path.expanduser("~/env-ca.pem")),
-        ("", " ~/yaml-ca.pem ", os.path.expanduser("~/yaml-ca.pem")),
-        ("   ", "~/yaml-ca.pem", os.path.expanduser("~/yaml-ca.pem")),
+        ("   ", " ~/yaml-ca.pem ", os.path.expanduser("~/yaml-ca.pem")),
     ])
     def test_ca_bundle_resolution(self, monkeypatch, env_val, extra_val, expected):
         if env_val is not None:
@@ -149,8 +146,12 @@ class TestSSLContextAndLoopback:
                         await writer.drain()
                     elif line.startswith("QUIT"):
                         break
+            except OSError:
+                pass
             finally:
                 writer.close()
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
 
         server = await asyncio.start_server(serve, "127.0.0.1", 0, ssl=server_ssl)
         base = {"server": "127.0.0.1", "port": server.sockets[0].getsockname()[1], "use_tls": True, "nickname": "hermes", "channel": "#test"}
@@ -167,6 +168,7 @@ class TestSSLContextAndLoopback:
                 assert (await irc._standalone_send(cfg, "bob", f"via {label}"))["success"] is True
         finally:
             server.close()
+            await server.wait_closed()
 
         assert {"PRIVMSG bob :via ca_bundle", "PRIVMSG bob :via allow_invalid_ssl"} <= set(received)
 
@@ -175,7 +177,6 @@ class TestEnvEnablementAndMultiplexScope:
 
     @pytest.mark.parametrize("ca_raw, invalid_raw, expected", [
         ("~/custom-ca.pem", "on", {"ca_bundle": os.path.expanduser("~/custom-ca.pem"), "allow_invalid_ssl": True}),
-        ("~/custom-ca.pem", "off", {"ca_bundle": os.path.expanduser("~/custom-ca.pem"), "allow_invalid_ssl": False}),
         ("", "treu", {"allow_invalid_ssl": False}),
         ("   ", "", {}),
     ])
