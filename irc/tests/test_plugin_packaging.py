@@ -106,6 +106,19 @@ def test_manifest_matches_what_register_uses():
     lines = (_ROOT / "plugin.yaml").read_text(encoding="utf-8").splitlines()
     assert "name: irc" in lines and "kind: platform" in lines
     assert set(_manifest_names("requires_env")) == set(_register_mod().platform_kwargs()["required_env"])
+    assert {"IRC_CA_BUNDLE", "IRC_ALLOW_INVALID_SSL"} <= set(_manifest_names("optional_env"))
+
+
+def test_manifest_tls_optional_env_metadata():
+    import hermes_yaml
+
+    data = hermes_yaml.safe_load((_ROOT / "plugin.yaml").read_text(encoding="utf-8"))
+    by_name = {entry["name"]: entry for entry in data["optional_env"] if isinstance(entry, dict)}
+    for name in ("IRC_CA_BUNDLE", "IRC_ALLOW_INVALID_SSL"):
+        assert by_name[name]["description"] and by_name[name]["prompt"]
+        assert by_name[name]["password"] is False
+    assert "verification" in by_name["IRC_ALLOW_INVALID_SSL"]["description"].lower()
+    assert "mitm" in by_name["IRC_ALLOW_INVALID_SSL"]["description"].lower()
 
 
 def test_inert_when_core_still_ships_irc(monkeypatch, caplog):

@@ -32,6 +32,14 @@ optional_env:
     description: "Use TLS for the IRC connection (1/true/yes to enable, default: true on port 6697)"
     prompt: "Use TLS? (true/false)"
     password: false
+  - name: IRC_CA_BUNDLE
+    description: "Path to a custom CA certificate bundle (PEM file, ~ expanded) for verifying TLS against a private CA"
+    prompt: "Custom CA bundle path (optional)"
+    password: false
+  - name: IRC_ALLOW_INVALID_SSL
+    description: "Accept invalid/self-signed TLS certificates (1/true/yes/on to enable, default: false). Disables certificate and hostname verification — encrypted but not authenticated (vulnerable to MITM); use only with servers you control"
+    prompt: "Accept invalid/self-signed TLS certificates? (true/false)"
+    password: false
   - name: IRC_SERVER_PASSWORD
     description: "Server password for the IRC PASS command (optional)"
     prompt: "Server password (optional)"

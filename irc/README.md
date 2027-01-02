@@ -51,6 +51,8 @@ gateway:
         nickname: hermes-bot
         channel: "#hermes"
         use_tls: true
+        ca_bundle: ""             # optional PEM CA bundle path (~ expanded) for a private CA
+        allow_invalid_ssl: false  # opt-in: skip TLS cert/hostname verification (self-signed certs only)
         server_password: ""       # optional server password
         nickserv_password: ""     # optional NickServ identification
         sasl_username: ""         # optional SASL account, defaults to the nickname
@@ -68,6 +70,8 @@ gateway:
 | `IRC_NICKNAME` | ✅ | Bot nickname (default: `hermes-bot`) |
 | `IRC_PORT` | — | Server port (default: `6697` with TLS, `6667` without) |
 | `IRC_USE_TLS` | — | Use TLS (default `true`, port 6697). Only `false`, `no`, `off` or `0` turns it off; any other text keeps TLS on and is named in the log |
+| `IRC_CA_BUNDLE` | — | Path to a custom CA certificate bundle (PEM file, `~` expanded) for verifying TLS against a private CA |
+| `IRC_ALLOW_INVALID_SSL` | — | Accept invalid or self-signed TLS certificates (default `false`). Only `1`, `true`, `yes` or `on` turns it on; any other text keeps verification on and is named in the log. Disables certificate and hostname verification — prefer `IRC_CA_BUNDLE` |
 | `IRC_SERVER_PASSWORD` | — | Server password for the `PASS` command |
 | `IRC_NICKSERV_PASSWORD` | — | NickServ password for automatic IDENTIFY on connect |
 | `IRC_SASL_USERNAME` | — | Account for SASL PLAIN login (default: the nickname) |
@@ -75,6 +79,12 @@ gateway:
 | `IRC_ALLOWED_USERS` | — | Comma-separated nicks allowed to talk to the bot |
 | `IRC_ALLOW_ALL_USERS` | — | Allow anyone in the channel to talk to the bot (dev only) |
 | `IRC_HOME_CHANNEL` | — | Channel for cron / notification delivery (defaults to `IRC_CHANNEL`) |
+
+### TLS certificates
+
+When connecting to a self-hosted IRC server or bouncer (such as Ergo, InspIRCd, or ZNC) using a private CA, prefer `IRC_CA_BUNDLE` / `ca_bundle` so TLS verifies both the certificate chain and hostname against your CA bundle.
+
+Only enable `IRC_ALLOW_INVALID_SSL` / `allow_invalid_ssl` when a custom CA bundle is not practical (for example, a self-signed certificate on a server you control). It disables certificate and hostname verification (`check_hostname = False`, `verify_mode = CERT_NONE`): the connection stays encrypted, but is **not authenticated** and is vulnerable to MITM attacks. Unrecognized values fail closed (verification stays enabled).
 
 ## Access control
 
