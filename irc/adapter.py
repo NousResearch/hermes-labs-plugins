@@ -1,10 +1,10 @@
 """IRC Platform Adapter for Hermes Agent — stdlib asyncio only, zero external dependencies.
 
 config.yaml ``gateway.platforms.irc.extra`` keys: server, port (6697 with TLS, 6667 without), nickname (hermes-bot), channel,
-use_tls (true), server_password, nickserv_password, sasl_username (nickname), sasl_password,
+use_tls (true), ca_bundle, allow_invalid_ssl (false), server_password, nickserv_password, sasl_username (nickname), sasl_password,
 allowed_users, max_message_length (450).
-Env vars override config.yaml: IRC_SERVER, IRC_PORT, IRC_NICKNAME, IRC_CHANNEL, IRC_USE_TLS,
-IRC_SERVER_PASSWORD, IRC_NICKSERV_PASSWORD, IRC_SASL_USERNAME, IRC_SASL_PASSWORD.
+Env vars override config.yaml: IRC_SERVER, IRC_PORT, IRC_NICKNAME, IRC_CHANNEL, IRC_USE_TLS, IRC_CA_BUNDLE,
+IRC_ALLOW_INVALID_SSL, IRC_SERVER_PASSWORD, IRC_NICKSERV_PASSWORD, IRC_SASL_USERNAME, IRC_SASL_PASSWORD.
 """
 
 import asyncio
@@ -12,6 +12,7 @@ import base64
 import datetime
 import contextlib
 import logging
+import os
 import re
 import ssl
 import time
@@ -46,11 +47,14 @@ _IDLE_SECONDS = 120.0
 _PONG_SECONDS = 60.0  # then our own PING must bring something back
 _LIBERA_WARNING = ("Libera.Chat does not allow autonomous AI clients and may ban this bot. Use your own IRC server "
                    "(for example Ergo) or a network that permits them.")
+_INVALID_SSL_WARNING = ("TLS certificate and hostname verification are disabled (allow_invalid_ssl). The connection "
+                        "is encrypted but not authenticated (vulnerable to MITM); use only with servers you control.")
 # The server turned a JOIN down: no such channel, too many, full, invite-only, banned, key needed, nick not registered.
 _JOIN_REFUSED = {"403", "405", "471", "473", "474", "475", "477"}
 # Logins this process has seen accepted (hashes of :meth:`IRCAdapter._login`). Every reconnect builds a new adapter, so
 # the adapter itself cannot remember one.
 _accepted_logins: set[int] = set()
+_invalid_ssl_warned = False
 _EOF = object()  # _standalone_send: server closed the connection
 _MARKDOWN_RULES = (
     *EMPHASIS_RULES,
@@ -95,22 +99,37 @@ def _is_libera(server: str) -> bool:
     return host == "libera.chat" or host.endswith(".libera.chat")
 
 
-def _parse_tls(value: Any, where: str) -> bool:
-    """TLS unless *value* is an explicit no: passwords go over this connection, so a value nobody can read (a typo)
-    must never mean plain text."""
-    if isinstance(value, (bool, int)):
-        return bool(value)
+def _bool_option(extra: dict, env: str, key: str, *, default: bool, warning: str) -> bool:
+    raw = (_get_scoped_secret(env) or "").strip()
+    value, where = (raw, env) if raw else (extra.get(key), f"platforms.irc {key}")
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
     word = str(value).strip().lower()
     if word and word not in _YES | _NO:
-        logger.warning("IRC: %s is neither yes nor no, so TLS stays on. Set it to false for a server without TLS.", where)
-    return word not in _NO
+        logger.warning(warning, where)
+    return (word not in _NO) if default else (word in _YES)
 
 
 def _use_tls(extra: dict) -> bool:
-    if (raw := _get_scoped_secret("IRC_USE_TLS") or "").strip():
-        return _parse_tls(raw, "IRC_USE_TLS")
-    value = extra.get("use_tls")
-    return True if value is None else _parse_tls(value, "platforms.irc use_tls")
+    """TLS unless explicitly turned off: passwords go over this connection, so a typo never means plain text."""
+    return _bool_option(
+        extra, "IRC_USE_TLS", "use_tls", default=True,
+        warning="IRC: %s is neither yes nor no, so TLS stays on. Set it to false for a server without TLS.")
+
+
+def _allow_invalid_ssl(extra: dict) -> bool:
+    """Certificate verification stays on unless explicitly opted out."""
+    return _bool_option(
+        extra, "IRC_ALLOW_INVALID_SSL", "allow_invalid_ssl", default=False,
+        warning="IRC: %s is neither yes nor no, so TLS certificate verification stays on. Set it to true to opt in.")
+
+
+def _ca_bundle(extra: dict) -> str:
+    """Optional custom CA bundle path (env overrides config.yaml), with ``~`` expanded."""
+    raw = (_get_scoped_secret("IRC_CA_BUNDLE") or "").strip() or str(extra.get("ca_bundle") or "").strip()
+    return os.path.expanduser(raw) if raw else ""
 
 
 def _default_port(use_tls: bool) -> int:
@@ -158,8 +177,19 @@ def _encode_line(line: str) -> bytes:
     return (line + "\r\n").encode("utf-8")
 
 
-def _ssl_ctx(use_tls: bool) -> Optional[ssl.SSLContext]:
-    return ssl.create_default_context() if use_tls else None
+def _ssl_ctx(use_tls: bool, *, ca_bundle: str = "", allow_invalid_ssl: bool = False) -> Optional[ssl.SSLContext]:
+    global _invalid_ssl_warned
+    if not use_tls:
+        return None
+    if allow_invalid_ssl:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        if not _invalid_ssl_warned:
+            _invalid_ssl_warned = True
+            logger.warning("IRC: %s", _INVALID_SSL_WARNING)
+        return ctx
+    return ssl.create_default_context(cafile=ca_bundle or None)
 
 
 _SASL_FAIL = {"902", "904", "905", "906", "908"}
@@ -191,6 +221,8 @@ class IRCAdapter(BasePlatformAdapter):
         extra = getattr(config, "extra", {}) or {}
         self.server = _env_or_extra(extra, "IRC_SERVER", "server")
         self.use_tls = _use_tls(extra)
+        self.ca_bundle = _ca_bundle(extra)
+        self.allow_invalid_ssl = _allow_invalid_ssl(extra)
         default_port = _default_port(self.use_tls)
         self.port = coerce_port(_env_or_extra(extra, "IRC_PORT", "port", default_port), default_port)
         self.nickname = _env_or_extra(extra, "IRC_NICKNAME", "nickname", "hermes-bot")
@@ -240,7 +272,10 @@ class IRCAdapter(BasePlatformAdapter):
             return False
         try:
             self._reader, self._writer = await asyncio.wait_for(
-                asyncio.open_connection(self.server, self.port, ssl=_ssl_ctx(self.use_tls)), timeout=30.0)
+                asyncio.open_connection(
+                    self.server, self.port,
+                    ssl=_ssl_ctx(self.use_tls, ca_bundle=self.ca_bundle, allow_invalid_ssl=self.allow_invalid_ssl)),
+                timeout=30.0)
         except Exception as e:
             logger.error("IRC: failed to connect to %s:%s — %s", self.server, self.port, e)
             return self._fail("connect_failed", str(e), retryable=True)
@@ -518,6 +553,22 @@ def interactive_setup() -> None:
         print_warning(_LIBERA_WARNING)
     use_tls = prompt_yes_no("Use TLS (recommended)?", True)
     save_env_value("IRC_USE_TLS", "true" if use_tls else "false")
+    if use_tls:
+        existing_ca = get_env_value("IRC_CA_BUNDLE") or ""
+        existing_invalid = get_env_value("IRC_ALLOW_INVALID_SSL") or ""
+        allow_invalid = False
+        if prompt_yes_no("Use a custom CA certificate bundle?", bool(existing_ca)) and (
+            ca_bundle := prompt("Custom CA bundle path (PEM)", default=existing_ca).strip()
+        ):
+            save_env_value("IRC_CA_BUNDLE", ca_bundle)
+        else:
+            if existing_ca:
+                save_env_value("IRC_CA_BUNDLE", "")
+            allow_invalid = prompt_yes_no("Accept invalid/self-signed TLS certificates? (not recommended)",
+                                          existing_invalid.strip().lower() in _YES)
+            if allow_invalid:
+                print_warning(_INVALID_SSL_WARNING)
+        save_env_value("IRC_ALLOW_INVALID_SSL", "true" if allow_invalid else "false")
     default_port = "6697" if use_tls else "6667"
     port = prompt(f"Port (default {default_port})", default=get_env_value("IRC_PORT") or "")
     if port:
@@ -579,6 +630,8 @@ def _env_enablement() -> dict | None:
     seed = _seed_extra_from_env((
         ("IRC_PORT", "port", int), ("IRC_NICKNAME", "nickname", None),
         ("IRC_USE_TLS", "use_tls", lambda v: v.strip().lower() not in _NO),
+        ("IRC_CA_BUNDLE", "ca_bundle", os.path.expanduser),
+        ("IRC_ALLOW_INVALID_SSL", "allow_invalid_ssl", lambda v: v.strip().lower() in _YES),
         ("IRC_SERVER_PASSWORD", "server_password", None), ("IRC_NICKSERV_PASSWORD", "nickserv_password", None),
     ), home_env="IRC_HOME_CHANNEL", home_default=channel)
     return {"server": server, "channel": channel, **seed}
@@ -710,7 +763,10 @@ async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Op
     plain = IRCAdapter._strip_markdown(message)
     try:
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(server, port, ssl=_ssl_ctx(use_tls)), timeout=15.0)
+            asyncio.open_connection(
+                server, port,
+                ssl=_ssl_ctx(use_tls, ca_bundle=_ca_bundle(extra), allow_invalid_ssl=_allow_invalid_ssl(extra))),
+            timeout=15.0)
     except asyncio.CancelledError:
         raise
     except Exception as e:

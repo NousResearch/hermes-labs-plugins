@@ -106,6 +106,7 @@ def test_manifest_matches_what_register_uses():
     lines = (_ROOT / "plugin.yaml").read_text(encoding="utf-8").splitlines()
     assert "name: irc" in lines and "kind: platform" in lines
     assert set(_manifest_names("requires_env")) == set(_register_mod().platform_kwargs()["required_env"])
+    assert {"IRC_CA_BUNDLE", "IRC_ALLOW_INVALID_SSL"} <= set(_manifest_names("optional_env"))
 
 
 def test_inert_when_core_still_ships_irc(monkeypatch, caplog):
